@@ -1543,9 +1543,12 @@ test.skipIf(targetPlatform === "linux")(
     expect(signInWithBrowser).not.toHaveBeenCalled();
 
     fireEvent.click(action);
-    const browser = screen.getByRole("heading", {
-      name: "Continue in your browser",
-    });
+    const browser =
+      targetPlatform === "ios"
+        ? action
+        : screen.getByRole("heading", {
+            name: "Continue in your browser",
+          });
     expect(document.activeElement).toBe(browser);
     act(() => enqueue("B", foreign));
     await screen.findByText(/One more link is waiting/);
@@ -2692,9 +2695,14 @@ test.skipIf(targetPlatform === "linux")(
       "gitlab",
       expect.any(Function),
       "en",
+      expect.any(Function),
     );
     expect(document.activeElement).toBe(
-      form.getByRole("heading", { name: "Continue in your browser" }),
+      targetPlatform === "ios"
+        ? form.getByRole("button", {
+            name: "Waiting for sign-in in the system window",
+          })
+        : form.getByRole("heading", { name: "Continue in your browser" }),
     );
     fireEvent.click(form.getByRole("button", { name: "Cancel sign-in" }));
     await form.findByText("Sign-in canceled");
@@ -2707,11 +2715,13 @@ test.skipIf(targetPlatform === "linux")(
     expect(acks).toEqual([]);
     expect(account.readPostDestination).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(
-      isMobile
+      isMobile && targetPlatform !== "ios"
         ? form.getByRole("heading", { name: "Sign in to open the message" })
         : linkedProvider(),
     );
 
+    const help = "Did the page show an error?";
+    expect(Boolean(form.queryByText(help))).toBe(targetPlatform === "ios");
     fireEvent.click(form.getByRole("button", { name: "Don’t open this link" }));
     await waitFor(() => expect(acks.map((entry) => entry.id)).toEqual(["1"]));
     const regularHeading = form.getByRole("heading", { name: "Sign in again" });
@@ -2725,6 +2735,7 @@ test.skipIf(targetPlatform === "linux")(
     expect(
       form.queryByText("The message will still open when you sign in."),
     ).toBeNull();
+    expect(form.queryByText(help)).toBeNull();
     expect(device.selected).toBe(base);
   },
 );
@@ -3279,11 +3290,11 @@ test("Add server submits through the existing address form without consuming the
     target: { value: third },
   });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await screen.findByText(
-    targetPlatform === "linux"
-      ? "Not yet available in Ummka for Linux"
-      : "Sign in with GitLab",
-  );
+  if (targetPlatform === "linux") {
+    await screen.findByText("Not yet available in Ummka for Linux");
+  } else {
+    await screen.findByRole("button", { name: "Sign in with GitLab" });
+  }
   expect(device.selected).toBe(third);
   expect(invoke).toHaveBeenCalledWith("connect_installation", {
     serverUrl: third,
@@ -4734,11 +4745,11 @@ test("a manual server choice wins an earlier native link selection and keeps the
     return result;
   });
   const { account } = boot();
-  await screen.findByText(
-    targetPlatform === "linux"
-      ? "Not yet available in Ummka for Linux"
-      : "Sign in with GitLab",
-  );
+  if (targetPlatform === "linux") {
+    await screen.findByText("Not yet available in Ummka for Linux");
+  } else {
+    await screen.findByRole("button", { name: "Sign in with GitLab" });
+  }
   act(() => enqueue("1", href(reply.id, nested)));
   await waitFor(() => expect(releaseSelection).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: "Another server" }));

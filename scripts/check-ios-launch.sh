@@ -27,26 +27,26 @@ cleanup() {
     exit "$status"
 }
 
-check_keychain() {
+check_sessions() {
     local i device=$1 id=io.github.muxx.ummka.dev.keychain data phase receipt
-    xcrun simctl install "$device" "$tools/Keychain.app"
     data=$(xcrun simctl get_app_container "$device" "$id" data)
     [[ -d "$data/tmp" ]] || return 1
+    grep -Fxq passed "$data/tmp/session-browser" || return 1
     for phase in save restore cleanup; do
-        receipt="$data/tmp/keychain-$phase"
+        receipt="$data/tmp/session-$phase"
         [[ ! -e "$receipt" ]] || return 1
-        SIMCTL_CHILD_UMMKA_IOS_KEYCHAIN_CHECK=$phase xcrun simctl launch "$device" "$id"
-        for ((i=0; i<120; ++i)); do
+        SIMCTL_CHILD_UMMKA_IOS_SESSION_CHECK=$phase xcrun simctl launch --terminate-running-process "$device" "$id"
+        for ((i=0; i<360; ++i)); do
             if [[ -f "$receipt" ]]; then break; fi
             sleep 0.25
         done
         if ! grep -Fxq passed "$receipt"; then
-            echo "Keychain $phase failed on $type" >&2
+            echo "Session check $phase failed on $type" >&2
             return 1
         fi
         xcrun simctl terminate "$device" "$id"
     done
-    echo "Verified Keychain and offline history across three launches on $type"
+    echo "Verified Keychain, offline history and system browser cancellation on $type"
 }
 
 check_device() (
@@ -58,16 +58,18 @@ check_device() (
     trap 'exit 1' HUP INT TERM
     xcrun simctl bootstatus "$device" -b
     xcrun simctl install "$device" "$app"
+    xcrun simctl install "$device" "$tools/Keychain.app"
     xcodebuild test-without-building -xctestrun "${runs[0]}" \
         -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
         -only-testing:LaunchTests/LaunchTests/testServerAddressAfterRelaunch \
+        -only-testing:LaunchTests/LaunchTests/testSystemBrowser \
         -resultBundlePath "$result"
     # xcodebuild may succeed with an empty selection. Require the selected test to run.
     xcrun xcresulttool get test-results summary --path "$result" | jq -e '
-        .result == "Passed" and .totalTestCount == 1 and .passedTests == 1 and .skippedTests == 0
+        .result == "Passed" and .totalTestCount == 2 and .passedTests == 2 and .skippedTests == 0
     ' >/dev/null || { echo "Missing or unsuccessful launch test on $type" >&2; exit 1; }
     echo "Verified server address before and after relaunch on $type"
-    check_keychain "$device"
+    check_sessions "$device"
 )
 
 for type in "${types[@]}"; do

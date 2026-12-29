@@ -21,7 +21,7 @@ cc = "=1.11.3"
 
 [features]
 native-http-check = []
-ios-keychain-check = []
+ios-session-check = []
 webview-check = ["dep:dispatch2", "objc2-app-kit/NSEvent", "objc2-app-kit/NSGraphicsContext"]
 
 [dependencies]
@@ -75,15 +75,20 @@ rustls-platform-verifier = "=0.7.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri = { version = "=2.13.1", features = ["tray-icon"] }
-block2 = "=0.6.2"
 dispatch2 = { version = "=0.3.1", optional = true, default-features = false, features = ["std", "objc2"] }
-objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSView", "NSWindow"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSError", "NSFileManager", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSURL", "NSUserDefaults"] }
 objc2-authentication-services = { version = "=0.3.2", default-features = false, features = ["std", "ASFoundation", "ASWebAuthenticationSession", "block2"] }
 security-framework = "=3.7.0"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSError", "NSObject", "NSString", "NSURL"] }
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "UIResponder", "UIView", "UIWindow"] }
+objc2-authentication-services = { version = "=0.3.2", default-features = false, features = ["std", "ASFoundation", "ASWebAuthenticationSession", "ASWebAuthenticationSessionCallback", "block2"] }
+
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
 core-foundation = "=0.10.1"
 security-framework-sys = "=2.17.0"
 

@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
-import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isMobile,
+  targetPlatform,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
 import {
   EntryUpdateNotice,
   useUpdateInteractionLock,
@@ -26,6 +30,7 @@ export function EntryWindow({
       className="entry-window"
       data-macos-overlay={overlay || undefined}
       data-mobile={isMobile || undefined}
+      data-ios={targetPlatform === "ios" || undefined}
     >
       <header
         {...interactionLock}

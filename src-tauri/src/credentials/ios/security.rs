@@ -150,7 +150,7 @@ impl Items for Security {
     }
 }
 
-#[cfg(all(target_env = "sim", feature = "ios-keychain-check"))]
+#[cfg(all(target_env = "sim", feature = "ios-session-check"))]
 pub(super) fn set_test_protection(key: &Key, device_only: bool) -> Result<(), CredentialError> {
     use security_framework_sys::access_control::kSecAttrAccessibleWhenUnlocked;
 

@@ -1,0 +1,86 @@
+//! Simulator only. The driver receives a result, never a credential or callback.
+use tauri::{Manager, Runtime, Webview};
+const STAGE: &str = "UMMKA_IOS_SESSION_CHECK";
+
+fn report(stage: &str, passed: bool) {
+    let directory = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp");
+    let target = directory.join(format!("session-{stage}"));
+    let pending = target.with_extension("pending");
+    std::fs::write(&pending, if passed { "passed" } else { "failed" }).unwrap();
+    std::fs::rename(pending, target).unwrap();
+}
+
+pub(crate) fn storage() {
+    let Ok(stage) = std::env::var(STAGE) else {
+        return;
+    };
+    if matches!(stage.as_str(), "save" | "restore" | "cleanup") {
+        std::thread::spawn(move || {
+            let result =
+                tauri::async_runtime::block_on(crate::credentials::ios::checks::exercise(&stage));
+            report(&stage, result.is_ok());
+        });
+    }
+}
+
+pub(crate) fn browser<R: Runtime>(view: &Webview<R>) {
+    if std::env::var(STAGE).as_deref() != Ok("browser") {
+        return;
+    }
+    let window = view.get_webview_window("main").unwrap();
+    tauri::async_runtime::spawn(async move {
+        let result = crate::authentication::system_browser::check_ios(window).await;
+        report("browser", result.is_ok());
+    });
+}
+
+use crate::system_presentation::PresentationError;
+use std::ffi::{CStr, c_char};
+
+// Darwin notify.h. The system alert covers the app, so XCTest cannot tap
+// anything in the app to acknowledge that it has observed the prompt.
+unsafe extern "C" {
+    fn notify_register_check(name: *const c_char, token: *mut i32) -> u32;
+    fn notify_check(token: i32, changed: *mut i32) -> u32;
+    fn notify_cancel(token: i32) -> u32;
+}
+
+pub(crate) struct BrowserSignal(i32);
+
+impl BrowserSignal {
+    pub(crate) fn new(name: &CStr) -> Result<Self, PresentationError> {
+        let mut token = 0;
+        if unsafe { notify_register_check(name.as_ptr(), &mut token) } != 0 {
+            return Err(PresentationError::Unavailable);
+        }
+        let signal = Self(token);
+        signal.changed()?; // The initial read always reports a change.
+        Ok(signal)
+    }
+
+    fn changed(&self) -> Result<bool, PresentationError> {
+        let mut value = 0;
+        if unsafe { notify_check(self.0, &mut value) } != 0 {
+            return Err(PresentationError::Unavailable);
+        }
+        Ok(value != 0)
+    }
+
+    pub(crate) async fn wait(self) -> Result<(), PresentationError> {
+        for _ in 0..600 {
+            if self.changed()? {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        Err(PresentationError::Unavailable)
+    }
+}
+
+impl Drop for BrowserSignal {
+    fn drop(&mut self) {
+        unsafe {
+            notify_cancel(self.0);
+        }
+    }
+}

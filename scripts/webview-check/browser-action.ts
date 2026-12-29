@@ -81,6 +81,10 @@ export async function checkBrowserAction(port: string, controlPort: string) {
 async function checkAndroidBrowserSignIn(server: string) {
   await connectInstallation(server);
   await waitForAppForeground();
+  let returns = 0;
+  const returned = () => {
+    returns++;
+  };
   let googleId: string | undefined;
   const pending = signInWithBrowser(
     server,
@@ -89,6 +93,7 @@ async function checkAndroidBrowserSignIn(server: string) {
       googleId = id;
     },
     "en",
+    returned,
   ).catch((error: unknown) => error);
   const opened = await waitFor(
     () => {
@@ -100,7 +105,8 @@ async function checkAndroidBrowserSignIn(server: string) {
   );
   if (
     !(await cancelBrowserSignIn(opened)) ||
-    !matches(await pending, { kind: "browser", cause: "cancelled" })
+    !matches(await pending, { kind: "browser", cause: "cancelled" }) ||
+    returns !== 0
   ) {
     throw Error("browser action failed to cancel its own pending request");
   }
@@ -113,7 +119,12 @@ async function checkAndroidBrowserSignIn(server: string) {
       requestId = id;
     },
     "en",
+    returned,
   );
+  await waitFor(() => {
+    if (returns !== 1)
+      throw Error("Expected one browser return before sign-in");
+  });
   if (
     user !== "f".repeat(26) ||
     user !== (await getCurrentAccountId(server)) ||

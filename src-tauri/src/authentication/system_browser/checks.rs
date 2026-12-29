@@ -1,5 +1,5 @@
 //! Runs only in the isolated WebView fixture. A developer's regular checks never open a browser.
-use super::{PresentationError, begin, macos, owner_closed};
+use super::{PresentationError, apple, begin, owner_closed};
 use crate::authentication::{
     NativeAuthentication,
     browser::{BrowserProvider, BrowserSignIn},
@@ -39,7 +39,7 @@ pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
             BrowserProvider::GitLab,
         );
         let url = attempt.browser_url();
-        if macos::check_anchor(&window, &url).is_err() {
+        if apple::check_anchor(&window, &url).is_err() {
             finish(
                 |status| app.exit(status),
                 format_args!("FAIL"),

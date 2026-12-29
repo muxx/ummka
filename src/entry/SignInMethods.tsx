@@ -23,6 +23,8 @@ import { sessionText } from "./session-text";
 import { providerNames } from "./sign-in-provider-names.ts";
 import type { EntryLinkResult } from "./use-system-permalink";
 
+const systemSheet = targetPlatform === "ios";
+
 type Profile = Awaited<ReturnType<typeof inspectInstallation>>;
 type Provider = Profile["ssoProviders"][number];
 type Method = Provider | "password";
@@ -165,6 +167,19 @@ export function SignInMethods({
   const returnTo = useRef<Method | null>(null);
   const [waiting, setWaiting] = useState<Provider | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [returned, setReturned] = useState(false);
+  const [retry, setRetry] = useState<{
+    provider: Provider;
+    opening: boolean;
+  }>();
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const sheetBusy = systemSheet && waiting !== null;
+  const finishing = sheetBusy && (returned || cancelling);
+  const progress = !sheetBusy
+    ? null
+    : finishing
+      ? labels.cancelling
+      : text.sheetPending;
   const [reset, setReset] = useState<ResetPrompt>();
   const [superseded, setSuperseded] = useState<{
     userId: string;
@@ -178,11 +193,23 @@ export function SignInMethods({
     delivery?: string;
   }>();
   const delivery = link?.deliveryId;
+  const browserHelp = systemSheet &&
+    cancelled &&
+    cancelled.provider !== "password" && (
+      <details className="entry-sheet-help">
+        <summary>{text.sheetHelp}</summary>
+        {text.sheetHelpText}
+      </details>
+    );
   const previousDelivery = useRef(delivery);
   const coldOutcome = useRef(linkResult !== undefined);
   const providerDescription = useId();
   useLayoutEffect(() => {
     if (reset || superseded) return;
+    if (retryButton.current) {
+      retryButton.current.focus();
+      return;
+    }
     const linked =
       delivery !== undefined || previousDelivery.current !== undefined;
     const initial = coldOutcome.current;
@@ -196,14 +223,21 @@ export function SignInMethods({
       }
     }
     const provider = returnTo.current;
+    // Cancel can have focus when the system returns and verification starts.
     const button =
-      !waiting && (!isMobile || (provider && !linked && !initial))
+      progress !== null ||
+      (!waiting &&
+        (!isMobile ||
+          (provider && !linked && !initial) ||
+          (systemSheet && provider && delivery === cancelled?.delivery)))
         ? buttons.current?.querySelector<HTMLButtonElement>(
             provider ? `button[data-provider="${provider}"]` : "button",
           )
         : null;
-    (button ?? heading.current)?.focus({ preventScroll: isMobile && !button });
-  }, [delivery, waiting, reset, superseded]);
+    (button ?? heading.current)?.focus({
+      preventScroll: progress !== null || (isMobile && !button),
+    });
+  }, [delivery, waiting, reset, superseded, progress, cancelled?.delivery]);
   useEffect(() => {
     function release() {
       restoring.current?.abort();
@@ -368,10 +402,13 @@ export function SignInMethods({
     };
     operation.current = request;
     returnTo.current = provider;
+    setRetry(undefined);
+    setReturned(false);
     setMessage("");
     setCancelled(undefined);
     setCancelling(false);
     if (provider !== "password") setWaiting(provider);
+    let browserReturned = false;
     let userId: string;
     try {
       const started = (id: string) => {
@@ -435,6 +472,10 @@ export function SignInMethods({
           provider,
           started,
           language,
+          () => {
+            browserReturned = true;
+            if (systemSheet && operation.current === request) setReturned(true);
+          },
         );
       }
     } catch (error) {
@@ -466,6 +507,22 @@ export function SignInMethods({
         );
         if (provider === "password") passwordButton.current?.focus();
         setMessage([initialMessage, detail].filter(Boolean).join(" "));
+        if (
+          systemSheet &&
+          provider !== "password" &&
+          error &&
+          typeof error === "object" &&
+          "kind" in error &&
+          ((error.kind === "browser" &&
+            "cause" in error &&
+            error.cause === "unavailable") ||
+            (browserReturned &&
+              (error.kind === "server" || error.kind === "not_saved")) ||
+            error.kind === "invalid_response" ||
+            (error.kind === "transport" &&
+              detail !== labels.insecureConnection))
+        )
+          setRetry({ provider, opening: error.kind === "browser" });
         if (!initialMessage && !detail)
           setCancelled({ provider, delivery: previousDelivery.current });
         setWaiting(null);
@@ -483,19 +540,31 @@ export function SignInMethods({
     }
   }
 
+  function exitCaption(idle: string) {
+    if (!systemSheet) return idle;
+    // Keep both footer heights even when the longer label wraps.
+    return (
+      <span className="entry-sheet-caption">
+        <span aria-hidden="true">{sheetBusy ? idle : labels.cancel}</span>
+        <span>{sheetBusy ? labels.cancel : idle}</span>
+      </span>
+    );
+  }
   function cancelCurrent() {
     if (operation.current && !operation.current.cancelling)
       void cancel(operation.current);
   }
-  const back = reset
-    ? { label: text.back, activate: () => void decide(false) }
-    : superseded
-      ? undefined
-      : waiting
-        ? { label: labels.cancel, activate: cancelCurrent }
-        : !link && onBack
-          ? { label: text.back, activate: onBack }
-          : undefined;
+  const back = finishing
+    ? undefined
+    : reset
+      ? { label: text.back, activate: () => void decide(false) }
+      : superseded
+        ? undefined
+        : waiting
+          ? { label: labels.cancel, activate: cancelCurrent }
+          : !link && onBack
+            ? { label: text.back, activate: onBack }
+            : undefined;
   useWorkspaceBack(false, back?.activate ?? null);
   const identity = (
     <div
@@ -571,7 +640,12 @@ export function SignInMethods({
       back={back}
     >
       {identity}
-      {waiting ? (
+      {sheetBusy && (
+        <span className="entry-sheet-live" role="status">
+          {finishing ? labels.cancelling : ""}
+        </span>
+      )}
+      {waiting && !systemSheet ? (
         <>
           <h1
             className={link ? "entry-link-title" : "entry-ordinary-title"}
@@ -595,13 +669,40 @@ export function SignInMethods({
         </>
       ) : (
         <>
+          {retry && (
+            <div className="entry-sheet-notice">
+              <div role="alert">
+                <strong>
+                  {retry.opening
+                    ? text.sheetOpenError
+                    : text.sheetExchangeError(providerNames[retry.provider])}
+                </strong>
+                <span>{message}</span>
+              </div>
+              <button
+                type="button"
+                className="entry-secondary"
+                ref={retryButton}
+                onClick={() => void start(retry.provider)}
+              >
+                {text.sheetRetry(providerNames[retry.provider])}
+              </button>
+            </div>
+          )}
           {link ? (
             <>
               {cancelled && cancelled.delivery === delivery && (
-                <p className="entry-link-status" role="status">
-                  <strong>{text.linkCancelledTitle}</strong>
-                  <span>{text.linkCancelled}</span>
-                </p>
+                <>
+                  <p
+                    className="entry-link-status"
+                    role="status"
+                    id={`${providerDescription}-outcome`}
+                  >
+                    <strong>{text.linkCancelledTitle}</strong>
+                    <span>{text.linkCancelled}</span>
+                  </p>
+                  {browserHelp}
+                </>
               )}
               <h1 className="entry-link-title" ref={heading} tabIndex={-1}>
                 {text.linkTitle}
@@ -615,11 +716,16 @@ export function SignInMethods({
           ) : (
             <>
               {cancelled && cancelled.delivery === undefined && (
-                <p className="entry-ordinary-cancelled" role="status">
-                  {cancelled.provider === "password"
-                    ? text.passwordCancelled
-                    : text.browserCancelled(providerNames[cancelled.provider])}
-                </p>
+                <div className="entry-ordinary-cancelled">
+                  <span role="status" id={`${providerDescription}-outcome`}>
+                    {cancelled.provider === "password"
+                      ? text.passwordCancelled
+                      : text.browserCancelled(
+                          providerNames[cancelled.provider],
+                        )}
+                  </span>
+                  {browserHelp}
+                </div>
               )}
               <h1 className="entry-ordinary-title" ref={heading} tabIndex={-1}>
                 {restored ? text.restoreSignIn : text.methods}
@@ -694,15 +800,28 @@ export function SignInMethods({
                       }
                       type="button"
                       data-provider={provider}
+                      disabled={sheetBusy && waiting !== provider}
+                      aria-busy={
+                        (sheetBusy && waiting === provider) || undefined
+                      }
+                      aria-disabled={
+                        (sheetBusy && waiting === provider) || undefined
+                      }
                       aria-label={
                         gitlabOnly ? undefined : providerNames[provider]
                       }
                       aria-describedby={
-                        gitlabOnly
-                          ? providerDescription
-                          : providerDescription + provider
+                        systemSheet &&
+                        cancelled?.provider === provider &&
+                        cancelled.delivery === delivery
+                          ? `${providerDescription}-outcome`
+                          : gitlabOnly
+                            ? providerDescription
+                            : providerDescription + provider
                       }
-                      onClick={() => void start(provider)}
+                      onClick={() => {
+                        if (!sheetBusy) void start(provider);
+                      }}
                     >
                       {provider === "gitlab" && (
                         <svg
@@ -714,14 +833,34 @@ export function SignInMethods({
                         </svg>
                       )}
                       {gitlabOnly ? (
-                        text.gitlabSignIn
+                        systemSheet ? (
+                          <span className="entry-sheet-caption">
+                            <span aria-hidden="true">{text.gitlabSignIn}</span>
+                            <span aria-hidden="true">{text.sheetPending}</span>
+                            <span aria-hidden="true">{labels.cancelling}</span>
+                            <span>{progress ?? text.gitlabSignIn}</span>
+                          </span>
+                        ) : (
+                          text.gitlabSignIn
+                        )
                       ) : (
                         <span className="entry-link-method">
                           <strong>{providerNames[provider]}</strong>
-                          <small id={providerDescription + provider}>
-                            {linuxGitLab
-                              ? text.gitlabWindowHint
-                              : text.browserMethod}
+                          <small
+                            id={providerDescription + provider}
+                            data-hint={systemSheet ? text.sheetHint : undefined}
+                          >
+                            {systemSheet ? (
+                              <span>
+                                {waiting === provider
+                                  ? progress
+                                  : text.sheetHint}
+                              </span>
+                            ) : linuxGitLab ? (
+                              text.gitlabWindowHint
+                            ) : (
+                              text.browserMethod
+                            )}
                           </small>
                         </span>
                       )}
@@ -747,7 +886,11 @@ export function SignInMethods({
           )}
           {gitlabOnly && (
             <p id={providerDescription} className="entry-hint entry-link-hint">
-              {linuxGitLab ? text.gitlabWindowHint : text.browserHint}
+              {systemSheet
+                ? text.sheetOnlyHint
+                : linuxGitLab
+                  ? text.gitlabWindowHint
+                  : text.browserHint}
             </p>
           )}
           {link && (
@@ -755,15 +898,17 @@ export function SignInMethods({
               <button
                 className="entry-secondary entry-decline-link"
                 type="button"
-                onClick={link.dismiss}
+                disabled={finishing}
+                onClick={sheetBusy ? cancelCurrent : link.dismiss}
               >
-                {text.declineLink}
+                {exitCaption(text.declineLink)}
               </button>
               {onOtherServer && (
                 <button
                   ref={otherServer}
                   className="entry-secondary"
                   type="button"
+                  disabled={sheetBusy}
                   onClick={onOtherServer}
                 >
                   {text.otherServer}
@@ -771,21 +916,22 @@ export function SignInMethods({
               )}
             </div>
           )}
-          {!link && (onOtherServer || onBack) && (
+          {!link && (onOtherServer || (!systemSheet && onBack)) && (
             <div className="entry-ordinary-actions">
               <button
                 ref={onOtherServer ? otherServer : undefined}
                 className="entry-secondary"
                 type="button"
-                onClick={onOtherServer ?? onBack}
+                disabled={finishing}
+                onClick={sheetBusy ? cancelCurrent : (onOtherServer ?? onBack)}
               >
-                {onOtherServer ? text.otherServer : text.cancel}
+                {exitCaption(onOtherServer ? text.otherServer : text.cancel)}
               </button>
             </div>
           )}
         </>
       )}
-      {message && (
+      {message && !retry && (
         <p className="entry-error" role="alert">
           {message}
         </p>

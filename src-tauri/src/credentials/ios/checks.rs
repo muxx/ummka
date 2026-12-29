@@ -4,28 +4,7 @@ use super::{
 };
 use crate::sessions::AccountSessions;
 
-pub(crate) fn start() {
-    let Ok(stage) = std::env::var("UMMKA_IOS_KEYCHAIN_CHECK") else {
-        return;
-    };
-    std::thread::spawn(move || {
-        if !matches!(stage.as_str(), "save" | "restore" | "cleanup") {
-            return;
-        }
-        let status = match tauri::async_runtime::block_on(exercise(&stage)) {
-            Ok(()) => "passed".to_owned(),
-            Err(error) => format!("failed {error}"),
-        };
-        // The harness reads only the outcome, never the stored data.
-        let directory = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp");
-        let target = directory.join(format!("keychain-{stage}"));
-        let pending = target.with_extension("pending");
-        std::fs::write(&pending, status).unwrap();
-        std::fs::rename(pending, target).unwrap();
-    });
-}
-
-async fn exercise(stage: &str) -> Result<(), CredentialError> {
+pub(crate) async fn exercise(stage: &str) -> Result<(), CredentialError> {
     let profile = "io.github.muxx.ummka.test";
     let store = Keychain::new(profile)?;
     let separate = Keychain::new("io.github.muxx.ummka.test.preview")?;
@@ -49,11 +28,12 @@ async fn exercise(stage: &str) -> Result<(), CredentialError> {
                 .unwrap()
                 .is_none()
         );
-        for (site, secret, draft) in [
-            (installation, "fixture-one", "local"),
-            (other.installation(), "fixture-two", "peer"),
-        ] {
-            sessions.activate(site, &id, secret).await.unwrap();
+        crate::authentication::system_browser::check_saved_return(&sessions).await;
+        sessions
+            .activate(other.installation(), &id, "fixture-two")
+            .await
+            .unwrap();
+        for (site, draft) in [(installation, "local"), (other.installation(), "peer")] {
             let session = sessions.restore(site, &id).await.unwrap();
             let mut history = sessions.open_history(session).await.unwrap();
             history.save_draft(&channel, None, None, draft)?;

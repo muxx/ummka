@@ -179,3 +179,54 @@ body {
     transform: translateX(-50%);
   }
 }
+
+/* Use the window's safe width, including Split View. Keep the same form
+   mounted across changes in size and orientation. */
+.entry-window[data-ios]:has(
+  .entry-form,
+  .entry-link-identity,
+  .entry-saved-servers
+) {
+  container: ios-sign-in / inline-size;
+}
+@container ios-sign-in (min-width: 32.5rem) {
+  .entry-window[data-ios] .entry-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+    align-items: center;
+    padding: var(--scene-inset) 24px
+      calc(var(--scene-inset) + var(--bar-height));
+  }
+  .entry-window[data-ios] .entry-brand {
+    height: 64px;
+    padding: 0;
+  }
+  .entry-window[data-ios] .entry-pane {
+    width: min(100%, 440px);
+  }
+  .entry-window[data-ios] .entry-card {
+    padding: 28px 26px 26px;
+    border-radius: 18px;
+  }
+  .entry-window[data-ios][data-mobile] .entry-card:has(> .entry-link-identity) {
+    --entry-link-inset: 26px;
+    padding-block: 18px 26px;
+  }
+}
+@media (orientation: landscape) {
+  @container ios-sign-in (min-width: 50rem) {
+    .entry-window[data-ios] .entry-layout {
+      grid-template-columns: minmax(0, 1fr) minmax(0, min(440px, 44cqw));
+      column-gap: 32px;
+      padding-inline: clamp(24px, 4cqw, 96px);
+    }
+    .entry-window[data-ios] .entry-brand {
+      display: block;
+      height: clamp(64px, 9cqw, 112px);
+    }
+    .entry-window[data-ios] .entry-brand-small {
+      display: none;
+    }
+  }
+}

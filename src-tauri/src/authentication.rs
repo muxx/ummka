@@ -88,6 +88,8 @@ static ROUTES: LazyLock<[Route<'static>; 2]> = LazyLock::new(|| {
 pub struct NativeAuthentication {
     base: String,
     http: NativeHttp,
+    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+    fixture: Option<fn(Request) -> Response>,
 }
 
 impl NativeAuthentication {
@@ -103,6 +105,8 @@ impl NativeAuthentication {
         Ok(Self {
             base: base.into(),
             http: client()?,
+            #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+            fixture: None,
         })
     }
 
@@ -234,6 +238,13 @@ impl NativeAuthentication {
         request: Request,
         sensitive: impl Fn(&[u8]) -> bool,
     ) -> Result<Response, AuthError> {
+        #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+        let mut response = if let Some(send) = self.fixture {
+            send(request)
+        } else {
+            self.http.send(request).await?
+        };
+        #[cfg(not(all(target_os = "ios", target_env = "sim", feature = "ios-session-check")))]
         let mut response = self.http.send(request).await?;
         let status = response.status();
         if status.is_client_error() || status.is_server_error() {

@@ -18,6 +18,17 @@ export const entryText = {
     gitlabWindowWaiting: "Continue in the GitLab window",
     gitlabWindowUnavailable:
       "Couldn’t complete sign-in in the GitLab window. Try again.",
+    sheetHint: "iOS will ask for permission to open the sign-in page.",
+    sheetOnlyHint:
+      "iOS will ask for permission to open the sign-in page. Ummka won’t receive your password.",
+    sheetPending: "Waiting for sign-in in the system window",
+    sheetHelp: "Did the page show an error?",
+    sheetHelpText:
+      "If you saw “Invalid custom URL scheme”, ask your Mattermost administrator to allow io.github.muxx.ummka.auth://. Otherwise, check your connection and try again.",
+    sheetOpenError: "The sign-in page didn’t open",
+    sheetExchangeError: (provider: string) =>
+      `Sign-in with ${provider} wasn’t completed`,
+    sheetRetry: (provider: string) => `Sign in with ${provider}`,
     browserMethod: "Opens the system browser",
     linuxBrowserMethod: "Not yet available in Ummka for Linux",
     linuxBrowserOnly:
@@ -84,6 +95,17 @@ export const entryText = {
     gitlabWindowWaiting: "Продолжите в окне GitLab",
     gitlabWindowUnavailable:
       "Не удалось завершить вход в окне GitLab. Попробуйте ещё раз.",
+    sheetHint: "Система спросит разрешение и откроет страницу входа.",
+    sheetOnlyHint:
+      "Система спросит разрешение и откроет страницу входа. Пароль Ummka не получает.",
+    sheetPending: "Ждём вход в системном окне",
+    sheetHelp: "Страница показала ошибку?",
+    sheetHelpText:
+      "Если на ней «Некорректная пользовательская схема url», администратору Mattermost нужно разрешить io.github.muxx.ummka.auth://. При другой ошибке проверьте связь и повторите.",
+    sheetOpenError: "Страница входа не открылась",
+    sheetExchangeError: (provider: string) =>
+      `Вход через ${provider} не завершён`,
+    sheetRetry: (provider: string) => `Войти через ${provider}`,
     browserMethod: "Откроется системный браузер",
     linuxBrowserMethod: "Пока недоступно в Ummka для Linux",
     linuxBrowserOnly:

@@ -284,8 +284,11 @@ pub(crate) async fn quit_during_identity(
         tokio::time::timeout(std::time::Duration::from_secs(8), http.send(received)).await??;
     assert!(response.status().is_success());
     let (send, receive) = tokio::sync::oneshot::channel();
-    let queued = BrowserSignIn::new(client.clone(), BrowserProvider::GitLab)
-        .receive_callback(accounts.clone(), receive);
+    let queued = BrowserSignIn::new(client.clone(), BrowserProvider::GitLab).receive_callback(
+        accounts.clone(),
+        receive,
+        || {},
+    );
     send.send(Ok("io.github.muxx.ummka.auth://callback?MMAUTHTOKEN=fixture-grant-browser-queued&MMCSRF=fixture-csrf".to_owned())).unwrap();
     let password_client = client.clone();
     let password = tokio::spawn(async move {

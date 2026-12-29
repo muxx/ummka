@@ -74,13 +74,20 @@ impl BrowserActionError {
     }
 }
 
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub(crate) enum BrowserProgress {
+    Started { id: String },
+    Returned,
+}
+
 #[tauri::command]
 pub(crate) async fn sign_in_with_browser<R: Runtime>(
     webview: Webview<R>,
     server_url: String,
     provider: BrowserProvider,
     language: crate::entry_language::Language,
-    on_started: Channel<String>,
+    on_progress: Channel<BrowserProgress>,
 ) -> Result<String, BrowserActionError> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let owner = crate::authentication::history_reset::ResetOwner::begin(&webview);
@@ -99,12 +106,22 @@ pub(crate) async fn sign_in_with_browser<R: Runtime>(
                 cause: PresentationError::Unavailable,
             })?;
     let sessions = webview.state::<AccountSessions>();
+    let returned = on_progress.clone();
     let account = BrowserSignIn::new(client, provider)
-        .sign_in_using_system_browser(&window, &sessions, language, |id| {
-            on_started
-                .send(id.to_string())
-                .map_err(|_| PresentationError::Unavailable)
-        })
+        .sign_in_using_system_browser(
+            &window,
+            &sessions,
+            language,
+            |id| {
+                on_progress
+                    .send(BrowserProgress::Started { id: id.to_string() })
+                    .map_err(|_| PresentationError::Unavailable)
+            },
+            move || {
+                // The grant is already ours. Losing the page must not interrupt its verification.
+                let _ = returned.send(BrowserProgress::Returned);
+            },
+        )
         .await
         .map_err(|error| {
             BrowserActionError::project(

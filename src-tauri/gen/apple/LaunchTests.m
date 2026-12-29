@@ -1,4 +1,5 @@
 #import <XCTest/XCTest.h>
+#import <notify.h>
 
 @interface LaunchTests : XCTestCase
 @end
@@ -30,11 +31,17 @@
         [self expectationForPredicate:ready evaluatedWithObject:field handler:nil];
         [self waitForExpectationsWithTimeout:20 handler:nil];
         [field tap];
+        // During a cold iPad launch WKWebView can replace the focused node
+        // before the keyboard arrives. Reacquire the target once if necessary.
+        if (![app.keyboards.firstMatch waitForExistenceWithTimeout:5]) {
+            [fields.firstMatch tap];
+        }
         // The second launch is allowed to restore a draft.
         if ([field.value isEqual:first]) {
-            [field typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];
+            [app typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];
         }
-        [field typeText:address];
+        // Send through the active responder, then check the exact target below.
+        [app typeText:address];
         // WebKit can replace the accessibility node while the iPad keyboard opens.
         // Match the exact value on a fresh snapshot of the server field.
         XCUIElement *entered = [fields matchingPredicate:[NSPredicate predicateWithFormat:@"value == %@", address]].firstMatch;
@@ -47,4 +54,29 @@
     }
 }
 
+
+- (void)testSystemBrowser {
+    self.continueAfterFailure = NO;
+    XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
+    app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"browser"};
+    [app launch];
+    XCUIApplication *system = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
+    // The consent alert may belong to the app or SpringBoard. No provider is contacted.
+    XCUIElement *prompt = app.alerts.firstMatch;
+    XCUIElement *external = system.alerts.firstMatch;
+    NSPredicate *visible = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return prompt.exists || external.exists;
+    }];
+    [self expectationForPredicate:visible evaluatedWithObject:app handler:nil];
+    [self waitForExpectationsWithTimeout:60 handler:nil];
+    XCUIElement *alert = prompt.exists ? prompt : external;
+    XCTAssertTrue([alert.debugDescription containsString:@"127.0.0.1"], @"%@", alert.debugDescription);
+    XCTAssertEqual(notify_post("app.ummka.check.visible"), NOTIFY_STATUS_OK);
+    XCTAssertTrue([alert waitForNonExistenceWithTimeout:15]);
+    XCTAssertEqual(notify_post("app.ummka.check.gone"), NOTIFY_STATUS_OK);
+    XCTAssertTrue([alert waitForExistenceWithTimeout:20]);
+    XCTAssertTrue([alert.debugDescription containsString:@"127.0.0.1"]);
+    [alert.buttons[@"Cancel"] tap];
+    XCTAssertTrue([alert waitForNonExistenceWithTimeout:15]);
+}
 @end
