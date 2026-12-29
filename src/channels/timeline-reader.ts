@@ -1368,6 +1368,15 @@ export function createTimelineReader(
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
         }
       } else if (target) {
+        // The channel listener is now installed. Never publish an invalidated
+        // snapshot or reuse one after a gap in observation.
+        const handoff = prepared?.takeSaved?.();
+        if (handoff === "invalid") {
+          prepared = undefined;
+          clearPage("unavailable");
+          return;
+        }
+        if (handoff === "expired") prepared = undefined;
         const result =
           prepared ??
           (await prepareFocusedConversation(

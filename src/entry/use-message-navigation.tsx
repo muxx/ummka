@@ -949,7 +949,7 @@ export function useMessageNavigation(
     setReadingNotice("busy");
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
     let presented = false;
-    let stopWatching: (() => void) | undefined;
+    let watch: ReturnType<typeof watchChannelReturn> | undefined;
     let attemptSignal = task.signal;
     let consume: (() => boolean) | undefined;
     try {
@@ -1041,7 +1041,7 @@ export function useMessageNavigation(
         channel
           ? async (origin, signal) => {
               attemptSignal = signal;
-              stopWatching = watchChannelReturn(connection, origin, () =>
+              watch = watchChannelReturn(connection, origin, () =>
                 task.abort(),
               );
               const saved = await savedLinkReturn(
@@ -1053,8 +1053,8 @@ export function useMessageNavigation(
               );
               if (saved.kind === "missing") {
                 if (!navigator.onLine) return { kind: "offline" as const };
-                stopWatching();
-                stopWatching = undefined;
+                watch.close();
+                watch = undefined;
                 if (current.current?.controller === task)
                   current.current.kind = "reading";
               }
@@ -1125,7 +1125,9 @@ export function useMessageNavigation(
       }
       if (!sidebar?.data.channels.some(({ id }) => id === origin.channelId))
         return unavailable();
-      let prepared: PreparedConversation | undefined = cached?.prepared;
+      let prepared: PreparedConversation | undefined = cached
+        ? { ...cached.prepared, takeSaved: watch?.take }
+        : undefined;
       if (!prepared && !origin.inbox) {
         const result = await prepareFocusedConversation(
           connection,
@@ -1226,7 +1228,7 @@ export function useMessageNavigation(
         else setReadingNotice("failed");
       }
     } finally {
-      stopWatching?.();
+      watch?.close();
       if (!presented) thread?.close();
       if (current.current?.controller === task) {
         current.current = null;

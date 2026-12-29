@@ -4775,3 +4775,32 @@ test("a stale retry cannot interrupt the current reconnect request", async () =>
   expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2);
   expect(view.result.current.refreshFailure).toBeUndefined();
 });
+
+test("an expired channel link window is read again after the timeline subscribes", async () => {
+  const native = account();
+  const updated = {
+    ...root,
+    message: "Later local edit",
+    editAt: 300,
+    updateAt: 300,
+  };
+  native.readChannelWindow.mockResolvedValue(page(updated));
+  const view = open(native, {
+    online: false,
+    request: {
+      ...focus(),
+      prepared: {
+        status: "ready",
+        page: page(root),
+        anchorId: root.id,
+        takeSaved: () => "expired",
+      },
+    },
+  });
+  expect(view.result.current.page).toBeNull();
+  await waitFor(() =>
+    expect(view.result.current.page?.posts).toEqual([updated]),
+  );
+  expect(native.readChannelWindow).toHaveBeenCalledTimes(1);
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});

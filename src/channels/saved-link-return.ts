@@ -26,14 +26,20 @@ export function watchChannelReturn(
   origin: ChannelOrigin,
   invalidate: () => void,
 ) {
-  return connection.subscribeToChannelHistory(
+  let valid = true;
+  const changed = () => {
+    valid = false;
+    invalidate();
+  };
+  let subscribed = true;
+  const unsubscribe = connection.subscribeToChannelHistory(
     origin.channelId,
     (_source, posts, _order, _time, _reaction, access) => {
       if (
         access?.length ||
         posts?.some((p) => p.kind === "remove" || p.id === origin.postId)
       )
-        invalidate();
+        changed();
     },
     undefined,
     (change) => {
@@ -42,9 +48,23 @@ export function watchChannelReturn(
         change.kind === "deleted" ||
         (change.kind === "edited" && change.postId === origin.postId)
       )
-        invalidate();
+        changed();
     },
   );
+  function close() {
+    if (!subscribed) return;
+    subscribed = false;
+    unsubscribe();
+  }
+  return {
+    close,
+    take(): "invalid" | "ready" | "expired" {
+      const active = subscribed;
+      close();
+      if (!valid) return "invalid";
+      return active ? "ready" : "expired";
+    },
+  };
 }
 
 export async function savedLinkReturn(

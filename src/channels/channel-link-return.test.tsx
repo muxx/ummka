@@ -79,6 +79,11 @@ test.each(["offline", "slow", "failure"])(
         }),
         expect.anything(),
       );
+      expect(
+        account.readChannelWindow.mock.calls.filter(
+          ([q]) => q.kind === "around" && q.postId === source.id,
+        ),
+      ).toHaveLength(1);
       expect(account.readPostAnchor).not.toHaveBeenCalled();
       if (mode === "offline") {
         expect(account.readPostDestination).not.toHaveBeenCalled();
@@ -278,6 +283,46 @@ test("channel link return restores the edited saved row if the link is gone", as
     const row = screen.getByText(source.message).closest("article");
     expect(document.activeElement).toBe(row);
     expect(observedReadingHistory().hasPrevious()).toBe(false);
+  } finally {
+    network(true);
+  }
+});
+
+test("channel link return rejects a deletion after selection before the timeline subscribes", async () => {
+  const { account, source, back } = await follow();
+  const read = account.readJoinedTeams.getMockImplementation();
+  if (!read) throw new Error("Missing team directory");
+  let deleted = false;
+  // The selection checks membership, accepts the request and reads the directory again.
+  account.readJoinedTeams
+    .mockImplementationOnce(read)
+    .mockImplementationOnce((...args) => {
+      deleted = true;
+      account.readChannelWindow.mockResolvedValue(null);
+      account.notifyChannelHistoryChanged(home, undefined, [
+        { kind: "remove", channelId: home, id: source.id },
+      ]);
+      return read(...args);
+    });
+  network(false);
+  try {
+    const frames: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node.textContent?.includes("Second")) frames.push("deleted row");
+    });
+    observer.observe(document.body, { subtree: true, childList: true });
+    try {
+      await act(async () => fireEvent.click(back));
+      await screen.findByRole("textbox", { name: "Message #Home…" });
+      expect(deleted).toBe(true);
+      expect(frames).toEqual([]);
+      expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+    } finally {
+      observer.disconnect();
+    }
   } finally {
     network(true);
   }
