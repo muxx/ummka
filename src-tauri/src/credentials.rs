@@ -4,7 +4,13 @@ use std::fmt;
 
 #[cfg(target_os = "android")]
 pub mod android;
-#[cfg(any(test, target_os = "macos", target_os = "android", target_os = "linux"))]
+#[cfg(any(
+    test,
+    target_os = "macos",
+    target_os = "android",
+    target_os = "linux",
+    target_os = "ios"
+))]
 mod files;
 #[cfg(any(test, target_os = "ios"))]
 pub mod ios;
@@ -126,6 +132,11 @@ pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, Cred
     Ok(Box::new(mac_store(id)?))
 }
 
+#[cfg(target_os = "ios")]
+pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
+    Ok(Box::new(ios::Keychain::new(id)?))
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
     Ok(Box::new(android::AndroidCredentialStore::for_app()?))
@@ -136,7 +147,12 @@ pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, Cred
     Ok(Box::new(linux::LinuxCredentialStore::for_user(id)?))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "linux",
+    target_os = "ios"
+)))]
 pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
     Err(CredentialError::StorageUnavailable)
 }

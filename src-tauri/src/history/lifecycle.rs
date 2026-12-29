@@ -11,7 +11,7 @@ pub struct AccountHistory {
 }
 
 impl AccountHistory {
-    #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+    #[cfg(any(test, target_os = "linux", target_os = "ios"))]
     pub(crate) fn generation(&self) -> [u8; 16] {
         self.owner.generation
     }
@@ -77,6 +77,7 @@ impl HistoryDatabase {
         Self::open(root, account.installation()).map(Some)
     }
 
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(crate) fn retire_existing(
         root: &Path,
         account: &Account,
@@ -88,6 +89,7 @@ impl HistoryDatabase {
         database.retire(account, credential_exists)
     }
 
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn retire(
         &mut self,
         account: &Account,
@@ -101,7 +103,7 @@ impl HistoryDatabase {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(test, target_os = "linux", target_os = "ios"))]
     pub(crate) fn publish_login<E: From<HistoryError>>(
         root: &Path,
         account: &Account,
@@ -127,7 +129,7 @@ impl HistoryDatabase {
             .generation)
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "ios"))]
     pub(crate) fn stored_generation(
         root: &Path,
         account: &Account,

@@ -1,9 +1,11 @@
 //! One generic-password item per app profile and canonical installation.
 //! Call from a blocking worker. Only the app process has access to these items.
-use super::{Account, CredentialError, Removal, SessionToken};
+use super::{Account, CredentialError, CredentialStore, LoginHistory, Removal, SessionToken};
+use crate::history::{AccountHistory, HistoryDatabase, HistoryError, originals::OriginalLocations};
 use crate::rest::is_mattermost_id;
 use crate::sessions::validate_installation;
 use sha2::{Digest, Sha256};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-keychain-check"))]
@@ -14,6 +16,13 @@ mod security;
 mod tests;
 
 static WRITER: Mutex<()> = Mutex::new(());
+
+fn digest(value: &str) -> String {
+    Sha256::digest(value)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
 
 struct Key {
     service: String,
@@ -32,10 +41,7 @@ impl Key {
         }
         Ok(Self {
             service: format!("{profile}.mattermost.sessions"),
-            installation: Sha256::digest(installation)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect(),
+            installation: digest(installation),
         })
     }
 }
@@ -52,31 +58,67 @@ struct Login {
 }
 
 impl Login {
+    fn encode(account: &Account, token: &SessionToken, generation: [u8; 16]) -> Vec<u8> {
+        let mut value = b"2\n".to_vec();
+        value.extend_from_slice(&generation);
+        value.extend_from_slice(account.user_id().as_bytes());
+        value.push(b'\n');
+        value.extend_from_slice(token.secret());
+        value
+    }
+
     fn decode(value: &[u8]) -> Result<Self, CredentialError> {
-        let (user_id, token) = std::str::from_utf8(value)
+        let (generation, payload) = value
+            .strip_prefix(b"2\n")
+            .and_then(|bytes| bytes.split_first_chunk::<16>())
+            .ok_or(CredentialError::InvalidEntry)?;
+        let (user_id, secret) = std::str::from_utf8(payload)
             .ok()
-            .and_then(|s| s.strip_prefix("1\n"))
             .and_then(|s| s.split_once('\n'))
             .filter(|(id, _)| is_mattermost_id(id))
             .ok_or(CredentialError::InvalidEntry)?;
+        let mut token = SessionToken::new(secret).map_err(|_| CredentialError::InvalidEntry)?;
+        token.history_generation = Some(*generation);
         Ok(Self {
             user_id: user_id.to_owned(),
-            token: SessionToken::new(token).map_err(|_| CredentialError::InvalidEntry)?,
+            token,
         })
     }
 }
 
-pub struct Keychain<'a> {
-    profile: &'a str,
+pub(super) struct Keychain<'a> {
+    profile: String,
     items: &'a dyn Items,
+    root: PathBuf,
+    cache: PathBuf,
+}
+
+fn writer() -> Result<std::sync::MutexGuard<'static, ()>, CredentialError> {
+    WRITER
+        .lock()
+        .map_err(|_| CredentialError::StorageUnavailable)
+}
+
+impl Keychain<'static> {
+    #[cfg(target_os = "ios")]
+    pub(super) fn new(profile: &str) -> Result<Self, CredentialError> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or(CredentialError::StorageUnavailable)?;
+        Ok(Self::at(home, profile, &security::Security))
+    }
 }
 
 impl<'a> Keychain<'a> {
-    #[cfg(target_os = "ios")]
-    pub fn new(profile: &'a str) -> Self {
+    fn at(home: PathBuf, profile: &str, items: &'a dyn Items) -> Self {
+        // A case-insensitive filesystem must distinguish the same profiles as Keychain.
+        let scope = digest(profile);
         Self {
-            profile,
-            items: &security::Security,
+            profile: profile.to_owned(),
+            items,
+            root: home.join("Library/Application Support").join(&scope),
+            cache: home.join("Library/Caches").join(scope),
         }
     }
 
@@ -88,49 +130,229 @@ impl<'a> Keychain<'a> {
             .transpose()
     }
 
-    pub fn owner(&self, installation: &str) -> Result<Option<String>, CredentialError> {
-        let key = Key::new(self.profile, installation)?;
-        Ok(self.login(&key)?.map(|login| login.user_id))
+    // The writer excludes a new login throughout this check. A missing owner
+    // means sign-out committed, the first save never committed, or a reinstall
+    // left only Keychain. An unreadable database is never treated as missing.
+    fn committed(
+        &self,
+        key: &Key,
+        installation: &str,
+        user_id: &str,
+    ) -> Result<Option<[u8; 16]>, CredentialError> {
+        let account =
+            Account::new(installation, user_id).map_err(|_| CredentialError::InvalidEntry)?;
+        let generation = HistoryDatabase::stored_generation(&self.root, &account)?;
+        if generation.is_none() {
+            super::files::remove(&self.root, &self.cache, &account)?;
+            self.items.delete(key)?;
+        }
+        Ok(generation)
     }
 
-    pub fn read(&self, account: &Account) -> Result<Option<SessionToken>, CredentialError> {
-        let key = Key::new(self.profile, account.installation())?;
+    fn bound(&self, installation: &str) -> Result<Option<Login>, CredentialError> {
+        let key = Key::new(&self.profile, installation)?;
+        let Some(login) = self.login(&key)? else {
+            return Ok(None);
+        };
+        let generation = self.committed(&key, installation, &login.user_id)?;
+        Ok((generation == login.token.history_generation).then_some(login))
+    }
+
+    fn bound_token(&self, account: &Account) -> Result<Option<SessionToken>, CredentialError> {
         Ok(self
-            .login(&key)?
+            .bound(account.installation())?
             .filter(|login| login.user_id == account.user_id())
             .map(|login| login.token))
     }
 
-    pub fn save(&self, account: &Account, token: &SessionToken) -> Result<(), CredentialError> {
-        let key = Key::new(self.profile, account.installation())?;
-        let _writer = WRITER
-            .lock()
-            .map_err(|_| CredentialError::StorageUnavailable)?;
-        let current = self.login(&key)?;
-        if let Some(login) = &current {
-            super::allow_account(account, std::slice::from_ref(&login.user_id))?;
+    fn cleanup_state(
+        &self,
+        account: &Account,
+        key: &Key,
+        expected: Option<[u8; 16]>,
+        bearer: Option<&SessionToken>,
+    ) -> Result<RemovalState, CredentialError> {
+        let login = self.login(key)?;
+        if let Some(login) = &login
+            && (login.user_id != account.user_id()
+                || expected
+                    .is_some_and(|generation| Some(generation) != login.token.history_generation)
+                || bearer.is_some_and(|token| token.secret() != login.token.secret()))
+        {
+            return Ok(RemovalState::Superseded);
         }
-        let mut value = format!("1\n{}\n", account.user_id()).into_bytes();
-        value.extend_from_slice(token.secret());
-        self.items.store(&key, &value, current.is_some())
+        match HistoryDatabase::stored_generation(&self.root, account) {
+            Err(HistoryError::OwnerConflict) => return Ok(RemovalState::Superseded),
+            Ok(Some(generation)) if expected.is_some_and(|old| old != generation) => {
+                return Ok(RemovalState::Superseded);
+            }
+            result => {
+                result?;
+            }
+        }
+        Ok(if login.is_some() {
+            RemovalState::Stored
+        } else {
+            RemovalState::Absent
+        })
     }
 
-    pub fn remove_matching(
+    fn remove_entry(
+        &self,
+        account: &Account,
+        expected: Option<[u8; 16]>,
+        bearer: Option<&SessionToken>,
+    ) -> Result<Removal, CredentialError> {
+        let _writer = writer()?;
+        let key = Key::new(&self.profile, account.installation())?;
+        let state = self.cleanup_state(account, &key, expected, bearer)?;
+        if matches!(state, RemovalState::Superseded) {
+            return Ok(Removal::Superseded);
+        }
+        // Revoke SQLite ownership first. A crash leaves a discoverable cleanup
+        // target, but no restorable session. A retry also finishes reclamation.
+        super::files::remove(&self.root, &self.cache, account)?;
+        if matches!(state, RemovalState::Stored) {
+            self.items.delete(&key)?;
+        }
+        Ok(Removal::Removed)
+    }
+}
+
+enum RemovalState {
+    Stored,
+    Absent,
+    Superseded,
+}
+
+impl CredentialStore for Keychain<'_> {
+    fn persist(
+        &self,
+        account: &Account,
+        token: &SessionToken,
+        _: LoginHistory,
+    ) -> Result<Option<[u8; 16]>, CredentialError> {
+        let _writer = writer()?;
+        let key = Key::new(&self.profile, account.installation())?;
+        let mut previous = self.items.load(&key)?;
+        if let Some(value) = &previous {
+            let login = Login::decode(value)?;
+            if self
+                .committed(&key, account.installation(), &login.user_id)?
+                .is_some()
+            {
+                super::allow_account(account, &[login.user_id])?;
+            } else {
+                previous = None;
+            }
+        }
+        let mut published = false;
+        let result = HistoryDatabase::publish_login(
+            &self.root,
+            account,
+            previous.is_some(),
+            |generation, had_owner| {
+                let originals = OriginalLocations::new(&self.root, &self.cache, account);
+                if had_owner {
+                    originals.retire_abandoned()
+                } else {
+                    originals.purge()
+                }
+                .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
+                self.items.store(
+                    &key,
+                    &Login::encode(account, token, generation),
+                    previous.is_some(),
+                )?;
+                published = true;
+                Ok::<_, CredentialError>(())
+            },
+        );
+        if published && result.is_err() {
+            // If compensation itself fails, the generation check still rejects the staged item.
+            match previous {
+                Some(value) => self.items.store(&key, &value, true)?,
+                None => self.items.delete(&key)?,
+            }
+        }
+        result.map(Some)
+    }
+
+    fn open_history(
+        &self,
+        account: &Account,
+        expected: &SessionToken,
+    ) -> Result<AccountHistory, CredentialError> {
+        let _writer = writer()?;
+        let history = super::bind_history(
+            &self.root,
+            &self.cache,
+            account,
+            expected,
+            self.bound_token(account)?,
+        )?;
+        if Some(history.generation()) != expected.history_generation {
+            return Err(CredentialError::SessionUnavailable);
+        }
+        Ok(history)
+    }
+
+    fn account_ids(&self, installation: &str) -> Result<Vec<String>, CredentialError> {
+        let _writer = writer()?;
+        let key = Key::new(&self.profile, installation)?;
+        Ok(self
+            .login(&key)?
+            .into_iter()
+            .map(|login| login.user_id)
+            .collect())
+    }
+
+    fn current_account_id(&self, installation: &str) -> Result<Option<String>, CredentialError> {
+        let _writer = writer()?;
+        Ok(self.bound(installation)?.map(|login| login.user_id))
+    }
+
+    fn read(&self, account: &Account) -> Result<Option<SessionToken>, CredentialError> {
+        let _writer = writer()?;
+        self.bound_token(account)
+    }
+
+    fn remove(&self, account: &Account) -> Result<(), CredentialError> {
+        match self.remove_entry(account, None, None)? {
+            Removal::Removed => Ok(()),
+            Removal::Superseded => Err(CredentialError::InstallationAccountConflict),
+        }
+    }
+
+    fn remove_matching(
         &self,
         account: &Account,
         expected: &SessionToken,
     ) -> Result<Removal, CredentialError> {
-        let key = Key::new(self.profile, account.installation())?;
-        let _writer = WRITER
-            .lock()
-            .map_err(|_| CredentialError::StorageUnavailable)?;
-        let Some(login) = self.login(&key)? else {
-            return Ok(Removal::Removed);
-        };
-        if login.user_id != account.user_id() || login.token.secret() != expected.secret() {
+        let Some(generation) = expected.history_generation else {
             return Ok(Removal::Superseded);
-        }
-        self.items.delete(&key)?;
-        Ok(Removal::Removed)
+        };
+        self.remove_entry(account, Some(generation), Some(expected))
+    }
+
+    fn has_retired_cleanup(
+        &self,
+        account: &Account,
+        generation: [u8; 16],
+    ) -> Result<bool, CredentialError> {
+        let _writer = writer()?;
+        let key = Key::new(&self.profile, account.installation())?;
+        Ok(matches!(
+            self.cleanup_state(account, &key, Some(generation), None)?,
+            RemovalState::Stored
+        ))
+    }
+
+    fn remove_retired(
+        &self,
+        account: &Account,
+        generation: [u8; 16],
+    ) -> Result<Removal, CredentialError> {
+        self.remove_entry(account, Some(generation), None)
     }
 }

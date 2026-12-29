@@ -32,7 +32,7 @@ check_keychain() {
     xcrun simctl install "$device" "$tools/Keychain.app"
     data=$(xcrun simctl get_app_container "$device" "$id" data)
     [[ -d "$data/tmp" ]] || return 1
-    for phase in save restore; do
+    for phase in save restore cleanup; do
         receipt="$data/tmp/keychain-$phase"
         [[ ! -e "$receipt" ]] || return 1
         SIMCTL_CHILD_UMMKA_IOS_KEYCHAIN_CHECK=$phase xcrun simctl launch "$device" "$id"
@@ -46,7 +46,7 @@ check_keychain() {
         fi
         xcrun simctl terminate "$device" "$id"
     done
-    echo "Verified Keychain across two launches on $type"
+    echo "Verified Keychain and offline history across three launches on $type"
 }
 
 check_device() (

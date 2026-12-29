@@ -210,6 +210,7 @@ impl HistoryDatabase {
     }
 
     /// Rotate the generation of a newly authenticated session while preserving that user's rows.
+    #[cfg(any(test, not(target_os = "ios")))]
     fn new_login(&mut self, account: &Account) -> Result<HistoryOwner, HistoryError> {
         self.bind(account, Login::New)
     }

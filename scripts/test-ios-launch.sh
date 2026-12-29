@@ -64,8 +64,8 @@ verify() {
         exit 1
     fi
 }
-phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "delete $phone")
-pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "delete $pad")
+phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "cleanup $phone" "stop $phone" "delete $phone")
+pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "cleanup $pad" "stop $pad" "delete $pad")
 verify passed 0 "${phone_ok[@]}" "${pad_ok[@]}"
 verify denied 1 "save $phone" "stop $phone" "restore $phone" "capture $phone" "delete $phone"
 verify empty 1 "capture $phone" "delete $phone"

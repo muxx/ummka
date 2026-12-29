@@ -1,17 +1,18 @@
-//! Simulator only. Two independent app processes share the real iOS Keychain.
-use super::{Account, CredentialError, Keychain, Removal, SessionToken};
+//! Simulator only. Separate app processes share the real iOS Keychain and sandbox.
+use super::{
+    Account, CredentialError, CredentialStore, HistoryDatabase, Keychain, Removal, SessionToken,
+};
+use crate::sessions::AccountSessions;
 
 pub(crate) fn start() {
     let Ok(stage) = std::env::var("UMMKA_IOS_KEYCHAIN_CHECK") else {
         return;
     };
     std::thread::spawn(move || {
-        let save = match stage.as_str() {
-            "save" => true,
-            "restore" => false,
-            _ => return,
-        };
-        let status = match exercise(save) {
+        if !matches!(stage.as_str(), "save" | "restore" | "cleanup") {
+            return;
+        }
+        let status = match tauri::async_runtime::block_on(exercise(&stage)) {
             Ok(()) => "passed".to_owned(),
             Err(error) => format!("failed {error}"),
         };
@@ -24,7 +25,11 @@ pub(crate) fn start() {
     });
 }
 
-fn exercise(save: bool) -> Result<(), CredentialError> {
+async fn exercise(stage: &str) -> Result<(), CredentialError> {
+    let profile = "io.github.muxx.ummka.test";
+    let store = Keychain::new(profile)?;
+    let separate = Keychain::new("io.github.muxx.ummka.test.preview")?;
+    let sessions = AccountSessions::for_application(profile.to_owned());
     let installation = "https://ios.example.test/chat";
     let id = "u".repeat(26);
     let account = Account::new(installation, &id).unwrap();
@@ -32,71 +37,131 @@ fn exercise(save: bool) -> Result<(), CredentialError> {
     let conflicting = Account::new(installation, &"v".repeat(26)).unwrap();
     let first = SessionToken::new("fixture-one").unwrap();
     let next = SessionToken::new("fixture-two").unwrap();
-    let store = Keychain::new("io.github.muxx.ummka.test");
-    let separate = Keychain::new("io.github.muxx.ummka.test.preview");
-    if save {
-        assert!(store.owner(installation)?.is_none());
-        store.save(&account, &first)?;
-        assert!(store.read(&other)?.is_none());
+    let channel = "c".repeat(26);
+    if stage == "save" {
+        assert!(store.current_account_id(installation)?.is_none());
+        for (site, secret, draft) in [
+            (installation, "fixture-one", "local"),
+            (other.installation(), "fixture-two", "peer"),
+        ] {
+            sessions.activate(site, &id, secret).await.unwrap();
+            let session = sessions.restore(site, &id).await.unwrap();
+            let mut history = sessions.open_history(session).await.unwrap();
+            history.save_draft(&channel, None, None, draft)?;
+        }
         assert!(separate.read(&account)?.is_none());
-        store.save(&other, &next)?;
         separate.save(&account, &next)?;
-    } else {
-        assert_eq!(store.owner(installation)?.as_deref(), Some(id.as_str()));
+        return Ok(());
+    }
+
+    let peer = sessions.restore(other.installation(), &id).await.unwrap();
+    {
+        let mut history = sessions.open_history(peer.clone()).await.unwrap();
+        assert_eq!(history.read_draft(&channel, None)?.message, "peer");
+    }
+    assert!(store.read(&other)?.unwrap().secret() == next.secret());
+    if stage == "restore" {
+        let old = sessions.restore(installation, &id).await.unwrap();
+        {
+            let mut history = sessions.open_history(old.clone()).await.unwrap();
+            assert_eq!(history.read_draft(&channel, None)?.message, "local");
+        }
+        assert_eq!(
+            store.current_account_id(installation)?.as_deref(),
+            Some(id.as_str())
+        );
         assert!(store.read(&conflicting)?.is_none());
         assert_eq!(
             store.save(&conflicting, &next),
             Err(CredentialError::InstallationAccountConflict)
         );
-        assert!(store.read(&account)?.unwrap().secret() == first.secret());
-        store.save(&account, &next)?;
+        let original = store.read(&account)?.unwrap();
+        assert!(original.secret() == first.secret());
+        sessions
+            .activate(installation, &id, "fixture-one")
+            .await
+            .unwrap();
         assert_eq!(
-            store.remove_matching(&account, &first)?,
+            sessions.forget_current(old).await.unwrap(),
             Removal::Superseded
         );
-        assert!(store.read(&account)?.unwrap().secret() == next.secret());
-        assert_eq!(store.remove_matching(&account, &next)?, Removal::Removed);
-        assert_eq!(store.remove_matching(&account, &next)?, Removal::Removed);
-        assert!(store.owner(installation)?.is_none());
-        assert!(store.read(&other)?.unwrap().secret() == next.secret());
+        assert_eq!(
+            store.remove_matching(&account, &original)?,
+            Removal::Superseded
+        );
+        let fresh = sessions.restore(installation, &id).await.unwrap();
+        assert_eq!(
+            sessions.forget_current(fresh).await.unwrap(),
+            Removal::Removed
+        );
+        assert!(store.account_ids(installation)?.is_empty());
         assert!(separate.read(&account)?.unwrap().secret() == next.secret());
-        assert_eq!(store.remove_matching(&other, &next)?, Removal::Removed);
-        assert_eq!(separate.remove_matching(&account, &next)?, Removal::Removed);
-
-        let key = super::Key::new(store.profile, installation)?;
-        store.save(&account, &first)?;
-        super::security::set_test_protection(&key, false)?;
-        assert!(matches!(
-            store.read(&account),
-            Err(CredentialError::InvalidEntry)
-        ));
-        assert_eq!(
-            store.save(&account, &next),
-            Err(CredentialError::InvalidEntry)
-        );
-        assert_eq!(
-            store.remove_matching(&account, &first),
-            Err(CredentialError::InvalidEntry)
-        );
-        super::security::set_test_protection(&key, true)?;
-        assert!(store.read(&account)?.unwrap().secret() == first.secret());
-        assert_eq!(store.remove_matching(&account, &first)?, Removal::Removed);
-
-        store.items.store(&key, b"invalid", false)?;
-        assert_eq!(
-            store.owner(installation),
-            Err(CredentialError::InvalidEntry)
-        );
-        assert_eq!(
-            store.save(&account, &first),
-            Err(CredentialError::InvalidEntry)
-        );
-        assert_eq!(
-            store.remove_matching(&account, &first),
-            Err(CredentialError::InvalidEntry)
-        );
-        assert!(store.items.load(&key)?.as_deref() == Some(b"invalid".as_slice()));
-        store.items.delete(&key)?;
+        // Terminate after SQLite has been purged, before the final Keychain deletion.
+        HistoryDatabase::purge_account(&separate.root, &account)?;
+        return Ok(());
     }
+
+    assert!(sessions.restore(installation, &id).await.is_err());
+    assert!(sessions.account_ids(installation).await.unwrap().is_empty());
+    let interrupted = AccountSessions::for_application(separate.profile.clone());
+    assert_eq!(
+        interrupted.account_ids(installation).await.unwrap(),
+        [id.as_str()]
+    );
+    assert!(interrupted.restore(installation, &id).await.is_err());
+    assert!(
+        interrupted
+            .current_account_id(installation)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(separate.account_ids(installation)?.is_empty());
+    assert_eq!(
+        sessions.forget_current(peer).await.unwrap(),
+        Removal::Removed
+    );
+    let key = super::Key::new(profile, installation)?;
+    store.save(&account, &first)?;
+    let first = store.read(&account)?.unwrap();
+    assert!(
+        store
+            .open_history(&account, &first)?
+            .read_draft(&channel, None)?
+            .message
+            .is_empty()
+    );
+    super::security::set_test_protection(&key, false)?;
+    assert!(matches!(
+        store.read(&account),
+        Err(CredentialError::InvalidEntry)
+    ));
+    assert_eq!(
+        store.save(&account, &next),
+        Err(CredentialError::InvalidEntry)
+    );
+    assert_eq!(
+        store.remove_matching(&account, &first),
+        Err(CredentialError::InvalidEntry)
+    );
+    super::security::set_test_protection(&key, true)?;
+    assert!(store.read(&account)?.unwrap().secret() == first.secret());
+    assert_eq!(store.remove_matching(&account, &first)?, Removal::Removed);
+
+    store.items.store(&key, b"invalid", false)?;
+    assert_eq!(
+        store.current_account_id(installation),
+        Err(CredentialError::InvalidEntry)
+    );
+    assert_eq!(
+        store.save(&account, &first),
+        Err(CredentialError::InvalidEntry)
+    );
+    assert_eq!(
+        store.remove_matching(&account, &first),
+        Err(CredentialError::InvalidEntry)
+    );
+    assert!(store.items.load(&key)?.as_deref() == Some(b"invalid".as_slice()));
+    store.items.delete(&key)?;
     Ok(())
 }

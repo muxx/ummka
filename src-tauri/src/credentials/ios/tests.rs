@@ -2,11 +2,22 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Default)]
 struct Memory {
+    home: tempfile::TempDir,
     entries: Mutex<HashMap<(String, String), Vec<u8>>>,
     locked: AtomicBool,
     read_only: AtomicBool,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self {
+            home: tempfile::tempdir().unwrap(),
+            entries: Mutex::default(),
+            locked: AtomicBool::default(),
+            read_only: AtomicBool::default(),
+        }
+    }
 }
 
 fn index(key: &Key) -> (String, String) {
@@ -45,10 +56,11 @@ fn account(id: &str) -> Account {
     Account::new(SITE, &id.repeat(26)).unwrap()
 }
 fn store(items: &Memory) -> Keychain<'_> {
-    Keychain {
-        profile: "io.github.muxx.ummka.dev.ios",
+    Keychain::at(
+        items.home.path().into(),
+        "io.github.muxx.ummka.dev.ios",
         items,
-    }
+    )
 }
 
 #[test]
@@ -60,8 +72,12 @@ fn unavailable_and_corrupt_items_never_authorize_changes() {
     let replacement = SessionToken::new("fixture-B").unwrap();
     assert!(store.read(&account).unwrap().is_none());
     store.save(&account, &token).unwrap();
+    let token = store.read(&account).unwrap().unwrap();
     items.locked.store(true, Ordering::Relaxed);
-    assert_eq!(store.owner(SITE), Err(CredentialError::StorageUnavailable));
+    assert_eq!(
+        store.current_account_id(SITE),
+        Err(CredentialError::StorageUnavailable)
+    );
     assert!(matches!(
         store.read(&account),
         Err(CredentialError::StorageUnavailable)
@@ -80,14 +96,10 @@ fn unavailable_and_corrupt_items_never_authorize_changes() {
         store.save(&account, &replacement),
         Err(CredentialError::StorageUnavailable)
     );
-    assert_eq!(
-        store.remove_matching(&account, &token),
-        Err(CredentialError::StorageUnavailable)
-    );
     assert!(store.read(&account).unwrap().unwrap().secret() == token.secret());
     items.read_only.store(false, Ordering::Relaxed);
 
-    let key = Key::new(store.profile, SITE).unwrap();
+    let key = Key::new(&store.profile, SITE).unwrap();
     for invalid in [
         b"".as_slice(),
         b"\xff",
@@ -96,7 +108,10 @@ fn unavailable_and_corrupt_items_never_authorize_changes() {
         b"1\nuuuuuuuuuuuuuuuuuuuuuuuuuu\nbad\nvalue",
     ] {
         items.store(&key, invalid, true).unwrap();
-        assert_eq!(store.owner(SITE), Err(CredentialError::InvalidEntry));
+        assert_eq!(
+            store.current_account_id(SITE),
+            Err(CredentialError::InvalidEntry)
+        );
         assert_eq!(
             store.save(&account, &replacement),
             Err(CredentialError::InvalidEntry)
@@ -113,10 +128,7 @@ fn unavailable_and_corrupt_items_never_authorize_changes() {
 fn profiles_and_installations_are_independent_and_require_canonical_https() {
     let items = Memory::default();
     let store = store(&items);
-    let other = Keychain {
-        profile: "preview",
-        items: &items,
-    };
+    let other = Keychain::at(items.home.path().into(), "preview", &items);
     let owner = account("a");
     let old = SessionToken::new("fixture-A==").unwrap();
     let new = SessionToken::new("fixture-B").unwrap();
@@ -127,14 +139,19 @@ fn profiles_and_installations_are_independent_and_require_canonical_https() {
         "https://example.test?test",
     ] {
         assert_eq!(
-            store.owner(invalid),
+            store.current_account_id(invalid),
             Err(CredentialError::InvalidInstallation)
         );
     }
     assert!(Key::new("bad\0profile", SITE).is_err());
     store.save(&owner, &old).unwrap();
-    assert!(store.owner("https://example.test").unwrap().is_none());
-    assert!(other.owner(SITE).unwrap().is_none());
+    assert!(
+        store
+            .current_account_id("https://example.test")
+            .unwrap()
+            .is_none()
+    );
+    assert!(other.current_account_id(SITE).unwrap().is_none());
     let peer = account("b");
     other.save(&peer, &old).unwrap();
     assert!(store.read(&peer).unwrap().is_none());
@@ -143,13 +160,15 @@ fn profiles_and_installations_are_independent_and_require_canonical_https() {
         Err(CredentialError::InstallationAccountConflict)
     );
     assert_eq!(store.remove_matching(&peer, &old), Ok(Removal::Superseded));
+    let old = store.read(&owner).unwrap().unwrap();
     store.save(&owner, &new).unwrap();
+    let new = store.read(&owner).unwrap().unwrap();
     assert_eq!(store.remove_matching(&owner, &old), Ok(Removal::Superseded));
     assert!(store.read(&owner).unwrap().unwrap().secret() == new.secret());
     for _ in 0..2 {
         assert_eq!(store.remove_matching(&owner, &new), Ok(Removal::Removed));
     }
-    assert!(store.owner(SITE).unwrap().is_none());
+    assert!(store.current_account_id(SITE).unwrap().is_none());
     assert!(other.read(&peer).unwrap().unwrap().secret() == old.secret());
 }
 
@@ -169,5 +188,158 @@ fn simultaneous_first_logins_cannot_replace_each_other() {
         [first.join().unwrap(), second]
     });
     let conflict = Err(CredentialError::InstallationAccountConflict);
-    assert!(results.contains(&Ok(())) && results.contains(&conflict));
+    assert!(results.iter().any(|r| matches!(r, Ok(Some(_)))) && results.contains(&conflict));
+}
+
+#[test]
+fn same_token_renewal_keeps_drafts_and_rejects_stale_handles_and_sign_out() {
+    let items = Memory::default();
+    let store = store(&items);
+    let account = account("u");
+    let token = SessionToken::new("same").unwrap();
+    let old_generation = store.save(&account, &token).unwrap().unwrap();
+    let old = store.read(&account).unwrap().unwrap();
+    let mut history = store.open_history(&account, &old).unwrap();
+    let channel = "c".repeat(26);
+    history.save_draft(&channel, None, None, "draft").unwrap();
+    let next = store.save(&account, &token).unwrap().unwrap();
+    assert_ne!(old_generation, next);
+    assert_eq!(
+        history.read_draft(&channel, None),
+        Err(HistoryError::StaleOwner)
+    );
+    for stale in [&token, &old] {
+        assert!(matches!(
+            store.open_history(&account, stale),
+            Err(CredentialError::SessionUnavailable)
+        ));
+        assert_eq!(
+            store.remove_matching(&account, stale),
+            Ok(Removal::Superseded)
+        );
+    }
+    assert!(!store.has_retired_cleanup(&account, old_generation).unwrap());
+    assert_eq!(
+        store.remove_retired(&account, old_generation),
+        Ok(Removal::Superseded)
+    );
+    let current = store.read(&account).unwrap().unwrap();
+    let mut fresh = store.open_history(&account, &current).unwrap();
+    assert_eq!(fresh.read_draft(&channel, None).unwrap().message, "draft");
+    assert!(store.has_retired_cleanup(&account, next).unwrap());
+    assert_eq!(store.remove_retired(&account, next), Ok(Removal::Removed));
+    assert!(store.read(&account).unwrap().is_none());
+    assert_eq!(
+        fresh.read_draft(&channel, None),
+        Err(HistoryError::StaleOwner)
+    );
+}
+
+#[test]
+fn missing_or_unreadable_history_never_releases_the_key_or_creates_a_database() {
+    let items = Memory::default();
+    let store = store(&items);
+    let account = account("u");
+    let token = SessionToken::new("fixture").unwrap();
+    store.save(&account, &token).unwrap();
+    let current = store.read(&account).unwrap().unwrap();
+    let path = store.root.join("history");
+    let saved = store.root.join("saved");
+    std::fs::rename(&path, &saved).unwrap();
+    std::fs::write(&path, "unavailable").unwrap();
+    assert!(matches!(
+        store.read(&account),
+        Err(CredentialError::HistoryStorageUnavailable)
+    ));
+    assert!(store.remove(&account).is_err());
+    assert!(store.save(&account, &token).is_err());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&saved, &path).unwrap();
+    assert!(store.open_history(&account, &current).is_ok());
+    std::fs::rename(&path, &saved).unwrap();
+    assert!(store.current_account_id(SITE).unwrap().is_none());
+    assert!(store.read(&account).unwrap().is_none());
+    assert!(store.open_history(&account, &current).is_err());
+    assert!(!path.exists());
+    assert!(store.account_ids(SITE).unwrap().is_empty());
+}
+
+#[test]
+fn interrupted_publication_or_foreign_owner_cannot_restore_history() {
+    let items = Memory::default();
+    let store = store(&items);
+    let owner = account("u");
+    let peer = account("v");
+    let token = SessionToken::new("fixture").unwrap();
+    let generation = store.save(&owner, &token).unwrap().unwrap();
+    let key = Key::new(&store.profile, SITE).unwrap();
+    items
+        .store(&key, &Login::encode(&owner, &token, [0; 16]), true)
+        .unwrap();
+    assert!(store.current_account_id(SITE).unwrap().is_none());
+    assert!(store.read(&owner).unwrap().is_none());
+    assert_eq!(
+        store.remove_retired(&owner, [0; 16]),
+        Ok(Removal::Superseded)
+    );
+    items
+        .store(&key, &Login::encode(&peer, &token, generation), true)
+        .unwrap();
+    assert!(store.read(&peer).is_err());
+    assert!(store.remove(&peer).is_err());
+    assert!(store.save(&peer, &token).is_err());
+    items.delete(&key).unwrap();
+    assert!(store.save(&owner, &token).is_err());
+    assert_eq!(
+        HistoryDatabase::stored_generation(&store.root, &owner).unwrap(),
+        Some(generation)
+    );
+}
+
+#[test]
+fn interrupted_deletion_finishes_offline_on_restore() {
+    let items = Memory::default();
+    let account = account("u");
+    let token = SessionToken::new("fixture").unwrap();
+    let first = store(&items);
+    first.save(&account, &token).unwrap();
+    let current = first.read(&account).unwrap().unwrap();
+    items.read_only.store(true, Ordering::Relaxed);
+    assert_eq!(
+        first.remove_matching(&account, &current),
+        Err(CredentialError::StorageUnavailable)
+    );
+    items.read_only.store(false, Ordering::Relaxed);
+    let reopened = store(&items);
+    assert_eq!(reopened.account_ids(SITE).unwrap(), [account.user_id()]);
+    assert!(reopened.read(&account).unwrap().is_none());
+    assert!(reopened.current_account_id(SITE).unwrap().is_none());
+
+    assert!(reopened.account_ids(SITE).unwrap().is_empty());
+}
+
+#[test]
+fn login_after_interrupted_cleanup_purges_old_originals_before_switching_owner() {
+    use crate::history::originals::OriginalStart;
+    let items = Memory::default();
+    let store = store(&items);
+    let owner = account("a");
+    let peer = account("b");
+    let token = SessionToken::new("fixture").unwrap();
+    store.save(&owner, &token).unwrap();
+    let old = store.read(&owner).unwrap().unwrap();
+    let mut history = store.open_history(&owner, &old).unwrap();
+    let id = "c".repeat(26);
+    let OriginalStart::Write(attempt, file) = history.start_original(&id).unwrap() else {
+        panic!()
+    };
+    drop(file);
+    history.publish_original(attempt, || Ok(())).unwrap();
+    let originals = store.cache.join("originals");
+    assert!(originals.read_dir().unwrap().next().is_some());
+    HistoryDatabase::purge_account(&store.root, &owner).unwrap();
+    store.save(&peer, &token).unwrap();
+    assert!(originals.read_dir().unwrap().next().is_none());
+    assert_eq!(store.remove_matching(&owner, &old), Ok(Removal::Superseded));
+    assert!(store.read(&peer).unwrap().is_some());
 }
