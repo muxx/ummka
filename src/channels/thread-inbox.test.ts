@@ -2987,3 +2987,36 @@ test("an unfollow confirmed by a check retires the saved row before replacement"
   expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
   expect(view.getSnapshot().page.rows).toEqual([]);
 });
+
+test("a late zero cannot erase a newly accepted Unread page", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  const counts = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(counts.promise);
+  account.readFollowedThreads.mockResolvedValueOnce(page([visibleA]));
+  disk.resolve([]);
+  const opening = view.show("unread");
+  await vi.waitFor(() => expect(view.getSnapshot().page.status).toBe("ready"));
+  counts.resolve({
+    ...totals,
+    totalUnreadThreads: 0,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  });
+  await opening;
+  expect(view.getSnapshot().page.rows).toEqual([visibleA]);
+  expect(inboxHistory.emptyUnread).not.toHaveBeenCalled();
+});
+
+test("a signed read recovery retires the saved mark even without a receipt", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([visibleA]))
+    .mockRejectedValueOnce(Error("offline"));
+  disk.resolve([]);
+  await view.show("unread");
+  view.beginMembershipRead()(
+    { ...visibleA, unreadReplies: 0, unreadMentions: 0 },
+    true,
+  );
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
+});

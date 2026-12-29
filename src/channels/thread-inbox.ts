@@ -851,7 +851,9 @@ export function openThreadInbox(
     publish();
     return request;
   }
+  let unreadGeneration = 0;
   function refreshTotals() {
+    const generation = unreadGeneration;
     return run("totals", async (signal) => {
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
@@ -871,7 +873,8 @@ export function openThreadInbox(
         totalsOrder = ++pageReadOrder;
         counts = { status: "ready", value };
         const unread = pages.unread;
-        if (noUnreads()) account.inboxHistory?.emptyUnread(teamId);
+        if (generation === unreadGeneration && noUnreads())
+          account.inboxHistory?.emptyUnread(teamId);
         if (unread.restored && noUnreads()) {
           // A real zero is newer than the disk snapshot. It does not cancel
           // an outstanding signed page, which may contain a newer reply.
@@ -1006,6 +1009,8 @@ export function openThreadInbox(
             signal,
             (rows) => {
               if (signal.aborted) return;
+              if (!before && index === 0 && filter === "unread")
+                unreadGeneration++;
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
                 observed.set(row.id, row);
@@ -1280,8 +1285,10 @@ export function openThreadInbox(
         (row) => row.id === mark.id && !sameRead(row, mark),
       ),
     );
-    if (changed) void confirmRead(mark);
-    else if (mark.unreadReplies === 0) {
+    if (changed) {
+      account.inboxHistory?.clear(null, mark.id);
+      void confirmRead(mark);
+    } else if (mark.unreadReplies === 0) {
       // The list and the badge load independently. Even a matching row
       // cannot confirm a total requested before the point observation.
       if (visibility !== "visible" && refreshNeeded.has(tab)) {

@@ -2330,6 +2330,8 @@ test("opening a saved inbox row offline shows its local replies without writing 
   fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
   const row = await screen.findByRole("button", { name: /Review this build/ });
   expect(restore).toHaveBeenCalledOnce();
+  const boundary = screen.getByText("Earlier discussions haven’t been loaded.");
+  expect(boundary.closest(".page-edge")?.querySelector("button")).toBeNull();
   expect(account.readFollowedThreads).not.toHaveBeenCalled();
   fireEvent.click(row);
   expect(await screen.findByText("Saved offline reply")).toBeTruthy();

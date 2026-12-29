@@ -556,9 +556,6 @@ test("only a checked first page saves inbox order and revisions, without preview
   );
   const signal = new AbortController().signal;
   const publish = vi.fn();
-  const page = await account.publishFollowedThreads(query, signal, publish);
-  expect(publish).toHaveBeenCalledWith(page.items);
-  await vi.waitFor(() => expect(operations).toHaveLength(2));
   await account.publishFollowedThreads({ ...query, before }, signal, publish);
   await account.publishFollowedThreads(
     { ...query, perPage: 2 },
@@ -566,6 +563,8 @@ test("only a checked first page saves inbox order and revisions, without preview
     publish,
   );
   await account.readFollowedThreads(query);
+  const page = await account.publishFollowedThreads(query, signal, publish);
+  expect(publish).toHaveBeenCalledWith(page.items);
   await account.close();
   expect(operations).toEqual([
     { kind: "begin", unread: false },

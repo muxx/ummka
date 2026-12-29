@@ -30,8 +30,22 @@ export function threadInboxHistory(
   history: History,
   lifetime: AbortSignal,
 ) {
-  let lastClear: Promise<unknown> | undefined;
+  let lastWrite: Promise<unknown> | undefined;
   let revision = 0;
+  async function execute(
+    teamId: string | null,
+    operation: Record<string, unknown>,
+  ) {
+    try {
+      return await invoke<ResultPage>("thread_inbox_history", {
+        rid,
+        teamId,
+        operation,
+      });
+    } catch {
+      return;
+    }
+  }
   function run(
     teamId: string | null,
     operation: { kind: string; [key: string]: unknown },
@@ -48,16 +62,8 @@ export function threadInboxHistory(
         (lifetime.aborted || signal?.aborted)
       )
         return;
-      let result: ResultPage;
-      try {
-        result = await invoke<ResultPage>("thread_inbox_history", {
-          rid,
-          teamId,
-          operation,
-        });
-      } catch {
-        return;
-      }
+      const result = await execute(teamId, operation);
+      if (operation.kind === "begin") return result;
       if (lifetime.aborted || signal?.aborted || revision !== started) return;
       if (result?.kind === "saved" && result.items.length) show?.(result.items);
       return result;
@@ -66,7 +72,7 @@ export function threadInboxHistory(
   function clear(teamId: string | null, threadId?: string) {
     if (lifetime.aborted) return;
     revision++;
-    lastClear = run(teamId, { kind: "clear", ...(threadId && { threadId }) });
+    lastWrite = run(teamId, { kind: "clear", ...(threadId && { threadId }) });
   }
   return {
     async restore(
@@ -78,53 +84,59 @@ export function threadInboxHistory(
     },
     clear,
     emptyUnread(teamId: string) {
-      if (!lifetime.aborted) lastClear = run(teamId, { kind: "emptyUnread" });
+      if (!lifetime.aborted) lastWrite = run(teamId, { kind: "emptyUnread" });
     },
-    drain: () => lastClear,
+    drain: () => lastWrite,
     begin(
       { teamId, unread, before, perPage = 25 }: Query,
       signal?: AbortSignal,
     ) {
       if (before !== undefined || perPage !== 25) return;
       const reservation = run(teamId, { kind: "begin", unread }, signal);
-      return async (items: Items) => {
-        const pending = await reservation;
-        if (pending?.kind !== "pending" || signal?.aborted) return;
-        const rows = items.flatMap(
-          ({
-            post,
-            id,
-            participantIds,
-            lastViewedAt,
-            lastReplyAt,
-            replyCount,
-            unreadReplies,
-            unreadMentions,
-            isUrgent,
-          }) =>
-            post
-              ? [
-                  {
-                    id,
-                    channelId: post.channelId,
-                    createAt: post.createAt,
-                    updateAt: post.updateAt,
-                    participantIds,
-                    lastViewedAt,
-                    lastReplyAt,
-                    replyCount,
-                    unreadReplies,
-                    unreadMentions,
-                    isUrgent,
-                  },
-                ]
-              : [],
-        );
-        await run(
-          teamId,
-          { kind: "publish", unread, token: pending.token, rows },
-          signal,
-        );
+      return (items: Items) => {
+        if (signal?.aborted || lifetime.aborted) return;
+        // Queue the accepted page synchronously so close drains it. SQLite
+        // checks the reservation against intervening clears and newer reads.
+        lastWrite = history.publishAfterCommit(async () => {
+          const pending = await reservation;
+          if (pending?.kind !== "pending") return;
+          const rows = items.flatMap(
+            ({
+              post,
+              id,
+              participantIds,
+              lastViewedAt,
+              lastReplyAt,
+              replyCount,
+              unreadReplies,
+              unreadMentions,
+              isUrgent,
+            }) =>
+              post
+                ? [
+                    {
+                      id,
+                      channelId: post.channelId,
+                      createAt: post.createAt,
+                      updateAt: post.updateAt,
+                      participantIds,
+                      lastViewedAt,
+                      lastReplyAt,
+                      replyCount,
+                      unreadReplies,
+                      unreadMentions,
+                      isUrgent,
+                    },
+                  ]
+                : [],
+          );
+          await execute(teamId, {
+            kind: "publish",
+            unread,
+            token: pending.token,
+            rows,
+          });
+        });
       };
     },
   };

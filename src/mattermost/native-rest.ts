@@ -2925,7 +2925,7 @@ export async function openAccountRestConnection(
     ) {
       const save = inboxHistory.begin(args[0], args[1]);
       const page = await readCheckedThreadPage(...args);
-      void save?.(page.items);
+      save?.(page.items);
       return page;
     },
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
