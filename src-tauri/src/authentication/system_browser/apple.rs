@@ -191,6 +191,12 @@ fn prepare<R: Runtime>(
             PRESENTATION.deliver(id, Err(PresentationError::Unavailable));
         }
     });
+    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+    FIRST.with(|slot| {
+        if slot.borrow().is_none() {
+            slot.replace(Some(completion.clone()));
+        }
+    });
     // This initializer is available on macOS 10.15, including releases predating the newer callback object.
     #[cfg(target_os = "macos")]
     #[allow(deprecated)]
@@ -245,17 +251,30 @@ pub(super) fn check_anchor<R: Runtime>(
 }
 
 #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
-pub(super) async fn check_dismissed<R: Runtime>(
+type Callback = RcBlock<dyn Fn(*mut NSURL, *mut NSError)>;
+
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+thread_local! {
+    static FIRST: RefCell<Option<Callback>> = const { RefCell::new(None) };
+}
+
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+pub(super) async fn replay_first<R: Runtime>(
     window: &WebviewWindow<R>,
+    next: Uuid,
 ) -> Result<(), PresentationError> {
     let (send, receive) = oneshot::channel();
     window
         .run_on_main_thread(move || {
-            let _ = send.send(DISPLAYED.with(|slot| slot.borrow().is_none()));
+            // Invoke the exact completion block retained from the first session.
+            let Some(callback) = FIRST.take() else { return };
+            callback.call((std::ptr::null_mut(), std::ptr::null_mut()));
+            let _ = send
+                .send(DISPLAYED.with(|slot| slot.borrow().as_ref().is_some_and(|s| s.id == next)));
         })
         .map_err(|_| PresentationError::Unavailable)?;
     match receive.await {
-        Ok(true) => Ok(()),
+        Ok(true) if PRESENTATION.waiting() == Some(next) => Ok(()),
         _ => Err(PresentationError::Unavailable),
     }
 }

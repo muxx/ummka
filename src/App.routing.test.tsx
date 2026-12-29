@@ -228,6 +228,7 @@ test.each([true, false])(
         "gitlab",
         expect.any(Function),
         "en",
+        expect.any(Function),
       );
     expect(open).toHaveBeenCalledExactlyOnceWith(origin, current);
     expect(screen.getByText(tooltipText(origin)).textContent).toBe(
@@ -1965,7 +1966,11 @@ test("an explicit device selection completes before another address can be submi
   );
   expect(screen.getByText("Other")).toBeTruthy();
   expect(screen.getByText(tooltipText(next))).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: targetPlatform === "ios" ? "Change server address" : "Cancel",
+    }),
+  );
   expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(next);
   fireEvent.keyDown(window, { key: "Escape" });
   expect(

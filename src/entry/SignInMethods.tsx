@@ -393,6 +393,7 @@ export function SignInMethods({
     setCancelled(undefined);
     setCancelling(false);
     if (provider !== "password") setWaiting(provider);
+    let browserReturned = false;
     let userId: string;
     try {
       const started = (id: string) => {
@@ -457,6 +458,7 @@ export function SignInMethods({
           started,
           language,
           () => {
+            browserReturned = true;
             if (systemSheet && operation.current === request) setReturned(true);
           },
         );
@@ -499,6 +501,7 @@ export function SignInMethods({
           ((error.kind === "browser" &&
             "cause" in error &&
             error.cause === "unavailable") ||
+            (browserReturned && error.kind === "server") ||
             error.kind === "invalid_response" ||
             (error.kind === "transport" &&
               detail !== labels.insecureConnection))

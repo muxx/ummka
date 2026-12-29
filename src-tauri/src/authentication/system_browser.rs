@@ -191,7 +191,11 @@ pub(crate) async fn check_ios<R: Runtime>(
 ) -> Result<(), PresentationError> {
     use crate::authentication::{NativeAuthentication, browser::BrowserProvider};
     use tauri::Manager;
-    // The consent prompt is cancelled before a user or provider is needed.
+    // Only the isolated simulator build listens for these two XCTest signals.
+    // Wait for observed UI transitions instead of guessing animation durations.
+    use crate::ios_session_check::BrowserSignal;
+    let visible = BrowserSignal::new(c"app.ummka.check.visible")?;
+    let gone = BrowserSignal::new(c"app.ummka.check.gone")?;
     let attempt = BrowserSignIn::new(
         NativeAuthentication::new("https://127.0.0.1").unwrap(),
         BrowserProvider::GitLab,
@@ -204,20 +208,20 @@ pub(crate) async fn check_ios<R: Runtime>(
     ) {
         return Err(PresentationError::Unavailable);
     }
+    visible.wait().await?;
     owner_closed(window.app_handle());
     if !matches!(result.await, Ok(Err(PresentationError::Cancelled))) {
         return Err(PresentationError::Unavailable);
     }
-    let old = owner.id;
     drop(owner);
-    // Wait for dismissal on the main queue, then ensure the next attempt
-    // remains reserved even when the previous browser completes late.
-    apple::check_dismissed(&window).await?;
-    let (next, _rx) = reserve(&window, |_| Ok(()))?;
-    if PRESENTATION.deliver(old, Ok("stale".into())) || PRESENTATION.waiting() != Some(next.id) {
-        return Err(PresentationError::Unavailable);
+    gone.wait().await?;
+    let (next, result) = begin(&window, attempt.browser_url(), |_| Ok(())).await?;
+    apple::replay_first(&window, next.id).await?;
+    // Only cancellation by the system consent button may finish this attempt.
+    match result.await {
+        Ok(Err(PresentationError::Cancelled)) => Ok(()),
+        _ => Err(PresentationError::Unavailable),
     }
-    Ok(())
 }
 
 #[cfg(test)]

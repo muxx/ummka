@@ -105,19 +105,26 @@ test("iOS keeps the method focused across cancellation and ignores previous retu
   expect(changed).toHaveBeenCalledOnce();
 });
 
-test("iOS starts a fresh attempt after verification fails with a single provider", async () => {
-  const { changed, attempt } = open(true);
-  const first = attempt();
-  act(() => first.returned());
-  await act(async () => first.reject({ kind: "invalid_response" }));
-  const retry = screen
-    .getByRole("alert")
-    .parentElement?.querySelector("button");
-  expect(retry).toBe(document.activeElement);
-  vi.mocked(signInWithBrowser).mockResolvedValueOnce("a".repeat(26));
-  await act(async () => {
-    if (retry) fireEvent.click(retry);
-  });
-  expect(signInWithBrowser).toHaveBeenCalledTimes(2);
-  expect(changed).toHaveBeenCalledOnce();
-});
+test.each([
+  { kind: "invalid_response" },
+  { kind: "server", error: { status_code: 401, message: "Invalid session" } },
+  { kind: "server", error: { status_code: 503, message: "Unavailable" } },
+])(
+  "iOS starts a fresh attempt after verification fails with $kind",
+  async (failure) => {
+    const { changed, attempt } = open(true);
+    const first = attempt();
+    act(() => first.returned());
+    await act(async () => first.reject(failure));
+    const retry = screen
+      .getByRole("alert")
+      .parentElement?.querySelector("button");
+    expect(retry).toBe(document.activeElement);
+    vi.mocked(signInWithBrowser).mockResolvedValueOnce("a".repeat(26));
+    await act(async () => {
+      if (retry) fireEvent.click(retry);
+    });
+    expect(signInWithBrowser).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledOnce();
+  },
+);

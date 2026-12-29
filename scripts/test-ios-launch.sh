@@ -18,9 +18,11 @@ if [[ $# == 2 ]]; then
                 mkdir -p "$PWD/$3/tmp"
                 echo "$PWD/$3" ;;
             "simctl launch")
+                [[ $3 == --terminate-running-process ]]
+                shift
                 phase=$SIMCTL_CHILD_UMMKA_IOS_SESSION_CHECK
                 echo "$phase $3" >> events
-                if [[ $scenario == denied && $phase == restore || $scenario == browser-error && $phase == browser ]]; then
+                if [[ $scenario == denied && $phase == restore ]]; then
                     echo failed > "$3/tmp/session-$phase"
                 else
                     echo passed > "$3/tmp/session-$phase"
@@ -34,12 +36,14 @@ if [[ $# == 2 ]]; then
                 elif [[ $scenario == skipped ]]; then
                     echo '{"result":"Passed","totalTestCount":1,"passedTests":0,"skippedTests":1}'
                 else
-                    echo '{"result":"Passed","totalTestCount":1,"passedTests":1,"skippedTests":0}'
+                    echo '{"result":"Passed","totalTestCount":2,"passedTests":2,"skippedTests":0}'
                 fi ;;
             *) return 2 ;;
         esac
     }
     xcodebuild() {
+        mkdir -p "$device/tmp"
+        if [[ $scenario != browser-error ]]; then echo passed > "$device/tmp/session-browser"; fi
         if [[ $scenario == failed && "$*" == *iPad* ]]; then return 65; fi
     }
     # shellcheck source=scripts/check-ios-launch.sh
@@ -64,11 +68,11 @@ verify() {
         exit 1
     fi
 }
-phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "cleanup $phone" "stop $phone" "browser $phone" "stop $phone" "delete $phone")
-pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "cleanup $pad" "stop $pad" "browser $pad" "stop $pad" "delete $pad")
+phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "cleanup $phone" "stop $phone" "delete $phone")
+pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "cleanup $pad" "stop $pad" "delete $pad")
 verify passed 0 "${phone_ok[@]}" "${pad_ok[@]}"
 verify denied 1 "save $phone" "stop $phone" "restore $phone" "capture $phone" "delete $phone"
-verify browser-error 1 "${phone_ok[@]:0:7}" "capture $phone" "delete $phone"
+verify browser-error 1 "capture $phone" "delete $phone"
 verify empty 1 "capture $phone" "delete $phone"
 verify skipped 1 "capture $phone" "delete $phone"
 verify failed 65 "${phone_ok[@]}" "capture $pad" "delete $pad"

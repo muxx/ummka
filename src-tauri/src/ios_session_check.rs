@@ -33,3 +33,54 @@ pub(crate) fn browser<R: Runtime>(view: &Webview<R>) {
         report("browser", result.is_ok());
     });
 }
+
+use crate::system_presentation::PresentationError;
+use std::ffi::{CStr, c_char};
+
+// Darwin notify.h. The system alert covers the app, so XCTest cannot tap
+// anything in the app to acknowledge that it has observed the prompt.
+unsafe extern "C" {
+    fn notify_register_check(name: *const c_char, token: *mut i32) -> u32;
+    fn notify_check(token: i32, changed: *mut i32) -> u32;
+    fn notify_cancel(token: i32) -> u32;
+}
+
+pub(crate) struct BrowserSignal(i32);
+
+impl BrowserSignal {
+    pub(crate) fn new(name: &CStr) -> Result<Self, PresentationError> {
+        let mut token = 0;
+        if unsafe { notify_register_check(name.as_ptr(), &mut token) } != 0 {
+            return Err(PresentationError::Unavailable);
+        }
+        let signal = Self(token);
+        signal.changed()?; // The initial read always reports a change.
+        Ok(signal)
+    }
+
+    fn changed(&self) -> Result<bool, PresentationError> {
+        let mut value = 0;
+        if unsafe { notify_check(self.0, &mut value) } != 0 {
+            return Err(PresentationError::Unavailable);
+        }
+        Ok(value != 0)
+    }
+
+    pub(crate) async fn wait(self) -> Result<(), PresentationError> {
+        for _ in 0..600 {
+            if self.changed()? {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        Err(PresentationError::Unavailable)
+    }
+}
+
+impl Drop for BrowserSignal {
+    fn drop(&mut self) {
+        unsafe {
+            notify_cancel(self.0);
+        }
+    }
+}
