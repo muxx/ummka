@@ -57,6 +57,13 @@
   flex: 1;
   flex-direction: column;
 }
+.pdf-viewport {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
 .pdf-scroll {
   position: relative;
   overflow: auto;
@@ -79,7 +86,6 @@
 .pdf-paper {
   box-sizing: border-box;
   position: absolute;
-  background: #fff;
   box-shadow: 0 1px 3px rgb(6 24 57 / 22%);
 }
 .pdf-accessible {

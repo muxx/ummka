@@ -23,6 +23,8 @@ export function pdfZoomStep(zoom: number, action: ZoomAction) {
   );
 }
 export const maxPixels = 4_194_304;
+const previewPixels = maxPixels / 4;
+const stripSize = 512;
 const gap = 16;
 type Paper = {
   number: number;
@@ -97,21 +99,28 @@ export function viewportTiles(
   viewport: { x: number; y: number; width: number; height: number },
   ratio: number,
 ) {
+  // Leave the blank margins out of the backing store to make room for previews.
+  const width = Math.min(layout.paperWidth, viewport.width);
+  const budget = maxPixels - previewPixels;
   const density = Math.min(
     Math.max(1, ratio),
-    Math.sqrt(maxPixels / (viewport.width * viewport.height)),
+    Math.sqrt(budget / (width * viewport.height)),
   );
-  const canvasWidth = Math.max(1, Math.floor(viewport.width * density));
+  const canvasWidth = Math.max(1, Math.floor(width * density));
   const canvasHeight = Math.max(
     1,
     Math.min(
-      Math.floor(maxPixels / canvasWidth),
+      Math.floor(budget / canvasWidth),
       Math.floor(viewport.height * density),
     ),
   );
   const pageWidth = Math.max(1, Math.floor(layout.paperWidth * density));
   const scale = pageWidth / layout.paperWidth;
-  const originX = Math.round(viewport.x * scale);
+  const offset = Math.max(
+    0,
+    Math.min(layout.left - viewport.x, viewport.width - width),
+  );
+  const originX = Math.round((viewport.x + offset) * scale);
   const originY = Math.round(viewport.y * scale);
   const tiles = [];
   for (const page of layout.papers) {
@@ -142,5 +151,74 @@ export function viewportTiles(
       }
   }
   // The CSS size uses the same scale as the source pixels, avoiding a seam at fractional DPR.
-  return { canvasWidth, canvasHeight, scale, originX, originY, tiles };
+  return {
+    canvasWidth,
+    canvasHeight,
+    scale,
+    originX,
+    originY,
+    offset,
+    pageWidth,
+    tiles,
+  };
+}
+
+export type PdfFrame = ReturnType<typeof viewportTiles>;
+
+// Anchor the preview grid to each sheet, including very tall scans. A scroll
+// changes the destination, never the identity of an overlapping strip.
+export function previewStrips(layout: PageLayout, plan: PdfFrame) {
+  const { pageWidth, scale, originX, originY, canvasHeight } = plan;
+  const left = Math.round(layout.left * scale) - originX;
+  for (
+    let width = Math.min(stripSize, pageWidth);
+    ;
+    width = Math.max(1, Math.floor(width / 2))
+  ) {
+    const strips = [];
+    let pixels = 0;
+    for (const page of layout.papers) {
+      const top = Math.round(page.top * scale) - originY;
+      if (top > canvasHeight * 2 || !page.size) continue;
+      const height = Math.ceil(
+        (page.size.height * pageWidth) / page.size.width,
+      );
+      if (top + height < -canvasHeight) continue;
+      const rows = Math.ceil((page.size.height * width) / page.size.width);
+      const first = Math.max(
+        0,
+        Math.floor(((-canvasHeight - top) * rows) / height / stripSize) *
+          stripSize,
+      );
+      for (let y = first; y < rows; y += stripSize) {
+        const start = top + Math.round((y * height) / rows);
+        if (start >= canvasHeight * 2) break;
+        const end = Math.min(y + stripSize, rows);
+        const bottom = top + Math.round((end * height) / rows);
+        const distance = Math.max(0, -bottom + 1, start - canvasHeight + 1);
+        const region = { x: 0, y, pageWidth: width, width, height: end - y };
+        if (!distance) pixels += width * region.height;
+        strips.push({
+          number: page.number,
+          region,
+          distance,
+          key: `${page.number}/${width}/${y}`,
+          left,
+          top: start,
+          height: bottom - start,
+        });
+      }
+    }
+    if (pixels > previewPixels && width > 1) continue;
+    // Keep every visible strip, then the closest neighbours within the same cap.
+    let remaining = previewPixels;
+    return strips
+      .sort((a, b) => a.distance - b.distance)
+      .filter(({ region }) => {
+        const cost = width * region.height;
+        if (cost > remaining) return false;
+        remaining -= cost;
+        return true;
+      });
+  }
 }

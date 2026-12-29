@@ -1,7 +1,10 @@
 import { memo, useLayoutEffect, useRef } from "react";
+import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import {
   type PageLayout,
   type PdfDocument,
+  type PdfFrame,
+  previewStrips,
   viewportTiles,
 } from "./pdf-layout.ts";
 
@@ -12,11 +15,27 @@ type Props = {
   viewport: { x: number; y: number; width: number; height: number };
   fail: (error: unknown) => void;
 };
-type PaintedViewport = Pick<Props, "document" | "layout"> & {
-  scale: number;
-  originX: number;
-  originY: number;
+type Frame = Props & {
+  plan: PdfFrame;
+  strips: ReturnType<typeof previewStrips>;
 };
+type Strip = Frame["strips"][number];
+
+// Learning a neighbour's size creates a new layout, but often leaves every
+// visible sheet in place. Never copy across a zoom or a recentered window.
+function sameGeometry(previous: Frame, next: Frame) {
+  if (previous.plan.scale !== next.plan.scale) return false;
+  const before = previous.layout,
+    after = next.layout;
+  if (before === after) return true;
+  if (before.paperWidth !== after.paperWidth || before.left !== after.left)
+    return false;
+  return previous.plan.tiles.every(
+    ({ number }) =>
+      before.papers.find((p) => p.number === number)?.top ===
+      after.papers.find((p) => p.number === number)?.top,
+  );
+}
 
 function shiftPixels(
   context: CanvasRenderingContext2D,
@@ -31,7 +50,7 @@ function shiftPixels(
     context.clearRect(0, 0, canvas.width, canvas.height);
     return;
   }
-  // Copy from the same canvas. The uncovered strips become transparent until their tiles arrive.
+  // Clear only uncovered pixels. The caller fills them before the browser paints.
   context.save();
   context.globalCompositeOperation = "copy";
   context.drawImage(
@@ -51,106 +70,198 @@ function shiftPixels(
 // An old native render can outlive its dialog. Keep only one outstanding RGBA buffer in this WebView.
 let painting = Promise.resolve();
 
-export const PdfSurface = memo(function PdfSurface(props: Props) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const next = useRef<Props | null>(null);
-  const working = useRef(false);
-  const painted = useRef<PaintedViewport | null>(null);
-  useLayoutEffect(() => {
-    const element = canvas.current;
-    if (!element) return;
-    next.current = props;
-    async function paint() {
-      if (!element) return;
-      try {
-        while (next.current) {
-          const frame = next.current;
-          const plan = viewportTiles(
-            frame.layout,
-            frame.viewport,
-            window.devicePixelRatio || 1,
-          );
-          if (
-            element.width !== plan.canvasWidth ||
-            element.height !== plan.canvasHeight
-          ) {
-            // Drop the previous backing before allocating the next viewport.
-            element.width = 0;
-            element.height = plan.canvasHeight;
-            element.width = plan.canvasWidth;
-            painted.current = null;
+function release(canvas: HTMLCanvasElement) {
+  canvas.width = canvas.height = 0;
+}
+
+function contextOf(canvas: HTMLCanvasElement) {
+  const context = canvas.getContext("2d");
+  if (!context) throw Error("Canvas unavailable");
+  return context;
+}
+
+function reader(element: HTMLCanvasElement, doc: PdfDocument) {
+  const cache = new Map<string, HTMLCanvasElement>();
+  let next: Frame | null = null;
+  let shown: Frame | null = null;
+  let working = false;
+
+  // Commit a complete viewport in one task. Only the newly exposed area
+  // needs previews; keep sharp pixels where the previous frame overlaps.
+  function present(frame: Frame) {
+    const { plan, strips } = frame;
+    if (strips.some((s) => !s.distance && !cache.has(s.key))) return false;
+    const {
+      canvasWidth,
+      canvasHeight,
+      scale,
+      originX,
+      originY,
+      offset,
+      pageWidth,
+    } = plan;
+    if (element.width !== canvasWidth || element.height !== canvasHeight) {
+      element.width = 0;
+      element.height = canvasHeight;
+      element.width = canvasWidth;
+      shown = null;
+    }
+    element.style.width = `${canvasWidth / scale}px`;
+    element.style.height = `${canvasHeight / scale}px`;
+    element.style.left = `${offset}px`;
+    const context = contextOf(element);
+    if (shown && sameGeometry(shown, frame)) {
+      shiftPixels(
+        context,
+        element,
+        shown.plan.originX - originX,
+        shown.plan.originY - originY,
+      );
+    } else {
+      context.clearRect(0, 0, canvasWidth, canvasHeight);
+    }
+    context.save();
+    context.globalCompositeOperation = "destination-over";
+    for (const strip of strips) {
+      const image = cache.get(strip.key);
+      if (image && !strip.distance)
+        context.drawImage(
+          image,
+          strip.left,
+          strip.top,
+          pageWidth,
+          strip.height,
+        );
+    }
+    context.restore();
+    shown = frame;
+    return true;
+  }
+
+  async function prepare(strip: Strip) {
+    const { number, region, key } = strip;
+    const rgba = await doc.renderPageRegion(number, region);
+    // A moved viewport can still need the very same strip.
+    if (!next?.strips.some((s) => s.key === key)) return;
+    const image = document.createElement("canvas");
+    image.width = region.width;
+    image.height = region.height;
+    contextOf(image).putImageData(
+      new ImageData(rgba, region.width, region.height),
+      0,
+      0,
+    );
+    cache.set(key, image);
+  }
+
+  async function paint() {
+    try {
+      while (next) {
+        const frame: Frame = next;
+        try {
+          for (const strip of frame.strips) {
+            if (next !== frame || strip.distance) break;
+            if (!cache.has(strip.key)) await prepare(strip);
           }
-          element.style.width = `${plan.canvasWidth / plan.scale}px`;
-          element.style.height = `${plan.canvasHeight / plan.scale}px`;
-          element.style.transform = `translate(${frame.viewport.x}px,${frame.viewport.y}px)`;
-          const context = element.getContext("2d");
-          if (!context) throw Error("Canvas unavailable");
-          const previous = painted.current;
-          if (
-            previous?.document === frame.document &&
-            previous.layout === frame.layout &&
-            previous.scale === plan.scale
-          ) {
-            shiftPixels(
-              context,
-              element,
-              previous.originX - plan.originX,
-              previous.originY - plan.originY,
-            );
-          } else {
-            context.clearRect(0, 0, element.width, element.height);
-          }
-          painted.current = {
-            document: frame.document,
-            layout: frame.layout,
-            scale: plan.scale,
-            originX: plan.originX,
-            originY: plan.originY,
-          };
-          try {
-            for (const tile of plan.tiles) {
-              const rgba = await frame.document.renderPageRegion(
-                tile.number,
-                tile.region,
-              );
-              if (next.current !== frame) break;
-              context.putImageData(
+          if (next !== frame) continue;
+          if (shown !== frame && !present(frame))
+            throw Error("Missing PDF preview");
+          if (frame.strips[0]?.region.width !== frame.plan.pageWidth) {
+            for (const tile of frame.plan.tiles) {
+              const rgba = await doc.renderPageRegion(tile.number, tile.region);
+              if (next !== frame) break;
+              contextOf(element).putImageData(
                 new ImageData(rgba, tile.region.width, tile.region.height),
                 tile.left,
                 tile.top,
               );
             }
-            if (next.current === frame && plan.tiles.length)
-              frame.onPresent?.();
-          } catch (error) {
-            if (next.current === frame) frame.fail(error);
           }
-          if (next.current === frame) next.current = null;
+          if (next === frame && frame.plan.tiles.length) frame.onPresent?.();
+          for (const strip of frame.strips) {
+            if (next !== frame) break;
+            if (strip.distance && !cache.has(strip.key)) {
+              // An off-screen failure is retried when the strip becomes visible.
+              try {
+                await prepare(strip);
+              } catch (error) {
+                if (
+                  error instanceof CachedPdfError &&
+                  error.reason === "closed"
+                )
+                  throw error;
+              }
+            }
+          }
+        } catch (error) {
+          if (next === frame) frame.fail(error);
         }
+        if (next === frame) next = null;
+      }
+    } finally {
+      working = false;
+    }
+  }
+
+  return {
+    update(props: Props) {
+      const { layout, viewport } = props;
+      next = null;
+      if (
+        layout.papers.some(
+          (p) =>
+            !p.size &&
+            p.top <= viewport.y + viewport.height &&
+            p.top + p.height >= viewport.y,
+        )
+      )
+        return;
+      const plan = viewportTiles(
+        layout,
+        viewport,
+        window.devicePixelRatio || 1,
+      );
+      const strips = previewStrips(layout, plan);
+      const keys = new Set(strips.map((s) => s.key));
+      for (const [key, image] of cache) {
+        if (keys.has(key)) continue;
+        release(image);
+        cache.delete(key);
+      }
+      const frame = { ...props, plan, strips };
+      try {
+        present(frame);
       } catch (error) {
-        next.current?.fail(error);
-        next.current = null;
-      } finally {
-        working.current = false;
+        props.fail(error);
+        return;
       }
-    }
-    if (!working.current) {
-      working.current = true;
-      painting = painting.then(paint);
-    }
-    return () => {
-      if (next.current === props) next.current = null;
-    };
-  }, [props]);
+      next = frame;
+      if (!working) {
+        working = true;
+        painting = painting.then(paint);
+      }
+    },
+    close() {
+      next = shown = null;
+      for (const image of cache.values()) release(image);
+      cache.clear();
+      release(element);
+    },
+  };
+}
+
+export const PdfSurface = memo(function PdfSurface(props: Props) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const current = useRef<ReturnType<typeof reader> | null>(null);
   useLayoutEffect(() => {
-    const element = canvas.current;
+    if (!canvas.current) return;
+    const active = reader(canvas.current, props.document);
+    current.current = active;
     return () => {
-      painted.current = null;
-      if (element) {
-        element.width = 0;
-        element.height = 0;
-      }
+      active.close();
+      current.current = null;
     };
-  }, []);
+  }, [props.document]);
+  useLayoutEffect(() => current.current?.update(props), [props]);
   return <canvas ref={canvas} inert className="pdf-surface" />;
 });

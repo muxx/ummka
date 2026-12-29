@@ -194,6 +194,20 @@ export function PdfPages({
           if (!live) return;
           found.set(n, size);
         }
+      // Resolve visible geometry first. A broken neighbour must not block reading.
+      if (!found.size) {
+        for (const n of [last + 1, first - 1, last + 2, first - 2]) {
+          if (n < 1 || n > doc.pages || sizes.has(n)) continue;
+          try {
+            found.set(n, await doc.readPageSize(n));
+          } catch (error) {
+            if (error instanceof CachedPdfError && error.reason === "closed")
+              throw error;
+            // Retry through the normal error path if it becomes visible.
+          }
+          if (!live) return;
+        }
+      }
       if (found.size) {
         beforeSizeChange();
         setSizes((old) => new Map([...old, ...found]));
@@ -358,88 +372,94 @@ export function PdfPages({
           {zoom === 1 ? text.fit : `${text.zoom} ${Math.round(zoom * 100)} %`}
         </span>
       </div>
-      <section
-        className="pdf-scroll"
-        role="document"
-        aria-label={text.document(name)}
-        aria-describedby={pageStatus}
-        data-pdf-focus
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: The named scrolling document owns focus and native keyboard scrolling.
-        tabIndex={0}
-        ref={view}
-        onTouchStart={(e) => {
-          if (e.touches.length === 2) {
+      <div className="pdf-viewport">
+        <section
+          className="pdf-scroll"
+          role="document"
+          aria-label={text.document(name)}
+          aria-describedby={pageStatus}
+          data-pdf-focus
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: The named scrolling document owns focus and native keyboard scrolling.
+          tabIndex={0}
+          ref={view}
+          onTouchStart={(e) => {
+            if (e.touches.length === 2) {
+              lastTap.current = null;
+              gesture.current = {
+                distance: distance(e.touches[0], e.touches[1]),
+                zoom,
+              };
+            }
+          }}
+          onTouchMove={(e) => {
+            const g = gesture.current;
+            if (e.touches.length === 2 && g && g.distance > 0)
+              magnify(
+                (g.zoom * distance(e.touches[0], e.touches[1])) / g.distance,
+              );
+          }}
+          onTouchEnd={(e) => {
+            if (gesture.current) {
+              if (!e.touches.length) gesture.current = null;
+              return;
+            }
+            if (e.touches.length || e.changedTouches.length !== 1) return;
+            const point = e.changedTouches[0],
+              now = performance.now(),
+              prior = lastTap.current;
+            if (
+              prior &&
+              now - prior.time < 320 &&
+              Math.hypot(point.clientX - prior.x, point.clientY - prior.y) < 20
+            ) {
+              lastTap.current = null;
+              magnify(zoom === 1 ? 1.5 : 1);
+            } else
+              lastTap.current = {
+                time: now,
+                x: point.clientX,
+                y: point.clientY,
+              };
+          }}
+          onTouchCancel={() => {
+            gesture.current = null;
             lastTap.current = null;
-            gesture.current = {
-              distance: distance(e.touches[0], e.touches[1]),
-              zoom,
-            };
-          }
-        }}
-        onTouchMove={(e) => {
-          const g = gesture.current;
-          if (e.touches.length === 2 && g && g.distance > 0)
-            magnify(
-              (g.zoom * distance(e.touches[0], e.touches[1])) / g.distance,
-            );
-        }}
-        onTouchEnd={(e) => {
-          if (gesture.current) {
-            if (!e.touches.length) gesture.current = null;
-            return;
-          }
-          if (e.touches.length || e.changedTouches.length !== 1) return;
-          const point = e.changedTouches[0],
-            now = performance.now(),
-            prior = lastTap.current;
-          if (
-            prior &&
-            now - prior.time < 320 &&
-            Math.hypot(point.clientX - prior.x, point.clientY - prior.y) < 20
-          ) {
-            lastTap.current = null;
-            magnify(zoom === 1 ? 1.5 : 1);
-          } else
-            lastTap.current = { time: now, x: point.clientX, y: point.clientY };
-        }}
-        onTouchCancel={() => {
-          gesture.current = null;
-          lastTap.current = null;
-        }}
-      >
-        <div
-          className="pdf-stage"
-          style={{ height: layout.height, width: layout.width }}
+          }}
         >
-          {visible.map((paper) => (
-            // biome-ignore lint/a11y/useSemanticElements: A PDF sheet is a reading group, independent of form controls.
-            <section
-              className="pdf-paper"
-              role="group"
-              aria-roledescription={text.page.toLowerCase()}
-              aria-label={`${text.page} ${paper.number} ${text.of} ${doc.pages}`}
-              key={paper.number}
-              style={{
-                left: layout.left,
-                top: paper.top,
-                height: paper.height,
-                width: layout.paperWidth,
-              }}
-            >
-              <p className="pdf-accessible">{accessible.get(paper.number)}</p>
-            </section>
-          ))}
-          {ready && (
-            <PdfSurface
-              onPresent={onPresent}
-              document={doc}
-              layout={layout}
-              viewport={viewport}
-              fail={fail}
-            />
-          )}
-        </div>
-      </section>
+          <div
+            className="pdf-stage"
+            style={{ height: layout.height, width: layout.width }}
+          >
+            {visible.map((paper) => (
+              // biome-ignore lint/a11y/useSemanticElements: A PDF sheet is a reading group, independent of form controls.
+              <section
+                className="pdf-paper"
+                role="group"
+                aria-roledescription={text.page.toLowerCase()}
+                aria-label={`${text.page} ${paper.number} ${text.of} ${doc.pages}`}
+                key={paper.number}
+                style={{
+                  left: layout.left,
+                  top: paper.top,
+                  height: paper.height,
+                  width: layout.paperWidth,
+                }}
+              >
+                <p className="pdf-accessible">{accessible.get(paper.number)}</p>
+              </section>
+            ))}
+          </div>
+        </section>
+        {ready && (
+          <PdfSurface
+            onPresent={onPresent}
+            document={doc}
+            layout={layout}
+            viewport={viewport}
+            fail={fail}
+          />
+        )}
+      </div>
     </div>
   );
 }

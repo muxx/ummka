@@ -138,7 +138,6 @@ export async function checkVisiblePdfReader(
   const ui = within(mount);
   const samples: number[] = [];
   let heldTile: Promise<void> | undefined;
-  let requests = 0;
   let drawing = 0;
   let parallel = 0;
   const connection: Connection = {
@@ -149,7 +148,6 @@ export async function checkVisiblePdfReader(
         ...opened,
         async renderPageRegion(number, region) {
           const hold = heldTile;
-          requests++;
           drawing++;
           parallel = Math.max(drawing, parallel);
           try {
@@ -214,17 +212,20 @@ export async function checkVisiblePdfReader(
           if (drawing !== 0) throw Error("Wait for the already visible page");
         });
         const start = region.scrollTop;
-        const before = requests;
         let release = () => {};
         heldTile = new Promise<void>((resolve) => {
           release = resolve;
         });
         try {
+          const top = canvas.getBoundingClientRect().top;
           region.scrollTop = start + 8;
-          await waitFor(() => {
-            if (requests === before || drawing !== 1)
-              throw Error("Scroll has not requested a tile yet");
-          });
+          // Narrow sheets can already have a full-resolution cached copy.
+          if (canvas.width > 512) {
+            await waitFor(() => {
+              if (drawing !== 1)
+                throw Error("Scroll did not request a sharp tile");
+            });
+          }
           for (const offset of [8, 18, 27, 12]) {
             region.scrollTop = start + offset;
             await new Promise<void>((resolve) =>
@@ -233,6 +234,32 @@ export async function checkVisiblePdfReader(
               ),
             );
             markedPageTwo(inside, canvas);
+            if (Math.abs(canvas.getBoundingClientRect().top - top) > 1)
+              throw Error("The PDF scrolled its backing out of view");
+            // Both sides of the newly exposed edge must have pixels even
+            // when the next native result is still blocked.
+            const surface = canvas.getBoundingClientRect();
+            const bottom = surface.bottom - 3;
+            const onPaper = inside.getAllByRole("group").some((node) => {
+              const rect = node.getBoundingClientRect();
+              return rect.top < bottom - 1 && rect.bottom > bottom + 1;
+            });
+            if (onPaper) {
+              for (const fraction of [0.2, 0.8]) {
+                const pixel = canvas
+                  .getContext("2d")
+                  ?.getImageData(
+                    Math.floor(canvas.width * fraction),
+                    Math.floor(
+                      ((bottom - surface.top) * canvas.height) / surface.height,
+                    ),
+                    1,
+                    1,
+                  );
+                if (pixel?.data[3] !== 255)
+                  throw Error("Blank strip at the PDF scroll edge");
+              }
+            }
           }
           if (parallel !== 1)
             throw Error("The PDF rendered more than one native region at once");
