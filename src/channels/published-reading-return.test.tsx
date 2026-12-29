@@ -2392,12 +2392,7 @@ test.each([false, true])(
     fireEvent.click(link);
     if (restored) {
       await started.promise;
-      await act(async () =>
-        account.notifyChannelHistoryChanged(design, undefined, [
-          { ...root, kind: "save", rootId: null, messageSource: null },
-        ]),
-      );
-      await screen.findByRole("textbox", { name: "Reply in thread…" });
+      await restoreRoot(account);
       await act(async () => held.resolve());
     }
     await waitForPublishedReceipt(earlier.id);
@@ -2408,6 +2403,55 @@ test.each([false, true])(
     expect(around.filter((id) => id === earlier.id).length).toBeGreaterThan(1);
     expect(account.readPostDestination).toHaveBeenCalledTimes(1);
     expect(account.readPostAnchor).toHaveBeenCalled();
+  },
+);
+
+async function restoreRoot(account: ReturnType<typeof boot>["account"]) {
+  await act(async () =>
+    account.notifyChannelHistoryChanged(design, undefined, [
+      { ...root, kind: "save", rootId: null, messageSource: null },
+    ]),
+  );
+  await screen.findByRole("textbox", { name: "Reply in thread…" });
+}
+
+test.each([true, false])(
+  "Back rechecks a pending reply after its root recovers (online %s)",
+  async (online) => {
+    const { account, link, earlier, source } = await openSavedIntervals();
+    fireEvent.click(link);
+    await waitForPublishedReceipt(earlier.id);
+    await act(async () => refuseRoot(account));
+    await restoreRoot(account);
+    expect(screen.queryByRole("link", { name: "Earlier" })).toBeNull();
+    const held = deferred();
+    account.readPostAnchor.mockImplementationOnce(async (postId) => {
+      await held.promise;
+      account.notifyChannelHistoryChanged(design, undefined, [
+        { ...source, kind: "save", messageSource: null },
+      ]);
+      return { postId, channelId: design, rootId: root.id, post: source };
+    });
+    if (!online) changeNetwork(false);
+    fireEvent.click(await readingBack());
+    if (!online) {
+      await screen.findByText("Couldn’t go back: you’re offline");
+      expect(observedReadingHistory().hasPrevious()).toBe(true);
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      changeNetwork(true);
+      fireEvent.click(retry);
+    }
+    await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledOnce());
+    expect(account.readPostDestination).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("link", { name: "Earlier" })).toBeNull();
+    await act(async () => held.resolve());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("link", { name: "Earlier" }),
+      ),
+    );
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
   },
 );
 
@@ -2522,6 +2566,11 @@ test.each([
       await screen.findByText("Message unavailable");
       expect(screen.queryByRole("link", { name: "Earlier" })).toBeNull();
       expect(account.readPostDestination).not.toHaveBeenCalled();
+      if (mode === "root") {
+        await restoreRoot(account);
+        expect(observedReadingHistory().hasPrevious()).toBe(false);
+        expect(screen.queryByRole("link", { name: "Earlier" })).toBeNull();
+      }
       return;
     }
     if (mode === "denied" || mode === "deleted during return") {

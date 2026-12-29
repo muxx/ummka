@@ -1818,8 +1818,11 @@ export function openThreadReplyWindow(
       (target && "lookup" in target ? ("missing" as const) : false);
     if (target) {
       const denial = rejectedJump();
-      if (denial || awaitingBody.has(target.id))
-        return probing ? ("missing" as const) : denial;
+      if (denial) return probing ? ("missing" as const) : denial;
+      // Restoring the root does not authorize previously visible replies.
+      // Both navigation directions can request a fresh signed body.
+      if (awaitingBody.has(target.id))
+        return "lookup" in target ? ("missing" as const) : false;
     }
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
@@ -1853,9 +1856,9 @@ export function openThreadReplyWindow(
             : rejectedJump() || ("missing" as const);
         if (local?.kind === "unavailable") {
           if (revision === accessRevision && local.reason !== "reply") {
-            // A hidden root body can be verified again. A local probe
-            // cannot revoke membership for a subsequent signed visit.
-            if (probing && local.reason === "root") stop("archived");
+            // A hidden root body can be verified again in either direction.
+            // Channel and team restrictions still revoke access.
+            if (local.reason === "root") stop("archived");
             else stop(local.reason === "deleted" ? "deleted" : "forbidden");
           }
           if (probing) return "missing" as const;
