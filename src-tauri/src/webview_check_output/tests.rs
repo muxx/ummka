@@ -13,7 +13,20 @@ fn terminal_receipt_child() {
         return;
     };
     stdout_line(format_args!("{READY}")).unwrap();
-    io::stdin().read_exact(&mut [0]).unwrap();
+    let mut streams = [0; 2];
+    io::stdin().read_exact(&mut streams).unwrap();
+    // A concurrent spawn in the parent can retain a pipe reader until exec.
+    // Create the broken pipes inside this isolated child after the ready line.
+    if streams[0] != 0 {
+        let (reader, writer) = io::pipe().unwrap();
+        drop(reader);
+        rustix::stdio::dup2_stdout(writer).unwrap();
+    }
+    if streams[1] != 0 {
+        let (reader, writer) = io::pipe().unwrap();
+        drop(reader);
+        rustix::stdio::dup2_stderr(writer).unwrap();
+    }
     let (phase, failure) = if mode == "fail" {
         (
             format_args!("FAIL viewer-refetch"),
@@ -39,26 +52,23 @@ fn run_receipt(failed: bool, close_stdout: bool, close_stderr: bool) -> (ExitSta
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut stdout = Some(BufReader::new(child.stdout.take().unwrap()));
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut ready = String::new();
     loop {
         ready.clear();
-        assert_ne!(stdout.as_mut().unwrap().read_line(&mut ready).unwrap(), 0);
+        assert_ne!(stdout.read_line(&mut ready).unwrap(), 0);
         if ready.trim_end() == READY {
             break;
         }
     }
-    if close_stdout {
-        drop(stdout.take());
-    }
-    if close_stderr {
-        drop(child.stderr.take());
-    }
-    child.stdin.take().unwrap().write_all(b"1").unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&[close_stdout.into(), close_stderr.into()])
+        .unwrap();
     let mut output = String::new();
-    if let Some(mut stdout) = stdout {
-        stdout.read_to_string(&mut output).unwrap();
-    }
+    stdout.read_to_string(&mut output).unwrap();
     (child.wait().unwrap(), output)
 }
 
