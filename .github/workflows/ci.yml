@@ -278,6 +278,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  ios-package:
+    if: github.ref_type != 'tag'
+    concurrency:
+      group: native-host-ios-package-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          env-vars: DEVELOPER_DIR
+          cache-bin: false
+      - run: npm ci
+      - run: rustup target add aarch64-apple-ios-sim
+      - run: make check-ios-package
+
   macos:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
     concurrency:

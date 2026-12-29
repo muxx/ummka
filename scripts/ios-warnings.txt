@@ -1,0 +1,28 @@
+src/credentials.rs dead_code function `allow_account` is never used
+src/credentials.rs dead_code function `bind_history` is never used
+src/history.rs dead_code associated items `open`, `open_with`, `restore`, `new_login`, `bind`, and `bind_owner` are never used
+src/history.rs dead_code enum `Login` is never used
+src/history.rs dead_code function `filename` is never used
+src/history.rs dead_code function `stored_owner` is never used
+src/history/attachments.rs dead_code variant `Original` is never constructed
+src/history/lifecycle.rs dead_code associated function `open_with_cache` is never used
+src/history/lifecycle.rs dead_code associated items `existing`, `retire_existing`, `retire`, and `purge_account` are never used
+src/history/lifecycle.rs dead_code function `check_login_continuity` is never used
+src/history/originals.rs dead_code associated items `new`, `retire`, and `purge` are never used
+src/history/originals.rs dead_code function `remove_directory` is never used
+src/history/reclamation.rs dead_code methods `purge`, `reclaim`, and `confirm_empty` are never used
+src/history/schema.rs dead_code function `enable_wal` is never used
+src/history/schema.rs dead_code function `inspect` is never used
+src/history/schema.rs dead_code function `upgrade` is never used
+src/history/schema.rs dead_code struct `Migration` is never constructed
+src/rest.rs dead_code field `card_image_cache` is never read
+src/rest/card_image_delivery.rs dead_code field `cache_entry` is never read
+src/rest/card_image_delivery/cache.rs dead_code constant `MAX_BYTES` is never used
+src/rest/card_image_delivery/cache.rs dead_code constant `MAX_ENTRIES` is never used
+src/rest/card_image_delivery/cache.rs dead_code field `order` is never read
+src/rest/card_image_delivery/cache.rs dead_code method `insert` is never used
+src/rest/card_image_sources.rs dead_code method `lifetime` is never used
+src/rest_ipc/draft_files.rs dead_code function `image_selection` is never used
+src/rest_ipc/image_resource_raster.rs unused_assignments value assigned to `attachment` is never read
+src/rest_ipc/image_resource_raster.rs unused_assignments value assigned to `delivery` is never read
+src/rest_ipc/pdf.rs unused_variables unused variable: `workspace`

@@ -1,0 +1,10 @@
+{
+  "identifier": "io.github.muxx.ummka.dev.ios",
+  "app": {
+    "windows": [{ "title": "Ummka" }]
+  },
+  "bundle": {
+    "iOS": { "minimumSystemVersion": "18.0" }
+  },
+  "plugins": { "updater": null }
+}
