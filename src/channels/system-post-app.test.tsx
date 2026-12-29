@@ -1543,9 +1543,12 @@ test.skipIf(targetPlatform === "linux")(
     expect(signInWithBrowser).not.toHaveBeenCalled();
 
     fireEvent.click(action);
-    const browser = screen.getByRole("heading", {
-      name: "Continue in your browser",
-    });
+    const browser =
+      targetPlatform === "ios"
+        ? action
+        : screen.getByRole("heading", {
+            name: "Continue in your browser",
+          });
     expect(document.activeElement).toBe(browser);
     act(() => enqueue("B", foreign));
     await screen.findByText(/One more link is waiting/);
@@ -2692,9 +2695,14 @@ test.skipIf(targetPlatform === "linux")(
       "gitlab",
       expect.any(Function),
       "en",
+      expect.any(Function),
     );
     expect(document.activeElement).toBe(
-      form.getByRole("heading", { name: "Continue in your browser" }),
+      targetPlatform === "ios"
+        ? form.getByRole("button", {
+            name: "Waiting for sign-in in the system window",
+          })
+        : form.getByRole("heading", { name: "Continue in your browser" }),
     );
     fireEvent.click(form.getByRole("button", { name: "Cancel sign-in" }));
     await form.findByText("Sign-in canceled");
@@ -2707,7 +2715,7 @@ test.skipIf(targetPlatform === "linux")(
     expect(acks).toEqual([]);
     expect(account.readPostDestination).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(
-      isMobile
+      isMobile && targetPlatform !== "ios"
         ? form.getByRole("heading", { name: "Sign in to open the message" })
         : linkedProvider(),
     );

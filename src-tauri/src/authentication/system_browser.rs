@@ -72,6 +72,7 @@ impl BrowserSignIn {
         sessions: &AccountSessions,
         language: crate::entry_language::Language,
         on_reserved: impl FnOnce(Uuid) -> Result<(), PresentationError>,
+        on_returned: impl FnOnce() + Send + 'static,
     ) -> Result<Account, SystemSignInError> {
         let url = self.browser_url();
         let (owner, receive) = reserve(window, on_reserved).map_err(SystemSignInError::Browser)?;
@@ -79,7 +80,11 @@ impl BrowserSignIn {
         let receive = linux::while_checking(receive, self.check_linux_gitlab()).await?;
         #[cfg(not(target_os = "linux"))]
         let _ = language;
-        let handoff = tauri::async_runtime::spawn(self.receive_callback(sessions.clone(), receive));
+        let handoff = tauri::async_runtime::spawn(self.receive_callback(
+            sessions.clone(),
+            receive,
+            on_returned,
+        ));
         if let Err(error) = open(
             window,
             owner.id,
@@ -101,6 +106,7 @@ impl BrowserSignIn {
         self,
         sessions: AccountSessions,
         receive: oneshot::Receiver<Returned>,
+        on_returned: impl FnOnce() + Send + 'static,
     ) -> impl Future<Output = Result<Account, SystemSignInError>> + Send + 'static {
         let action = async move {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -114,6 +120,7 @@ impl BrowserSignIn {
             let callback = received
                 .unwrap_or(Err(PresentationError::Unavailable))
                 .map_err(SystemSignInError::Browser)?;
+            on_returned();
             self.complete(&sessions, callback)
                 .await
                 .map_err(SystemSignInError::SignIn)
@@ -211,4 +218,45 @@ pub(crate) async fn check_ios<R: Runtime>(
         return Err(PresentationError::Unavailable);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authentication::{AuthError, NativeAuthentication, browser::BrowserProvider};
+
+    #[tokio::test]
+    async fn only_a_return_moves_the_page_to_verification_and_it_does_not_imply_success() {
+        for cancelled in [true, false] {
+            let attempt = BrowserSignIn::new(
+                NativeAuthentication::new("https://chat.example.test/team").unwrap(),
+                BrowserProvider::GitLab,
+            );
+            let sessions = AccountSessions::with_store(|| panic!("must not reach storage"));
+            let (send, receive) = oneshot::channel();
+            let (notify, mut progress) = oneshot::channel();
+            let pending =
+                attempt.receive_callback(sessions, receive, move || notify.send(()).unwrap());
+            if cancelled {
+                send.send(Err(PresentationError::Cancelled)).unwrap();
+                assert!(matches!(
+                    pending.await,
+                    Err(SystemSignInError::Browser(PresentationError::Cancelled))
+                ));
+                assert_eq!(
+                    progress.try_recv(),
+                    Err(oneshot::error::TryRecvError::Closed)
+                );
+            } else {
+                send.send(Ok("invalid".to_owned())).unwrap();
+                assert!(matches!(
+                    pending.await,
+                    Err(SystemSignInError::SignIn(SignInError::Authentication(
+                        AuthError::InvalidResponse
+                    )))
+                ));
+                assert_eq!(progress.try_recv(), Ok(()));
+            }
+        }
+    }
 }

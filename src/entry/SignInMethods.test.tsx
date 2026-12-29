@@ -103,6 +103,7 @@ browser(
       "gitlab",
       expect.any(Function),
       "en",
+      expect.any(Function),
     );
     await waitFor(() =>
       expect(changed).toHaveBeenCalledExactlyOnceWith({
@@ -126,10 +127,11 @@ browser(
     );
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Google" }));
-    const heading = screen.getByRole("heading", {
-      name: "Continue in your browser",
-    });
-    expect(document.activeElement).toBe(heading);
+    const focusTarget =
+      targetPlatform === "ios"
+        ? screen.getByRole("button", { name: "Google" })
+        : screen.getByRole("heading", { name: "Continue in your browser" });
+    expect(document.activeElement).toBe(focusTarget);
     expect(screen.getByText(tooltipText(profile.serverUrl)).textContent).toBe(
       "chat.example.test/work",
     );
@@ -177,7 +179,11 @@ browser.each([true, false])(
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Google" }));
     await act(async () => signIn.mock.calls[0][2]("browser-attempt"));
-    fireEvent.click(screen.getByText("Cancel sign-in", { selector: "button" }));
+    const stop = screen
+      .getAllByRole("button", { name: "Cancel sign-in" })
+      .at(-1);
+    if (!stop) throw Error("Missing cancel control");
+    fireEvent.click(stop);
     await act(async () =>
       returnPrompt({
         kind: "reset_required",
@@ -933,6 +939,7 @@ linux.each([
       "gitlab",
       expect.any(Function),
       "ru",
+      expect.any(Function),
     );
     expect((await screen.findByRole("alert")).textContent).toContain("HTTPS");
   },

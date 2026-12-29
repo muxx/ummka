@@ -1,0 +1,123 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  cancelBrowserSignIn,
+  signInWithBrowser,
+} from "../mattermost/browser-sign-in";
+import { SignInMethods } from "./SignInMethods";
+
+vi.mock("../build-platform", async (load) => ({
+  ...(await load<typeof import("../build-platform")>()),
+  targetPlatform: "ios",
+  isMobile: true,
+  isDesktop: false,
+  isAndroid: false,
+  usesMacOSOverlay: false,
+}));
+vi.mock("../mattermost/browser-sign-in", () => ({
+  cancelBrowserSignIn: vi.fn(),
+  signInWithBrowser: vi.fn(),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function open(only = false) {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const changed = vi.fn();
+  const back = vi.fn();
+  const profile = {
+    serverUrl: "https://chat.example.org/mattermost",
+    version: "12.1.0",
+    siteName: "Северное сияние",
+    passwordIdentifiers: [],
+    guestMagicLink: false,
+    ssoProviders: only
+      ? ["gitlab" as const]
+      : ["gitlab" as const, "google" as const],
+  };
+  render(
+    <SignInMethods
+      language="en"
+      profile={profile}
+      onAccountChanged={changed}
+      onBack={back}
+    />,
+  );
+  const button = screen.getByRole("button", {
+    name: only ? "Sign in with GitLab" : "GitLab",
+  });
+  const attempt = () => {
+    let resolve!: (user: string) => void;
+    let reject!: (reason: unknown) => void;
+    vi.mocked(signInWithBrowser).mockReturnValueOnce(
+      new Promise<string>((done, fail) => {
+        resolve = done;
+        reject = fail;
+      }),
+    );
+    fireEvent.click(button);
+    const call = vi.mocked(signInWithBrowser).mock.calls.at(-1);
+    if (!call?.[4]) throw Error("No progress observer");
+    call[2]("current");
+    return { resolve, reject, returned: call[4] };
+  };
+  return { changed, back, button, attempt };
+}
+
+test("iOS keeps the method focused across cancellation and ignores previous returns during retry", async () => {
+  const { changed, button, attempt, back } = open();
+  const first = attempt();
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(
+    screen.getByRole("button", { name: "Google" }).hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.click(button);
+  expect(signInWithBrowser).toHaveBeenCalledOnce();
+  await act(async () => first.reject({ kind: "browser", cause: "cancelled" }));
+  expect(document.activeElement).toBe(button);
+  expect(
+    document.getElementById(button.getAttribute("aria-describedby") ?? "")
+      ?.textContent,
+  ).toContain("canceled");
+  expect(screen.getByText("Did the page show an error?")).toBeTruthy();
+  const second = attempt();
+  act(() => first.returned());
+  expect(screen.getByRole("button", { name: "Cancel sign-in" })).toBeTruthy();
+  act(() => second.returned());
+  expect(screen.queryByRole("button", { name: "Cancel sign-in" })).toBeNull();
+  expect(button.textContent).toContain("Finishing sign-in");
+  fireEvent.click(button);
+  expect(signInWithBrowser).toHaveBeenCalledTimes(2);
+  expect(cancelBrowserSignIn).not.toHaveBeenCalled();
+  expect(back).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+  await act(async () => second.resolve("a".repeat(26)));
+  expect(changed).toHaveBeenCalledOnce();
+});
+
+test("iOS starts a fresh attempt after verification fails with a single provider", async () => {
+  const { changed, attempt } = open(true);
+  const first = attempt();
+  act(() => first.returned());
+  await act(async () => first.reject({ kind: "invalid_response" }));
+  const retry = screen
+    .getByRole("alert")
+    .parentElement?.querySelector("button");
+  expect(retry).toBe(document.activeElement);
+  vi.mocked(signInWithBrowser).mockResolvedValueOnce("a".repeat(26));
+  await act(async () => {
+    if (retry) fireEvent.click(retry);
+  });
+  expect(signInWithBrowser).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledOnce();
+});

@@ -16,7 +16,7 @@ fn only_local_main_can_start_or_cancel_and_only_for_its_selected_server() {
     let main = window.as_ref();
     let other = sibling(main);
     let server = "https://chat.example.test/team";
-    let start = json!({"serverUrl": server, "provider": "gitlab", "language":"en", "onStarted":"__CHANNEL__:1"});
+    let start = json!({"serverUrl": server, "provider": "gitlab", "language":"en", "onProgress":"__CHANNEL__:1"});
     let cancel = json!({"requestId": Uuid::new_v4().to_string()});
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let reset = json!({"rid": 1, "confirm": true});
@@ -77,4 +77,17 @@ fn projects_public_fields_and_records_whether_a_failed_save_revoked_the_new_sess
             json!({"kind":"not_saved","cause":"credential_storage_unavailable","revocation_confirmed":revocation == Revocation::Confirmed})
         );
     }
+}
+
+#[test]
+fn progress_contains_only_the_attempt_id_and_return_state() {
+    let id = Uuid::new_v4().to_string();
+    assert_eq!(
+        serde_json::to_value(BrowserProgress::Started { id: id.clone() }).unwrap(),
+        json!({"event":"started", "id":id})
+    );
+    assert_eq!(
+        serde_json::to_value(BrowserProgress::Returned).unwrap(),
+        json!({"event":"returned"})
+    );
 }

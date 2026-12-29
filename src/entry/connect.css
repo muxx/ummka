@@ -481,3 +481,72 @@
     margin-block-start: 8px;
   }
 }
+
+.entry-sheet-notice {
+  display: grid;
+  gap: 8px;
+  margin-block-start: 16px;
+  padding: 14px;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+
+.entry-sheet-notice [role="alert"] {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.entry-sheet-notice .entry-secondary {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.entry-sheet-help {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.entry-sheet-help summary {
+  padding-block: 12px;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.entry-sheet-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.entry-link-provider:disabled {
+  opacity: 0.6;
+}
+
+.entry-link-provider[aria-busy="true"] {
+  border-color: var(--accent);
+}
+
+.entry-link-provider[aria-busy="true"] small {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+/* Reserve space for the hint when it wraps, including after a rotation. */
+.entry-link-method small[data-hint] {
+  display: grid;
+}
+.entry-link-method small[data-hint] > span,
+.entry-link-method small[data-hint]::before {
+  grid-area: 1 / 1;
+}
+.entry-link-method small[data-hint]::before {
+  visibility: hidden;
+  content: attr(data-hint);
+  font-weight: 400;
+}
