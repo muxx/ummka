@@ -576,12 +576,23 @@ export function openThreadReplyWindow(
   // An earlier fragment above a gap has its own independent window.
   const observe = account.observeReadingPlace;
   const observeReadingPlace: Account["observeReadingPlace"] =
-    !observe || !focus || storedTarget
+    !observe || storedTarget
       ? observe
       : (read) =>
           observe(() => {
             const place = read();
-            if (!place?.id || place.atEnd) return place;
+            if (!place || place.atEnd) return place;
+            if (!focus) {
+              // Restore the visible fragment in the pane, but never project
+              // a signed page into a separate display-only interval.
+              if (state.earlier) {
+                const anchor = place.id ?? place.nextId ?? place.previousId;
+                if (state.earlier.replies.some((row) => row.id === anchor))
+                  return;
+              }
+              return place;
+            }
+            if (!place.id) return place;
             return {
               ...place,
               visibleFrom: state.replies.find((row) => row.id === place.id),

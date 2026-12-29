@@ -2447,3 +2447,83 @@ test.each(["remote", "local"] as const)(
     reader.close();
   },
 );
+
+test("an anchor above the gap cannot replace the unread interval on retry", async () => {
+  const rows = numberedReplies(65);
+  const saved = rows.slice(0, 3);
+  const middle = rows.slice(3, 63);
+  const incoming = rows.slice(63);
+  const mark = { lastViewedAt: middle[59].createAt, userId: "z".repeat(26) };
+  const prefix = {
+    kind: "ready",
+    root,
+    replies: saved,
+    up: { kind: "remote", cursor: saved[0] },
+    down: { kind: "remote", cursor: saved[2] },
+  } as const;
+  let retried = false;
+  let attempts = 0;
+  const account = {
+    lifetime: new AbortController().signal,
+    completeThreadHistory: vi.fn(async () => {}),
+    readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+    prepareOpeningPosts: vi.fn(),
+    readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+      async ({ direction }) => {
+        if (direction === "up") {
+          if (!attempts++) throw new Error("Offline");
+          retried = true;
+        }
+        return {
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: (direction === "up" ? [...middle].reverse() : incoming).map(
+            (row) => ({ ...row, rootId: root.id, messageSource: undefined }),
+          ),
+          next:
+            direction === "up"
+              ? { id: middle[0].id, createAt: middle[0].createAt }
+              : null,
+        };
+      },
+    ),
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) => {
+        if (
+          position.kind === "around" &&
+          saved.some((row) => row.id === position.postId)
+        )
+          return prefix;
+        return {
+          ...prefix,
+          replies: retried ? rows.slice(3) : incoming,
+          up: retried
+            ? { kind: "remote", cursor: middle[0] }
+            : { kind: "time", fromCreateAt: mark.lastViewedAt + 1 },
+          down: { kind: "end" },
+        };
+      },
+    ),
+  };
+  const teamId = "t".repeat(26);
+  const reader = openThreadReplyWindow(
+    threadHistoryAccount(account, teamId),
+    scope,
+    mark,
+    root,
+    savedThreadSeed(account, { ...scope, teamId }, prefix),
+  );
+  await reader.open(mark, { pendingUnread: true, newUnread: true });
+  expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
+  expect(reader.getSnapshot().replies).toEqual(incoming);
+  reader.observeReadingPlace?.(() => ({
+    id: saved[1].id,
+    top: 30,
+    atEnd: false,
+  }));
+  await reader.retry("up");
+  expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
+  expect(reader.getSnapshot().replies).toEqual(rows.slice(3));
+  expect(reader.getSnapshot().up.status).toBe("ready");
+  reader.close();
+});
