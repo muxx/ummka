@@ -22,11 +22,18 @@
         @"server-address", @[@"Server address", @"Адрес сервера"], @"chat.example.org/mattermost"];
     for (NSString *address in @[first, @"other.example.test"]) {
         [app launch];
-        XCUIElement *field = [app.webViews.textFields matchingPredicate:server].firstMatch;
-        XCTAssertTrue([field waitForExistenceWithTimeout:30]);
+        // A cold iPad can draw the form before WebKit publishes its accessibility subtree.
+        // Query by the server field itself, independent of the accessibility container.
+        NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+        XCUIElement *field = [app.textFields matchingPredicate:server].firstMatch;
+        if (![field waitForExistenceWithTimeout:90]) {
+            XCTFail(@"Server address did not appear. Application hierarchy: %@", app.debugDescription);
+            return;
+        }
+        NSLog(@"Server field available after %.1f seconds", NSProcessInfo.processInfo.systemUptime - start);
         NSPredicate *ready = [NSPredicate predicateWithFormat:@"hittable == YES"];
         [self expectationForPredicate:ready evaluatedWithObject:field handler:nil];
-        [self waitForExpectationsWithTimeout:10 handler:nil];
+        [self waitForExpectationsWithTimeout:20 handler:nil];
         [field tap];
         // The second launch is allowed to restore a draft.
         if ([field.value isEqual:first]) {
