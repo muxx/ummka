@@ -1,4 +1,3 @@
-src/credentials.rs dead_code function `allow_account` is never used
 src/credentials.rs dead_code function `bind_history` is never used
 src/history.rs dead_code associated items `open`, `open_with`, `restore`, `new_login`, `bind`, and `bind_owner` are never used
 src/history.rs dead_code enum `Login` is never used

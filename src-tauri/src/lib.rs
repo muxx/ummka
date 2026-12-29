@@ -513,6 +513,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-keychain-check"))]
+    credentials::ios::checks::start();
     #[cfg(target_os = "linux")]
     app_updates::linux::appimage::detect();
     let config = context();

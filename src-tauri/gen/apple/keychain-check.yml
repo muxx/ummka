@@ -1,0 +1,8 @@
+include: [project.yml]
+targets:
+  ummka_iOS:
+    settings:
+      base:
+        # The unsigned simulator build needs a private application identifier
+        # in the Mach-O entitlement section to use Security.framework.
+        OTHER_LDFLAGS[sdk=iphonesimulator*]: "$(inherited) -Wl,-sectcreate,__TEXT,__entitlements,keychain-check.plist"

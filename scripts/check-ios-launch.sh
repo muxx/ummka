@@ -27,6 +27,28 @@ cleanup() {
     exit "$status"
 }
 
+check_keychain() {
+    local i device=$1 id=io.github.muxx.ummka.dev.keychain data phase receipt
+    xcrun simctl install "$device" "$tools/Keychain.app"
+    data=$(xcrun simctl get_app_container "$device" "$id" data)
+    [[ -d "$data/tmp" ]] || return 1
+    for phase in save restore; do
+        receipt="$data/tmp/keychain-$phase"
+        [[ ! -e "$receipt" ]] || return 1
+        SIMCTL_CHILD_UMMKA_IOS_KEYCHAIN_CHECK=$phase xcrun simctl launch "$device" "$id"
+        for ((i=0; i<120; ++i)); do
+            if [[ -f "$receipt" ]]; then break; fi
+            sleep 0.25
+        done
+        if ! grep -Fxq passed "$receipt"; then
+            echo "Keychain $phase failed on $type" >&2
+            return 1
+        fi
+        xcrun simctl terminate "$device" "$id"
+    done
+    echo "Verified Keychain across two launches on $type"
+}
+
 check_device() (
     # Keep the device ID in the subshell until the EXIT trap runs.
     type=$1
@@ -45,6 +67,7 @@ check_device() (
         .result == "Passed" and .totalTestCount == 1 and .passedTests == 1 and .skippedTests == 0
     ' >/dev/null || { echo "Missing or unsuccessful launch test on $type" >&2; exit 1; }
     echo "Verified server address before and after relaunch on $type"
+    check_keychain "$device"
 )
 
 for type in "${types[@]}"; do

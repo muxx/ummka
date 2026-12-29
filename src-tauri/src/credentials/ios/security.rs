@@ -1,0 +1,151 @@
+use super::{CredentialError, Items, Key};
+use core_foundation::{
+    base::{CFType, TCFType},
+    boolean::CFBoolean,
+    data::CFData,
+    dictionary::CFDictionary,
+    string::{CFString, CFStringRef},
+};
+use security_framework_sys::{
+    access_control::kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    base::{errSecItemNotFound, errSecSuccess},
+    item::{
+        kSecAttrAccount, kSecAttrService, kSecAttrSynchronizable, kSecClass,
+        kSecClassGenericPassword, kSecReturnAttributes, kSecReturnData, kSecValueData,
+    },
+    keychain_item::{SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate},
+};
+use std::ptr;
+
+// security-framework-sys exposes the protection values but not this attribute key.
+unsafe extern "C" {
+    static kSecAttrAccessible: CFStringRef;
+}
+
+pub(super) struct Security;
+
+fn query(key: &Key) -> Vec<(CFString, CFType)> {
+    // All Security constants below are borrowed CFStrings with static lifetimes.
+    unsafe {
+        vec![
+            (
+                CFString::wrap_under_get_rule(kSecClass),
+                CFString::wrap_under_get_rule(kSecClassGenericPassword).as_CFType(),
+            ),
+            (
+                CFString::wrap_under_get_rule(kSecAttrService),
+                CFString::new(&key.service).as_CFType(),
+            ),
+            (
+                CFString::wrap_under_get_rule(kSecAttrAccount),
+                CFString::new(&key.installation).as_CFType(),
+            ),
+            (
+                CFString::wrap_under_get_rule(kSecAttrSynchronizable),
+                CFBoolean::from(false).as_CFType(),
+            ),
+        ]
+    }
+}
+
+fn success(status: i32) -> Result<(), CredentialError> {
+    // errSecDecode from SecBase.h is missing in security-framework-sys.
+    const DECODE: i32 = -26275;
+    if status == DECODE {
+        return Err(CredentialError::InvalidEntry);
+    }
+    if status == errSecSuccess {
+        Ok(())
+    } else {
+        Err(CredentialError::StorageUnavailable)
+    }
+}
+
+impl Items for Security {
+    fn load(&self, key: &Key) -> Result<Option<Vec<u8>>, CredentialError> {
+        let mut fields = query(key);
+        // Request data as well as attributes. A locked item must fail even for an owner check.
+        unsafe {
+            for field in [kSecReturnAttributes, kSecReturnData] {
+                fields.push((
+                    CFString::wrap_under_get_rule(field),
+                    CFBoolean::from(true).as_CFType(),
+                ));
+            }
+        }
+        let search = CFDictionary::from_CFType_pairs(&fields);
+        let mut result = ptr::null();
+        // CopyMatching returns a retained object on success. The search lives through the call.
+        let status = unsafe { SecItemCopyMatching(search.as_concrete_TypeRef(), &mut result) };
+        if status == errSecItemNotFound {
+            return Ok(None);
+        }
+        success(status)?;
+        if result.is_null() {
+            return Err(CredentialError::InvalidEntry);
+        }
+        let item = unsafe { CFType::wrap_under_create_rule(result) }
+            .downcast_into::<CFDictionary>()
+            .ok_or(CredentialError::InvalidEntry)?;
+        // Both result values are CF objects owned by the returned dictionary.
+        let field = |key: CFStringRef| -> Result<CFType, CredentialError> {
+            let value = item
+                .find(key.cast::<std::ffi::c_void>())
+                .ok_or(CredentialError::InvalidEntry)?;
+            Ok(unsafe { CFType::wrap_under_get_rule(*value) })
+        };
+        let (protection, expected, data) = unsafe {
+            (
+                field(kSecAttrAccessible)?,
+                CFString::wrap_under_get_rule(kSecAttrAccessibleWhenUnlockedThisDeviceOnly),
+                field(kSecValueData)?,
+            )
+        };
+        if protection != expected.as_CFType() {
+            return Err(CredentialError::InvalidEntry);
+        }
+        let data = data
+            .downcast_into::<CFData>()
+            .filter(|d| !d.is_empty())
+            .ok_or(CredentialError::InvalidEntry)?;
+        Ok(Some(data.bytes().to_vec()))
+    }
+
+    fn store(&self, key: &Key, value: &[u8], replace: bool) -> Result<(), CredentialError> {
+        let mut fields = query(key);
+        // The data and accessibility are committed together. Never upsert after
+        // a miss: a duplicate could be a hidden item belonging to a different user.
+        let attributes = unsafe {
+            [
+                (
+                    CFString::wrap_under_get_rule(kSecAttrAccessible),
+                    CFString::wrap_under_get_rule(kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+                        .as_CFType(),
+                ),
+                (
+                    CFString::wrap_under_get_rule(kSecValueData),
+                    CFData::from_buffer(value).as_CFType(),
+                ),
+            ]
+        };
+        if replace {
+            let search = CFDictionary::from_CFType_pairs(&fields);
+            let changes = CFDictionary::from_CFType_pairs(&attributes);
+            // Both dictionaries retain their contents for this synchronous update.
+            success(unsafe {
+                SecItemUpdate(search.as_concrete_TypeRef(), changes.as_concrete_TypeRef())
+            })
+        } else {
+            fields.extend(attributes);
+            let item = CFDictionary::from_CFType_pairs(&fields);
+            // No result object requested.
+            success(unsafe { SecItemAdd(item.as_concrete_TypeRef(), ptr::null_mut()) })
+        }
+    }
+
+    fn delete(&self, key: &Key) -> Result<(), CredentialError> {
+        let search = CFDictionary::from_CFType_pairs(&query(key));
+        // The search is scoped to the same single app/installation item as load.
+        success(unsafe { SecItemDelete(search.as_concrete_TypeRef()) })
+    }
+}
