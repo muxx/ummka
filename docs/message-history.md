@@ -23,6 +23,16 @@ Format 108 keeps the selected compact tab for each team and drops the visit time
 
 The Rust host opens an installation-specific SQLite file and binds access to the current account owner. A Tauri resource ID (RID) identifies an open account connection. The native operation checks the owner before serving data. Opening another connection for the same owner can reuse committed history. [Account history](../src-tauri/src/history.rs) · [Native history commands](../src-tauri/src/rest_ipc/history.rs)
 
+## Showing saved history during refresh
+
+When opening or returning to a conversation, show the latest accessible SQLite window for the requested reading position as soon as the local read completes. Refresh it in the background. Keep readable rows and the reader's place through a slow or failed refresh. Apply access changes and deletions before reusing data. The local read alone cannot confirm a read receipt.
+
+A prepared window belongs to one opening. Once the pane has taken it, retain the conversation identity and reading place across visits. A remounted pane reads the current committed window. Show a gap only where continuity is unknown. A pending refresh does not create a gap, and a cached body alone cannot close one.
+
+For lists, keep known rows during an ordinary refresh of the same view. Only a source that tracks membership and order can restore the list for that account, team and filter. Individual saved replies do not establish which threads the user follows.
+
+Check both Channels and Threads. Start with one saved reply, commit its neighbors, switch to Reactions and return twice with server responses held. The first visible window on each return must include the saved neighbors. Repeat with a genuinely missing interval and verify the gap remains.
+
 ## Reading a conversation
 
 When opening a link verifies the last reply, cap the receipt at that reply's timestamp even if the page reports the end. A reply posted between the page snapshot and the write must remain unread. Mattermost compares timestamps at millisecond precision. If the overlap places another reply from the same millisecond below the linked one, leave the group unread until the reader reaches it. Verify this with a delayed overlap and again after retrying a failed request.
