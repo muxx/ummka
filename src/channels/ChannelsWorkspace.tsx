@@ -4298,9 +4298,15 @@ export function ChannelsWorkspace({
     linkPlacement?.threadRoot?.id === threadRootId
       ? linkPlacement
       : undefined;
+  // Timeline selection can finish before a deferred pane has mounted.
+  // Wait for that pane's local opening before scheduling link focus.
+  const [openedLink, setOpenedLink] = useState<number>();
   const readingReady = readingInbox
     ? inbox.visible && selection?.post?.id === linkPlacement?.origin.rootId
-    : timeline.focus?.requestId === focusRequest?.requestId;
+    : timeline.focus?.requestId === focusRequest?.requestId &&
+      (!linkPlacement?.savedWindow ||
+        !linkPlacement.threadRoot ||
+        openedLink === focusRequest?.requestId);
   const restoreLinkFocus = usePublishedReadingReturn({
     connection,
     online,
@@ -5609,7 +5615,9 @@ export function ChannelsWorkspace({
                           )
                         : undefined)
                     }
-                    takeThreadSeed={visibleLinkPlacement?.takeThreadSeed}
+                    takeThreadSeed={
+                      visibleLinkPlacement?.savedWindow?.takeThread
+                    }
                     returningToLink={Boolean(visibleLinkPlacement)}
                     arrivalRequest={
                       timeline.focus?.focusedReply === panePost &&
@@ -5675,7 +5683,9 @@ export function ChannelsWorkspace({
                     onLocalRead={
                       selection
                         ? (ready) => inbox.localRead(selection.id, ready)
-                        : undefined
+                        : visibleLinkPlacement?.savedWindow
+                          ? () => setOpenedLink(focusRequest?.requestId)
+                          : undefined
                     }
                     onOpened={
                       selection

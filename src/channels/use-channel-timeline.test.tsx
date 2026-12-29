@@ -4909,3 +4909,26 @@ test("an expired thread root return keeps the pane and uses the fresh root", asy
   );
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
+
+test("an expired flat-channel reply return keeps the root anchor and reply pane", async () => {
+  const native = account();
+  native.readChannelWindow.mockResolvedValue(page(root, reply));
+  const request = focus(reply);
+  request.prepared = {
+    status: "ready",
+    page: page(root, reply),
+    anchorId: root.id,
+    focusedReply: reply,
+    takeSaved: () => "expired",
+  };
+  const view = open(native, { request, collapsed: false, online: false });
+  await waitFor(() =>
+    expect(view.result.current.focus).toMatchObject({
+      anchorId: root.id,
+      focusedReply: reply,
+    }),
+  );
+  expect(native.readChannelWindow.mock.calls[0][0]).toMatchObject({
+    postId: root.id,
+  });
+});

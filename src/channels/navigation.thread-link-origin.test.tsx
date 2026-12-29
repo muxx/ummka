@@ -11,9 +11,11 @@ import {
 // Install the native mocks before importing the application.
 
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { isAndroid } from "../build-platform.ts";
 import { design, reply, root, winter } from "./navigation-app.test-utils.tsx";
+import * as threadPane from "./ThreadPane.tsx";
 
 function network(online: boolean) {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
@@ -191,7 +193,7 @@ test("a missing thread interval falls back to signed navigation", async () => {
   );
 });
 
-test.each(["unchanged", "edited", "missing"])(
+test.each(["unchanged", "edited", "missing", "signed fallback"])(
   "a root link reopens the start of the thread (%s during selection)",
   async (change) => {
     const { account, source } = publishedConversation(
@@ -232,8 +234,8 @@ test.each(["unchanged", "edited", "missing"])(
         account.notifyChannelHistoryChanged(design, undefined, [
           { ...reply, kind: "save", message: "Edited while returning" },
         ]);
-        if (change === "missing")
-          account.readThreadWindow.mockResolvedValue({ kind: "missing" });
+        if (change !== "edited")
+          account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
         else
           account.readThreadWindow.mockResolvedValue({
             kind: "ready",
@@ -245,7 +247,8 @@ test.each(["unchanged", "edited", "missing"])(
         return receipt;
       });
     }
-    network(false);
+    account.readPostDestination.mockClear();
+    if (change !== "signed fallback") network(false);
     fireEvent.click(
       await screen.findByRole("button", { name: /^Back to link/ }),
     );
@@ -258,6 +261,12 @@ test.each(["unchanged", "edited", "missing"])(
       ).toBeTruthy();
       expect(observedReadingHistory().getSnapshot()?.rootId).toBe(root.id);
       return;
+    }
+    if (change === "signed fallback") {
+      await waitFor(() =>
+        expect(account.readPostDestination).toHaveBeenCalled(),
+      );
+      expect(account.replaceSidebarSelection).toHaveBeenCalled();
     }
     if (change === "edited") await screen.findByText("Edited while returning");
     await waitFor(() => {
@@ -357,4 +366,44 @@ test("a delayed local return cannot reopen a reply after the conversation change
     screen.queryByRole("link", { name: "Continue to the root" }),
   ).toBeNull();
   expect(screen.getByRole("textbox", { name: "Message #Home…" })).toBeTruthy();
+});
+
+function HeldPane({
+  children,
+  release,
+}: {
+  children: React.ReactNode;
+  release: (show: () => void) => void;
+}) {
+  const [ready, setReady] = useState(false);
+  release(() => setReady(true));
+  return ready ? children : null;
+}
+
+test("a delayed pane takes the prepared replies after the selection completes", async () => {
+  const { account, back } = await leaveReply();
+  const Pane = threadPane.ThreadPane;
+  let mount: (() => void) | undefined;
+  const gate = vi
+    .spyOn(threadPane, "ThreadPane")
+    .mockImplementation((props) => (
+      <HeldPane
+        release={(show) => {
+          mount = show;
+        }}
+      >
+        <Pane {...props} />
+      </HeldPane>
+    ));
+  network(false);
+  try {
+    fireEvent.click(back);
+    await waitFor(() => expect(mount).toBeDefined());
+    account.readThreadWindow.mockResolvedValue({ kind: "missing" });
+    await act(async () => mount?.());
+    await focused();
+    expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
+  } finally {
+    gate.mockRestore();
+  }
 });

@@ -29,10 +29,7 @@ import {
   watchChannelReturn,
 } from "../channels/saved-link-return.ts";
 import type { OpenThreadSession } from "../channels/ThreadPane.tsx";
-import {
-  openThreadReplyWindow,
-  type StoredThreadSeed,
-} from "../channels/thread-reply-window.ts";
+import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
 import type { TimelineRequest } from "../channels/timeline-reader.ts";
 import type { TimelinePlace } from "../channels/timeline-viewport.ts";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
@@ -132,7 +129,10 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
-    takeThreadSeed?: () => StoredThreadSeed | undefined;
+    savedWindow?: Pick<
+      ReturnType<typeof watchChannelReturn>,
+      "takeThread" | "close"
+    >;
     thread?: ReturnType<typeof openThreadReplyWindow>;
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
@@ -286,7 +286,9 @@ export function useMessageNavigation(
   );
   const [readingNotice, setReadingNotice] = useState<ReadingNotice>();
   const readingThread = position?.readingReturn?.thread;
+  const savedWindow = position?.readingReturn?.savedWindow;
   useLayoutEffect(() => () => readingThread?.close(), [readingThread]);
+  useLayoutEffect(() => () => savedWindow?.close(), [savedWindow]);
   const [savedReturn, setSavedReturn] = useState<SavedCollectionReturn | null>(
     null,
   );
@@ -888,7 +890,8 @@ export function useMessageNavigation(
     collapsedThreads: boolean,
     inbox?: ActiveInbox,
     scope?: ChannelReturnScope,
-  ) {
+    signedFallback?: JoinedTeam,
+  ): Promise<void> {
     if (
       !connection ||
       !directory?.selectedTeam ||
@@ -954,7 +957,10 @@ export function useMessageNavigation(
     const task = new AbortController();
     current.current = {
       controller: task,
-      kind: channel || (mounted && !mounted.post) ? "saved-history" : "reading",
+      kind:
+        !signedFallback && (channel || (mounted && !mounted.post))
+          ? "saved-history"
+          : "reading",
     };
     setReadingNotice("busy");
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
@@ -1044,12 +1050,12 @@ export function useMessageNavigation(
           return;
         }
       }
-      let sourceTeam: JoinedTeam | undefined;
+      let sourceTeam = signedFallback;
       const result = await publishedReading.prepareReturn(
         task.signal,
         mounted,
         local?.reader.signal,
-        channel
+        channel && !signedFallback
           ? async (origin, signal, commit) => {
               attemptSignal = signal;
               watch = watchChannelReturn(connection, origin, () => {
@@ -1218,6 +1224,7 @@ export function useMessageNavigation(
       // Selecting the sidebar and the team are separate writes. A newer
       // sidebar can withdraw access between them without a history event.
       let refused = false;
+      let lostInterval = false;
       let acceptedSidebar = sidebar;
       const verifyTeam =
         channel && team.id !== fromTeam
@@ -1265,6 +1272,7 @@ export function useMessageNavigation(
                 );
                 if (fresh.kind !== "ready" || !fresh.seed) {
                   refused = fresh.kind === "unavailable";
+                  lostInterval = fresh.kind === "missing";
                   return false;
                 }
                 post = fresh.post;
@@ -1301,7 +1309,7 @@ export function useMessageNavigation(
                 thread,
                 threadRoot,
                 fromHistory: !!cached,
-                takeThreadSeed: cached?.seed ? watch?.takeThread : undefined,
+                savedWindow: watch,
               },
               ...(origin.collection?.kind === "saved-team" && {
                 saved: origin.collection.source,
@@ -1322,6 +1330,21 @@ export function useMessageNavigation(
         !signal.aborted
       ) {
         if (refused) return unavailable();
+        if (
+          lostInterval &&
+          !signedFallback &&
+          current.current?.controller === task
+        ) {
+          if (!navigator.onLine) {
+            setReadingNotice("offline");
+            return;
+          }
+          // The tentative selection has rolled back. The Back step remains
+          // current, so retry once through the ordinary signed path.
+          watch?.close();
+          current.current = null;
+          return returnToReading(collapsedThreads, inbox, scope, team);
+        }
         if (channel && team.id !== fromTeam) {
           const access = await readReturnAccess(
             connection,
@@ -1343,8 +1366,10 @@ export function useMessageNavigation(
         else setReadingNotice("failed");
       }
     } finally {
-      watch?.close();
-      if (!presented) thread?.close();
+      if (!presented) {
+        watch?.close();
+        thread?.close();
+      }
       if (current.current?.controller === task) {
         current.current = null;
         setReadingNotice((value) => (value === "busy" ? undefined : value));

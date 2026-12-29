@@ -1378,6 +1378,11 @@ export function createTimelineReader(
           return;
         }
         const post = target.post;
+        const thread =
+          target.prepared?.takeSaved && target.prepared.focusedReply;
+        const address = thread
+          ? { id: thread.rootId ?? thread.id, channelId }
+          : post;
         function overtaken() {
           if (snapshotRevision === historyRevision) return false;
           snapshotRevision = historyRevision;
@@ -1386,7 +1391,7 @@ export function createTimelineReader(
         const readFocus = (allowNetwork: boolean) =>
           prepareFocusedConversation(
             account,
-            post,
+            address,
             collapsedThreads,
             signal,
             allowNetwork,
@@ -1409,14 +1414,22 @@ export function createTimelineReader(
           const { page, anchorId } = result;
           // An edit can land between selection and mount. Keep the requested
           // surface, but only use the root from the newly checked page.
-          const rootLink =
-            target.prepared?.takeSaved &&
-            target.prepared.focusedReply?.id === anchorId;
           const focusedReply =
             result.focusedReply ??
-            (rootLink
-              ? page.posts.find((row) => row.id === anchorId && !row.rootId)
-              : undefined);
+            (thread &&
+              (thread.rootId
+                ? thread
+                : page.posts.find(
+                    (row) => row.id === anchorId && !row.rootId,
+                  )));
+          if (
+            thread &&
+            focusedReply &&
+            (hides(focusedReply) || focusedReply.createAt <= confirmedCutoff)
+          ) {
+            clearPage("unavailable");
+            return;
+          }
           publish({
             page,
             edges: state.edges,
