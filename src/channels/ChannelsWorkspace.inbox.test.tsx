@@ -2301,3 +2301,38 @@ test.each([{ rid: 2 }, { teamId: "n".repeat(26) }])(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
+
+test("opening a saved inbox row offline shows its local replies without writing a read receipt", async () => {
+  const restore = vi.fn<Connection["inboxHistory"]["restore"]>(
+    async (_query, _signal, show) => show([inboxItem(source)]),
+  );
+  const account = mount(true, false, {
+    inboxHistory: { restore, clear: vi.fn(), begin: vi.fn() },
+  });
+  const source = unreadInbox(account);
+  const savedReply = {
+    ...reply,
+    rootId: source.id,
+    channelId: design,
+    userId: foreign,
+    message: "Saved offline reply",
+    messageSource: null,
+    createAt: 202,
+    updateAt: 202,
+  };
+  account.readThreadWindow.mockResolvedValue({
+    kind: "ready",
+    root: source,
+    replies: [savedReply],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  expect(restore).toHaveBeenCalledOnce();
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  fireEvent.click(row);
+  expect(await screen.findByText("Saved offline reply")).toBeTruthy();
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});

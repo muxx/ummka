@@ -530,4 +530,107 @@ test("only a confirmed local unfollow refreshes the account's unread totals", as
     "confirm",
   );
   expect(changed).toHaveBeenCalledOnce();
+  expect(changed).toHaveBeenCalledWith(undefined, team);
 });
+
+test("only a checked first page saves inbox order and revisions, without preview content", async () => {
+  const raw = UserThreadsFromJSON({
+    ...zero,
+    threads: [thread(first), thread(second)],
+  });
+  vi.spyOn(ThreadsApi.prototype, "getUserThreads").mockResolvedValue(raw);
+  const operations: unknown[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "open_rest_connection") return 471;
+    if (command === "check_thread_previews") return { [second]: null };
+    if (command === "thread_inbox_history") {
+      expect(args).toMatchObject({ rid: 471, teamId: team });
+      operations.push((args as Record<string, unknown>).operation);
+      return { kind: "pending", token: "test" };
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/sub",
+    user,
+  );
+  const signal = new AbortController().signal;
+  const publish = vi.fn();
+  const page = await account.publishFollowedThreads(query, signal, publish);
+  expect(publish).toHaveBeenCalledWith(page.items);
+  await vi.waitFor(() => expect(operations).toHaveLength(2));
+  await account.publishFollowedThreads({ ...query, before }, signal, publish);
+  await account.publishFollowedThreads(
+    { ...query, perPage: 2 },
+    signal,
+    publish,
+  );
+  await account.readFollowedThreads(query);
+  await account.close();
+  expect(operations).toEqual([
+    { kind: "begin", unread: false },
+    {
+      kind: "publish",
+      unread: false,
+      token: "test",
+      rows: [
+        {
+          id: first,
+          channelId: channel,
+          createAt: 70,
+          updateAt: 70,
+          participantIds: [user],
+          lastViewedAt: 0,
+          lastReplyAt: 73,
+          replyCount: 0,
+          unreadReplies: 0,
+          unreadMentions: 0,
+          isUrgent: false,
+        },
+      ],
+    },
+  ]);
+});
+
+test.each(["saved", "missing", "failed", "interrupted", "closed"])(
+  "a %s native snapshot is optional and scoped to the open account",
+  async (kind) => {
+    const items = [{ id: first }];
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "open_rest_connection") return 471;
+      if (command === "thread_inbox_history") {
+        await wait;
+        if (kind === "failed") throw Error("database unavailable");
+        return kind === "missing" ? { kind } : { kind: "saved", items };
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/sub",
+      user,
+    );
+    const controller = new AbortController();
+    const show = vi.fn();
+    const reading = account.inboxHistory.restore(
+      { ...query, unread: true },
+      controller.signal,
+      show,
+    );
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("thread_inbox_history", {
+        rid: 471,
+        teamId: team,
+        operation: { kind: "read", unread: true },
+      }),
+    );
+    if (kind === "interrupted") controller.abort();
+    const closing = kind === "closed" ? account.close() : undefined;
+    finish();
+    await reading;
+    if (kind === "saved") expect(show).toHaveBeenCalledWith(items);
+    else expect(show).not.toHaveBeenCalled();
+    await (closing ?? account.close());
+  },
+);

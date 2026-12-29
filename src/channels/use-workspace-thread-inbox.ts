@@ -148,6 +148,7 @@ export function useWorkspaceThreadInbox(
     };
     const next = openThreadInbox(
       {
+        inboxHistory: connection.inboxHistory,
         publishFollowedThreads(query, signal, publish) {
           checkOnline();
           return connection.publishFollowedThreads(query, signal, publish);

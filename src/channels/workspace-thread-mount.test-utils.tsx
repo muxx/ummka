@@ -145,6 +145,7 @@ export function mount(
   online = true,
   options: {
     displayTimezone?: TeamWorkspace["displayTimezone"];
+    inboxHistory?: Connection["inboxHistory"];
     queuedRecovery?: boolean;
     accountEvents?: boolean;
     updateReady?: boolean;
@@ -411,6 +412,7 @@ export function mount(
         totalUnreadMentions: 0,
         totalUnreadUrgentMentions: 0,
       }),
+    inboxHistory: options.inboxHistory,
     publishFollowedThreads,
     readFollowedThreads: vi
       .fn<Connection["readFollowedThreads"]>()

@@ -14,6 +14,7 @@ import type {
   LiveHistoryAccess,
   LocalPost,
 } from "../mattermost/local-history.ts";
+import type { InboxSnapshot } from "../mattermost/thread-inbox-history.ts";
 import type { RemovedThreadRoot } from "./thread-reply-window.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
@@ -42,6 +43,7 @@ export function hasThreadReadPreview(
 type Account = ReturnType<typeof accountFollowedThreads>;
 type PageRead = Account["readFollowedThreads"];
 type Reader = Pick<Account, "readFollowedThreadTotals"> & {
+  inboxHistory?: InboxSnapshot;
   publishFollowedThreads(
     query: Parameters<PageRead>[0],
     signal: AbortSignal,
@@ -114,6 +116,7 @@ type Status =
 // tab changes and retries, until a replacement or access loss clears it.
 type RefreshFailure = "storage" | "network";
 type Page = {
+  restored?: true;
   refreshFailure?: RefreshFailure;
   status: Status;
   rows: Row[] | null;
@@ -745,7 +748,13 @@ export function openThreadInbox(
     }
     syncHistorySubscriptions();
   }
+  const restoring = new Map<
+    ThreadInboxTab,
+    { controller: AbortController; saved: Promise<void> }
+  >();
   function cancelReads() {
+    for (const { controller } of restoring.values()) controller.abort();
+    restoring.clear();
     for (const task of pending.values()) task.cancel();
     pending.clear();
   }
@@ -769,9 +778,14 @@ export function openThreadInbox(
         const status = workspaceFailure(error, "network");
         if (!mayKeepCache(status)) {
           cancelReads();
+          account.inboxHistory?.clear(teamId);
           reset(status);
           publish();
           return;
+        }
+        if (key !== "totals" && restoring.has(key)) {
+          await restoring.get(key)?.saved;
+          if (signal.aborted) return;
         }
         if (key === "totals")
           counts = {
@@ -784,7 +798,8 @@ export function openThreadInbox(
           pages[key] = {
             ...pages[key],
             status,
-            ...(refreshing && pages[key].rows && { refreshFailure: status }),
+            ...(pages[key].refreshing &&
+              pages[key].rows && { refreshFailure: status }),
           };
           if (visibility !== "visible") refreshNeeded.add(key);
         }
@@ -853,6 +868,12 @@ export function openThreadInbox(
         totalsOrder = ++pageReadOrder;
         counts = { status: "ready", value };
         const unread = pages.unread;
+        if (unread.restored && noUnreads()) {
+          // A real zero is newer than the disk snapshot. It does not cancel
+          // an outstanding signed page, which may contain a newer reply.
+          pages.unread = { ...unread, rows: [] };
+          pruneRoots();
+        }
         if (
           gainedUnread &&
           unread.status === "ready" &&
@@ -864,6 +885,58 @@ export function openThreadInbox(
         }
       };
     });
+  }
+  // A background team count can hold the signed page. Start the local
+  // read on entry even then, without fetching hidden tabs on startup.
+  function restorePage(filter: ThreadInboxTab) {
+    if (
+      !account.inboxHistory ||
+      pages[filter].rows !== null ||
+      restoring.has(filter) ||
+      !["idle", "loading", "network", "storage"].includes(
+        pages[filter].status,
+      ) ||
+      (filter === "unread" && noUnreads())
+    )
+      return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const saved = account.inboxHistory
+      .restore({ teamId, unread: filter === "unread" }, signal, (rows) => {
+        if (signal.aborted || closed || pages[filter].rows !== null) return;
+        if (filter === "unread" && noUnreads()) return;
+        // A saved row can populate the list, but never establish a signed
+        // membership, resurrect a removed root or grant a paging cursor.
+        const visible = rows.filter(
+          (row) =>
+            row.post &&
+            !deniedRoots.has(row.id) &&
+            !removedRoots.has(row.id) &&
+            roots.get(row.id)?.post !== null &&
+            (filter !== "unread" ||
+              (memberships.get(row.id)?.mark.unreadReplies ??
+                row.unreadReplies) > 0),
+        );
+        if (!visible.length) return;
+        for (const row of visible)
+          if (!roots.has(row.id)) observeRoot(row.id, row.post, 0);
+        syncHistorySubscriptions();
+        const { status } = pages[filter];
+        pages[filter] = {
+          ...pages[filter],
+          ...((status === "network" || status === "storage") && {
+            refreshFailure: status,
+          }),
+          rows: withObservedRoots(visible, filter),
+          restored: true,
+          refreshing: true,
+        };
+        publish();
+      })
+      .finally(() => {
+        if (!signal.aborted) restoring.delete(filter);
+      });
+    restoring.set(filter, { controller, saved });
   }
   function fetchPage(
     filter: ThreadInboxTab,
@@ -1018,6 +1091,7 @@ export function openThreadInbox(
       tab = filter;
       publish();
     }
+    restorePage(filter);
     // A background reconciliation reads totals first. Joining it early must
     // not start a page whose membership those totals will immediately expire.
     const totals = pending.get("totals");

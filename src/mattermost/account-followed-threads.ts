@@ -122,12 +122,13 @@ export type ThreadReadReceipt = {
 export function accountFollowedThreads(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
-  onChanged?: (receipt?: ThreadReadReceipt) => void,
+  onChanged?: (receipt: ThreadReadReceipt | undefined, teamId: string) => void,
 ) {
   const api = new ThreadsApi(config);
   const writes = new Map<Promise<void>, string | null>();
   let writeRevision = 0;
   function write<T>(
+    teamId: string,
     threadId: string | null,
     send: (options: NativeRequestInit, queued: boolean) => Promise<T>,
     caller?: AbortSignal,
@@ -195,7 +196,7 @@ export function accountFollowedThreads(
     const request = waiting.length ? Promise.all(waiting).then(start) : start();
     void request.then(() => {
       release();
-      onChanged?.(receipt?.());
+      onChanged?.(receipt?.(), teamId);
     }, release);
     return Promise.race([request, interrupted]).finally(() => {
       signal.removeEventListener("abort", abort);
@@ -213,7 +214,7 @@ export function accountFollowedThreads(
     ) {
       return whileOpen(async () => {
         await setThreadFollowing(api, teamId, post, following, signal);
-        onChanged?.();
+        onChanged?.(undefined, teamId);
       }, signal);
     },
     readFollowedThreadState(
@@ -265,6 +266,7 @@ export function accountFollowedThreads(
     ) {
       let receipt: ThreadReadReceipt | undefined;
       return write(
+        teamId,
         threadId,
         async (options, queued) => {
           if (checkBeforeRead && options.signal) {
@@ -311,6 +313,7 @@ export function accountFollowedThreads(
       onNativeSend?: () => void,
     ) {
       return write(
+        teamId,
         post?.rootId ?? post?.id ?? "",
         async (options) => {
           if (
@@ -338,6 +341,7 @@ export function accountFollowedThreads(
     },
     markTeamThreadsRead(teamId: string, signal?: AbortSignal) {
       return write(
+        teamId,
         null,
         async (options) => {
           const response = await api.updateThreadsReadForUserRaw(

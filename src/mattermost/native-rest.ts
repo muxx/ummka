@@ -363,6 +363,7 @@ import {
   accountThreadHistorySync,
   type ThreadHistoryAddress,
 } from "./thread-history-sync.ts";
+import { threadInboxHistory } from "./thread-inbox-history.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 import {
   loadVisibleProfiles,
@@ -1002,10 +1003,18 @@ export async function openAccountRestConnection(
       });
     }
   };
+  const inboxHistory = threadInboxHistory(
+    rid,
+    historyChanges,
+    accountLifetime.signal,
+  );
   const followedThreads = accountFollowedThreads(
     config,
     readWhileOpen,
-    (receipt) => notifyLocalReads([], true, undefined, receipt),
+    (receipt, teamId) => {
+      inboxHistory.clear(teamId);
+      notifyLocalReads([], true, undefined, receipt);
+    },
   );
   const desktopUnread = accountDesktopUnread(config, userId, followedThreads);
   async function readCheckedThreadPage(
@@ -2884,7 +2893,15 @@ export async function openAccountRestConnection(
       );
     },
     readFollowedThreads: readCheckedThreadPage,
-    publishFollowedThreads: readCheckedThreadPage,
+    inboxHistory,
+    async publishFollowedThreads(
+      ...args: Parameters<typeof readCheckedThreadPage>
+    ) {
+      const save = inboxHistory.begin(args[0], args[1]);
+      const page = await readCheckedThreadPage(...args);
+      void save?.(page.items);
+      return page;
+    },
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),
     getSavedPostPresentation: savedPosts.getPresentation,
@@ -3358,6 +3375,7 @@ export async function openAccountRestConnection(
               collapsedThreads,
             ),
         });
+        inboxHistory.clear(teamId);
         notifyLocalReads([channelId], true);
         return result;
       });
