@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { useRef } from "react";
 import { flushSync } from "react-dom";
@@ -294,15 +295,26 @@ export async function checkVisiblePdfReader(
           root.setAttribute("data-keyboard-navigation", "");
           try {
             region.focus({ preventScroll: true });
-            const overlay = getComputedStyle(
-              canvas.parentElement ?? canvas,
-              "::after",
-            );
-            if (
-              !(Number.parseFloat(overlay.outlineWidth) > 0) ||
-              overlay.pointerEvents !== "none"
-            )
-              throw Error("Missing keyboard focus ring above the PDF");
+            const viewport = canvas.parentElement ?? canvas;
+            const checkOutline = () => {
+              const overlay = getComputedStyle(viewport, "::after");
+              if (
+                document.activeElement !== region ||
+                !(Number.parseFloat(overlay.outlineWidth) > 0) ||
+                overlay.pointerEvents !== "none"
+              )
+                throw Error(
+                  `Missing keyboard focus ring above the PDF (active=${document.activeElement === region}, focused=${document.hasFocus()}, within=${viewport.matches(":focus-within")}, outline=${overlay.outlineWidth}, pointer=${overlay.pointerEvents})`,
+                );
+            };
+            if (import.meta.env.UMMKA_PLATFORM === "darwin") {
+              // WKWebView can set activeElement before AppKit activates the window.
+              if (!document.hasFocus()) await getCurrentWindow().setFocus();
+              await waitFor(checkOutline, {
+                timeout: 5000,
+                onTimeout: (error) => error,
+              });
+            } else checkOutline();
           } finally {
             if (!keyboard) root.removeAttribute("data-keyboard-navigation");
           }

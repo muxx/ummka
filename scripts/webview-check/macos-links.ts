@@ -20,7 +20,7 @@ import {
   type SystemPostWindowMode,
   warmLink,
 } from "./link-examples.ts";
-import { isGitHubHostedMac, type KeyDriver } from "./macos-environment.ts";
+import { isHostedMac, type KeyDriver } from "./macos-environment.ts";
 import { checkWebviewFailure } from "./webview-receipt.ts";
 
 const exec = promisify(execFile);
@@ -42,6 +42,16 @@ export const macWebviewBundle =
 const launchServicesRegister =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
+// Spotlight may not have indexed the unlaunched release bundle yet.
+// Only kLSApplicationNotFoundErr is a successful no-op during cleanup.
+export function missingRegistration(error: unknown, app: string) {
+  const result = error as { code?: number; stderr?: string } | null;
+  return (
+    result?.code === 1 &&
+    result.stderr?.split("\n")[0] === `failed to scan ${app}: -10814`
+  );
+}
+
 async function registerFixtureHandler(
   dir: string,
   bundle: string,
@@ -53,7 +63,11 @@ async function registerFixtureHandler(
     .map((entry) => join(dir, entry));
   previous.push(await realpath(join(macWebviewBundle, "../Ummka.app")));
   for (const app of previous) {
-    await exec(launchServicesRegister, ["-u", app]);
+    try {
+      await exec(launchServicesRegister, ["-u", app]);
+    } catch (error) {
+      if (!missingRegistration(error, app)) throw error;
+    }
   }
   await exec(launchServicesRegister, ["-f", bundle]);
   const { stdout } = await exec("/usr/bin/osascript", [
@@ -142,7 +156,7 @@ export async function checkMacSystemLinks(
 ) {
   // LaunchServices reports /private/var even when TMPDIR starts with /var.
   dir = await realpath(dir);
-  const useAssociation = !posts && isGitHubHostedMac(process.platform, env);
+  const useAssociation = !posts && isHostedMac(process.platform, env);
   const scenario = rejectInvalid ? "invalid-link" : windowMode;
   const bundle = useAssociation
     ? await realpath(macWebviewBundle)

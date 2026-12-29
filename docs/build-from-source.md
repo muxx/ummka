@@ -125,7 +125,7 @@ Close Ummka normally with unread cards in the notification center. They should d
 
 Withhold the next Notify reply on a private session bus and click an earlier card. Its message should open while the reply is held. When replacing an existing card, click the replacement and an unrelated card before releasing the reply. The unrelated message opens immediately. The replacement opens once its ID is confirmed. Repeat with Quit during delivery: release the pending reply, check that the daemon received both IDs for withdrawal and that the receipt store is empty after exit. `make check-linux` runs these gated scenarios and also checks replacement, reading and clicking against Dunst.
 
-**macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Run the checks and open the release bundle.
+**macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Codemagic checks iOS and macOS on pull requests into `master` and pushes to `master`. GitHub Actions checks and signs the macOS release on tags. Run the checks and open the release bundle.
 
 ```sh
 make check-macos
@@ -142,11 +142,13 @@ npm run tauri -- build --bundles app -- --locked
 open src-tauri/target/release/bundle/macos/Ummka.app
 ```
 
-The GitHub Actions ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+The Codemagic ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+Codemagic runs the window, fullscreen pointer and offline ZIP tests through XCUITest. During offline checks a temporary packet filter blocks new outbound TCP and UDP connections for the build user. The runner keeps its control connection.
 
 For the local window restoration check, grant your terminal or test runner access in **System Settings → Privacy & Security → Accessibility**. The check uses Accessibility to resize and move the window, invoke Zoom, and switch fullscreen modes. [Apple Accessibility settings](https://support.apple.com/en-ie/guide/mac-help/mh43185/27/mac/27)
 
-Run `bash scripts/check-macos-window-state.sh` from the repository root. It builds a test app with its own embedded Tauri identifier and AppKit preferences domain, which isolates the installation registry, history database and Keychain sessions. The local test app leaves the `ummka://` scheme to the installed app. Run packaged-app checks that use the production identifier or associations on a disposable macOS user or runner. The window restoration script accepts an existing bundle only on a GitHub-hosted runner.
+Run `bash scripts/check-macos-window-state.sh` from the repository root. It builds a test app with its own embedded Tauri identifier and AppKit preferences domain, which isolates the installation registry, history database and Keychain sessions. The local test app leaves the `ummka://` scheme to the installed app. Run packaged-app checks that use the production identifier or associations on a disposable macOS user or runner. The window restoration script accepts an existing bundle only on disposable GitHub-hosted and Codemagic runners.
 
 **iOS on Apple Silicon.** Use Xcode 27.2 (CI) or 27.3 with its matching iOS Simulator runtime. Install the runtime from Xcode Settings → Components or run `xcodebuild -downloadPlatform iOS`. The app targets iPhone and iPad on iOS 18 or later.
 
@@ -160,7 +162,7 @@ The package check verifies the XcodeGen 2.49.1 download and generates the projec
 - `src-tauri/gen/apple/build/arm64-sim/Ummka.app` runs in the simulator.
 - `src-tauri/gen/apple/build/ummka_iOS.xcarchive` contains an unsigned ARM64 app for physical devices. The check needs no Apple account or signing credentials and does not export an IPA.
 
-Use `make check-ios-package` for local validation. Run `make check-ios` only in GitHub Actions. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form. On failure it tries to save the simulator screen under `artifacts/ios-launch/` before deleting the temporary device.
+Use `make check-ios-package` for local validation. Run `make check-ios` on Codemagic. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form. On failure it tries to save the simulator screen under `artifacts/ios-launch/` before deleting the temporary device.
 
 **Android ARM64.** Install Temurin 17.0.21.1+2 and the Android SDK command-line tools. Set `ANDROID_HOME` to your SDK and `JAVA_HOME` to this JDK for the build. Install the SDK packages and the Rust target before building the APK.
 
@@ -229,7 +231,7 @@ The network test builds a separate optimized APK and installs its temporary TLS 
 
 The native test app writes its terminal receipt to stdout. On failure, the receipt includes the operation and diagnostic in the same line so both platform launchers can report the cause on their first read.
 
-The macOS check validates the actual window that anchors AuthenticationServices. The GitHub-hosted macOS job also opens the native file picker and starts and cancels a browser session.
+The macOS check validates the actual window that anchors AuthenticationServices. The hosted macOS job also opens the native file picker and starts and cancels a browser session.
 
 The reaction surface check drives the ordinary channel and thread views in both palettes. It verifies the composited fills and the contrast of the selected count at rest, on hover and while pressed. The macOS CI job downloads Chrome Headless Shell 158.0.8127.88 and verifies the arm64 archive checksum. Download the same `chrome-headless-shell` release for your platform and set `CHROME_BIN` to its executable to run that check locally. [Chrome for Testing downloads](https://googlechromelabs.github.io/chrome-for-testing/)
 
@@ -263,7 +265,7 @@ When extending the TypeScript workspace server policy, either declare the stored
 
 For constrained request codecs, declare the actual Mattermost wire keys as the serializer's return type. Runtime predicates must check the field types they narrow to. Cover the declarations under strict TypeScript and capture the resulting HTTP body in the contract tests.
 
-On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in GitHub Actions. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. These compatibility probes and the native test scripts load TypeScript directly with Node. Use erasable TypeScript syntax in the modules they import. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. The disposable macOS runner also opens the unpacked application twice with its network interface disabled.
+On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in CI. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. These compatibility probes and the native test scripts load TypeScript directly with Node. Use erasable TypeScript syntax in the modules they import. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. Both macOS runners open the unpacked app twice offline. Codemagic filters new outbound connections as described above. GitHub Actions disables the network interface during the tag check.
 
 ### WebView compatibility
 

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, readFile, realpath, writeFile } from "node:fs/promises";
+import { readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -56,34 +57,77 @@ export async function waitForCompactFrame(
   );
 }
 
+function xctestPointer(directory: string, pid: number) {
+  const run = exec(
+    "bash",
+    ["scripts/check-macos-xctest.sh", "Pointer", directory],
+    {
+      timeout: 65_000,
+      env: { ...process.env, NSUnbufferedIO: "YES" },
+    },
+  );
+  // The sandboxed UI runner can read fixture files and report through the
+  // XCTest log, but cannot create a response file in the fixture directory.
+  assert(run.child.stdout);
+  const lines = createInterface({ input: run.child.stdout })[
+    Symbol.asyncIterator
+  ]();
+  void run.catch(() => {});
+  let step = 0;
+  async function move(action: string) {
+    const index = step++;
+    const request = join(directory, `move-${index}`);
+    await writeFile(`${request}.tmp`, JSON.stringify({ pid, action }));
+    await rename(`${request}.tmp`, request);
+    for (;;) {
+      const line = await lines.next();
+      if (line.done) {
+        await run;
+        throw Error(`No XCTest response for ${action}`);
+      }
+      const ack = /UMMKA_POINTER (\d+) (\S+) (\S+)$/u.exec(line.value);
+      if (!ack) continue;
+      assert.equal(Number(ack[1]), index);
+      return `${ack[2]} ${ack[3]}`;
+    }
+  }
+  return { move, run };
+}
+
 async function prepareFullscreenPointer(directory: string) {
   const tool = join(directory, "fullscreen-pointer");
-  await exec("xcrun", [
-    "clang",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-fobjc-arc",
-    "-framework",
-    "AppKit",
-    "-framework",
-    "CoreGraphics",
-    "scripts/webview-check/macos-fullscreen-pointer.m",
-    "-o",
-    tool,
-  ]);
+  if (!process.env.CM_BUILD_ID)
+    await exec("xcrun", [
+      "clang",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-fobjc-arc",
+      "-framework",
+      "AppKit",
+      "-framework",
+      "CoreGraphics",
+      "scripts/webview-check/macos-fullscreen-pointer.m",
+      "-o",
+      tool,
+    ]);
   return (pid: number) => {
     let original: string[] | undefined;
     let expected: FullscreenPointerStep = "fullscreen-pointer-start";
     let cycles = 0;
-    async function move(action: string, coordinates: string[] = []) {
-      const { stdout } = await exec(
-        tool,
-        [String(pid), action, ...coordinates],
-        { timeout: 3000 },
-      );
-      return stdout.trim();
-    }
+    const runner = process.env.CM_BUILD_ID
+      ? xctestPointer(directory, pid)
+      : undefined;
+    const move =
+      runner?.move ??
+      (async (action: string, coordinates: string[] = []) => {
+        const { stdout } = await exec(
+          tool,
+          [String(pid), action, ...coordinates],
+          { timeout: 3000 },
+        );
+        return stdout.trim();
+      });
     async function restore() {
       if (!original) return;
       await move("restore", original);
@@ -126,7 +170,9 @@ async function prepareFullscreenPointer(directory: string) {
     return {
       pointer,
       restore,
-      verify() {
+      async verify() {
+        // XCTest may spend 20s collecting crash reports after the final move.
+        await runner?.run;
         assert.equal(
           cycles,
           2,
@@ -148,9 +194,9 @@ export async function checkMacFullscreen(
   register: (pointer: FullscreenPointer) => () => void,
 ) {
   const dir = await realpath(directory);
-  const bundle = join(dir, "Fullscreen check.app");
-  // Use the same signed identity that seeded the disposable account's Keychain.
-  await cp(macWebviewBundle, bundle, { recursive: true });
+  // XCTest and LaunchServices must resolve the same signed bundle, even
+  // when macOS has already registered the fixture that seeded the keychain.
+  const bundle = await realpath(macWebviewBundle);
   await exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
   const bin = await macWebviewExecutable(bundle);
   const stdout = join(dir, "fullscreen.stdout");
@@ -232,7 +278,7 @@ export async function checkMacFullscreen(
         .at(-1);
       if (fullscreenReceipt(output)) {
         assert(driver, "No native fullscreen input was delivered");
-        driver.verify();
+        await driver.verify();
         await waitForCompactFrame(async () => {
           try {
             const saved = await exec(

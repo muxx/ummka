@@ -1,0 +1,21 @@
+name: MacChecks
+targets:
+  MacChecks:
+    type: bundle.ui-testing
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources: [MacChecks.m]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.muxx.ummka.dev.mac-checks
+        GENERATE_INFOPLIST_FILE: YES
+        GCC_TREAT_WARNINGS_AS_ERRORS: YES
+        CLANG_ENABLE_OBJC_ARC: YES
+        CODE_SIGN_IDENTITY: "-"
+schemes:
+  MacChecks:
+    build:
+      targets:
+        MacChecks: [test]
+    test:
+      targets: [MacChecks]

@@ -42,7 +42,19 @@ impl MacCredentialStore {
     pub(super) fn for_check(application_id: &str) -> Result<Self, CredentialError> {
         let path =
             std::env::var_os("UMMKA_CHECK_KEYCHAIN").ok_or(CredentialError::StorageUnavailable)?;
-        Self::at_keychain(Path::new(&path), application_id)
+        let path = Path::new(&path);
+        let mut store = Self::at_keychain(path, application_id)?;
+        // A LaunchServices process can have a separate keychain session from
+        // the CI shell. Only the disposable WebView fixture creates this file.
+        if store.ensure_unlocked().is_err() && path.ends_with("sessions.keychain-db") {
+            let password = std::fs::read_to_string(path.with_extension("unlock"))
+                .map_err(|_| CredentialError::StorageUnavailable)?;
+            store
+                .keychain
+                .unlock(Some(&password))
+                .map_err(|_| CredentialError::StorageUnavailable)?;
+        }
+        Ok(store)
     }
 
     #[cfg(any(feature = "webview-check", test))]

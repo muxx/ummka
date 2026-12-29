@@ -11,14 +11,12 @@ pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
     let show = match mode {
         "anchor" => false,
         "start" => {
-            if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
-                || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
-            {
+            if !crate::webview_check_output::hosted_mac() {
                 finish(
                     |status| std::process::exit(status),
                     format_args!("FAIL"),
                     Some(format_args!(
-                        "The browser start fixture requires GitHub-hosted macOS."
+                        "The browser start fixture requires a hosted Mac."
                     )),
                 );
                 return;

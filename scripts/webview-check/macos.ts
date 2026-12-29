@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
-import { isGitHubHostedMac, type KeyDriver } from "./macos-environment.ts";
+import { isHostedMac, type KeyDriver } from "./macos-environment.ts";
 import { checkMacFileExport, seedCachedExport } from "./macos-file-export.ts";
 import {
   checkMacFullscreen,
@@ -249,6 +249,13 @@ export async function checkMacWebview(
   security("create-keychain", "-p", password, keychain);
   try {
     security("unlock-keychain", "-p", password, keychain);
+    // LaunchServices on Codemagic uses a different login session. Keep the
+    // disposable keychain password inside this run's private fixture directory.
+    if (process.env.CM_BUILD_ID)
+      await writeFile(join(dir, "sessions.unlock"), password, {
+        flag: "wx",
+        mode: 0o600,
+      });
     const seed = (port?: string, scope: "1" | "secondary" = "1") =>
       launch("credentials-seeded", {
         ...env,
@@ -294,7 +301,7 @@ export async function checkMacWebview(
           fixture,
         );
       await launch("PASS", { ...env, UMMKA_CHECK_KEY_INPUT: "1" }, fixture);
-      if (isGitHubHostedMac(process.platform, env)) {
+      if (isHostedMac(process.platform, env)) {
         // PASS asserts zero initial sockets and deliberately removes this login.
         await seed(undefined, "secondary");
         await checkMacFullscreen(dir, env, fixture.registerFullscreenPointer);
@@ -363,12 +370,28 @@ export async function checkMacWebview(
         linkWindowFailures,
         "macOS system link window checks failed",
       );
+    // Finish keyboard focus checks before AppKit panels and browser sessions
+    // can take the foreground during a subsequent offline launch.
+    if (process.env.UMMKA_CHECK_MACOS_OFFLINE === "1") {
+      const { stdout } = await exec(
+        "bash",
+        [
+          "scripts/with-macos-offline.sh",
+          process.execPath,
+          import.meta.filename,
+        ],
+        { env },
+      );
+      console.log(stdout.trim());
+    } else {
+      await checkRestartsAndLinks(dir, env);
+    }
     // The ordinary build verifies the actual NSWindow without showing anything on a developer's Mac.
     await launch("browser-anchor", {
       ...env,
       UMMKA_CHECK_BROWSER_PRESENTATION: "anchor",
     });
-    if (isGitHubHostedMac(process.platform, env)) {
+    if (isHostedMac(process.platform, env)) {
       const bundle = join(dir, "BrowserCheck.app");
       await cp("src-tauri/target/release/bundle/macos/Ummka.app", bundle, {
         recursive: true,
@@ -395,20 +418,6 @@ export async function checkMacWebview(
       console.log(
         "AuthenticationServices opened and cancelled a session anchored to the application window.",
       );
-    }
-    if (process.env.UMMKA_CHECK_MACOS_OFFLINE === "1") {
-      const { stdout } = await exec(
-        "bash",
-        [
-          "scripts/with-macos-offline.sh",
-          process.execPath,
-          import.meta.filename,
-        ],
-        { env },
-      );
-      console.log(stdout.trim());
-    } else {
-      await checkRestartsAndLinks(dir, env);
     }
     const file = join(dir, "data", "installations.sqlite");
     await unlink(file);

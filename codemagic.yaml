@@ -1,0 +1,38 @@
+definitions:
+  triggering: &apple_triggers
+    events:
+      - pull_request
+      - push
+    branch_patterns:
+      - pattern: master
+        include: true
+        source: false
+    cancel_previous_builds: true
+workflows:
+  ios:
+    name: Ummka iOS
+    instance_type: mac_mini_m4
+    max_build_duration: 45
+    triggering: *apple_triggers
+    environment:
+      xcode: '27.2'
+      node: '26.13.1'
+    scripts:
+      - name: Check iPhone, iPad and unsigned device archive
+        script: bash scripts/check-apple-codemagic.sh ios
+    artifacts:
+      - artifacts/ios-launch/*.png
+  macos:
+    name: Ummka macOS
+    instance_type: mac_mini_m4
+    max_build_duration: 60
+    triggering: *apple_triggers
+    environment:
+      xcode: '26.6'
+      node: '26.13.1'
+    scripts:
+      - name: Check macOS app and offline launches
+        script: bash scripts/check-apple-codemagic.sh macos
+    artifacts:
+      - artifacts/ummka-macos-arm64.zip
+      - artifacts/trivy.json
