@@ -148,7 +148,7 @@ function fixture() {
       />
     );
   }
-  return { at, output, renderPageRegion, fail, onPresent };
+  return { at, doc, output, renderPageRegion, fail, onPresent };
 }
 
 test("a cold jump leaves the last frame intact until both new sheets are ready", async () => {
@@ -291,5 +291,41 @@ test("End recenters a long document without clearing the last frame before the t
   expect(output.drawImage).not.toHaveBeenCalled();
   await act(async () => target.resolve(new Uint8ClampedArray(4)));
   expect(output.drawImage).toHaveBeenCalledTimes(2);
+  expect(fail).not.toHaveBeenCalled();
+});
+
+test("one pixel in either direction reuses previews across the mobile budget boundary", async () => {
+  const { doc, output, renderPageRegion, fail } = fixture();
+  vi.stubGlobal("devicePixelRatio", 3);
+  const sizes = new Map(
+    Array.from({ length: 30 }, (_, i) => [
+      i + 1,
+      { number: i + 1, width: 16, height: 9 },
+    ]),
+  );
+  const layout = pageLayout(30, 1, sizes, 320, 740, 0.5);
+  const at = (y: number) => (
+    <PdfSurface
+      document={doc}
+      layout={layout}
+      viewport={{ x: 0, y, width: 320, height: 740 }}
+      fail={fail}
+    />
+  );
+  const ui = render(at(80));
+  await act(async () => {});
+  const held = heldTile();
+  renderPageRegion.mockClear().mockImplementationOnce(() => held.promise);
+  const canvas = ui.container.querySelector("canvas");
+  for (const y of [81, 80]) {
+    output.drawImage.mockClear();
+    ui.rerender(at(y));
+    expect(output.drawImage.mock.calls[0]?.[0]).toBe(canvas);
+    expect(output.drawImage.mock.calls.length).toBeGreaterThan(1);
+    await act(async () => {});
+    expect(renderPageRegion).toHaveBeenCalledTimes(1);
+  }
+  expect(renderPageRegion.mock.calls[0][1].pageWidth).toBe(456);
+  await act(async () => held.resolve(new Uint8ClampedArray(4)));
   expect(fail).not.toHaveBeenCalled();
 });

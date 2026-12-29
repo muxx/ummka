@@ -226,6 +226,8 @@ export async function checkVisiblePdfReader(
                 throw Error("Scroll did not request a sharp tile");
             });
           }
+          let previous = start;
+          const sampled = new Set<string>();
           for (const offset of [8, 18, 27, 12]) {
             region.scrollTop = start + offset;
             await new Promise<void>((resolve) =>
@@ -239,28 +241,33 @@ export async function checkVisiblePdfReader(
             // Both sides of the newly exposed edge must have pixels even
             // when the next native result is still blocked.
             const surface = canvas.getBoundingClientRect();
-            const bottom = surface.bottom - 3;
-            const onPaper = inside.getAllByRole("group").some((node) => {
-              const rect = node.getBoundingClientRect();
-              return rect.top < bottom - 1 && rect.bottom > bottom + 1;
-            });
-            if (onPaper) {
+            const delta = region.scrollTop - previous;
+            previous = region.scrollTop;
+            const from = delta > 0 ? surface.bottom - delta : surface.top;
+            const to = from + Math.abs(delta);
+            for (const page of inside.getAllByRole("group")) {
+              const rect = page.getBoundingClientRect();
+              const first = Math.max(rect.top, from);
+              const last = Math.min(rect.bottom, to);
+              if (last - first < 3) continue;
+              const y = ((first + last) / 2 - surface.top) / surface.height;
               for (const fraction of [0.2, 0.8]) {
                 const pixel = canvas
                   .getContext("2d")
                   ?.getImageData(
                     Math.floor(canvas.width * fraction),
-                    Math.floor(
-                      ((bottom - surface.top) * canvas.height) / surface.height,
-                    ),
+                    Math.floor(y * canvas.height),
                     1,
                     1,
                   );
                 if (pixel?.data[3] !== 255)
                   throw Error("Blank strip at the PDF scroll edge");
               }
+              sampled.add(delta > 0 ? "bottom" : "top");
             }
           }
+          if (sampled.size !== 2)
+            throw Error("Missing on-paper samples in one scroll direction");
           if (parallel !== 1)
             throw Error("The PDF rendered more than one native region at once");
         } finally {

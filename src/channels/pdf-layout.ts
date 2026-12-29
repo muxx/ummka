@@ -170,55 +170,55 @@ export type PdfFrame = ReturnType<typeof viewportTiles>;
 export function previewStrips(layout: PageLayout, plan: PdfFrame) {
   const { pageWidth, scale, originX, originY, canvasHeight } = plan;
   const left = Math.round(layout.left * scale) - originX;
-  for (
-    let width = Math.min(stripSize, pageWidth);
-    ;
-    width = Math.max(1, Math.floor(width / 2))
-  ) {
-    const strips = [];
-    let pixels = 0;
-    for (const page of layout.papers) {
-      const top = Math.round(page.top * scale) - originY;
-      if (top > canvasHeight * 2 || !page.size) continue;
-      const height = Math.ceil(
-        (page.size.height * pageWidth) / page.size.width,
-      );
-      if (top + height < -canvasHeight) continue;
-      const rows = Math.ceil((page.size.height * width) / page.size.width);
-      const first = Math.max(
-        0,
-        Math.floor(((-canvasHeight - top) * rows) / height / stripSize) *
-          stripSize,
-      );
-      for (let y = first; y < rows; y += stripSize) {
-        const start = top + Math.round((y * height) / rows);
-        if (start >= canvasHeight * 2) break;
-        const end = Math.min(y + stripSize, rows);
-        const bottom = top + Math.round((end * height) / rows);
-        const distance = Math.max(0, -bottom + 1, start - canvasHeight + 1);
-        const region = { x: 0, y, pageWidth: width, width, height: end - y };
-        if (!distance) pixels += width * region.height;
-        strips.push({
-          number: page.number,
-          region,
-          distance,
-          key: `${page.number}/${width}/${y}`,
-          left,
-          top: start,
-          height: bottom - start,
-        });
-      }
-    }
-    if (pixels > previewPixels && width > 1) continue;
-    // Keep every visible strip, then the closest neighbours within the same cap.
-    let remaining = previewPixels;
-    return strips
-      .sort((a, b) => a.distance - b.distance)
-      .filter(({ region }) => {
-        const cost = width * region.height;
-        if (cost > remaining) return false;
-        remaining -= cost;
-        return true;
+  // Size the grid from the viewport, independent of scroll position. Half
+  // the cache covers two viewport heights, half covers the two partial
+  // strips at the edges (at most 512 × 512 pixels each).
+  const width = Math.max(
+    1,
+    Math.min(
+      stripSize,
+      pageWidth,
+      Math.floor(Math.sqrt((previewPixels * pageWidth) / (4 * canvasHeight))),
+    ),
+  );
+  const strips = [];
+  for (const page of layout.papers) {
+    const top = Math.round(page.top * scale) - originY;
+    if (top > canvasHeight * 2 || !page.size) continue;
+    const height = Math.ceil((page.size.height * pageWidth) / page.size.width);
+    if (top + height < -canvasHeight) continue;
+    const rows = Math.ceil((page.size.height * width) / page.size.width);
+    const first = Math.max(
+      0,
+      Math.floor(((-canvasHeight - top) * rows) / height / stripSize) *
+        stripSize,
+    );
+    for (let y = first; y < rows; y += stripSize) {
+      const start = top + Math.round((y * height) / rows);
+      if (start >= canvasHeight * 2) break;
+      const end = Math.min(y + stripSize, rows);
+      const bottom = top + Math.round((end * height) / rows);
+      const distance = Math.max(0, -bottom + 1, start - canvasHeight + 1);
+      const region = { x: 0, y, pageWidth: width, width, height: end - y };
+      strips.push({
+        number: page.number,
+        region,
+        distance,
+        key: `${page.number}/${width}/${y}`,
+        left,
+        top: start,
+        height: bottom - start,
       });
+    }
   }
+  // Keep every visible strip, then the closest neighbours within the same cap.
+  let remaining = previewPixels;
+  return strips
+    .sort((a, b) => a.distance - b.distance)
+    .filter(({ region }) => {
+      const cost = width * region.height;
+      if (cost > remaining) return false;
+      remaining -= cost;
+      return true;
+    });
 }
