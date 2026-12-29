@@ -49,6 +49,7 @@ fn record_team_departure(
     team: &str,
     order: i64,
 ) -> rusqlite::Result<()> {
+    tx.execute(super::thread_inbox::CLEAR, [team])?;
     tx.execute("DELETE FROM history_reaction_view WHERE team_id=?1", [team])?;
     // A sidebar started before departure must not publish after the account rejoins.
     tx.execute(

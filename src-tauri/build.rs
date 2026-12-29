@@ -282,6 +282,7 @@ fn main() {
         "reaction_activity",
         "read_received_reactions",
         "check_thread_previews",
+        "thread_inbox_history",
         "first_readable_channel",
         "read_channel_window",
         "read_thread_window",

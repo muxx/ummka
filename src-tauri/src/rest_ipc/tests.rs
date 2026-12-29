@@ -638,6 +638,10 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ),
             ("check_thread_previews", json!({"rid":0,"previews":[]})),
             (
+                "thread_inbox_history",
+                json!({"rid":0,"teamId":"t".repeat(26),"operation":{"kind":"read","unread":false}}),
+            ),
+            (
                 "history_sync",
                 json!({"rid":0,"operation":{"kind":"pending"}}),
             ),
@@ -783,6 +787,11 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
         (foreign, "unknown_connection"),
         (first, "session_unavailable"),
     ] {
+        assert_eq!(
+            invoke(main, "thread_inbox_history", LOCAL,
+                json!({"rid": rid, "teamId":"t".repeat(26),"operation":{"kind":"begin","unread":true}})
+            ).unwrap_err(), expected
+        );
         assert_eq!(
             invoke(
                 main,

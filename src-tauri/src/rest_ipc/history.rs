@@ -691,6 +691,20 @@ pub(crate) async fn read_received_reactions<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn thread_inbox_history<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    team_id: String,
+    operation: crate::history::thread_inbox::Operation,
+) -> Result<crate::history::thread_inbox::ResultPage, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.thread_inbox_history(&team_id, operation)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn check_thread_previews<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,

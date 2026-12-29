@@ -56,6 +56,7 @@ pub(crate) use posts::{QuoteReference, reaction_search::ReactionSearch};
 mod profiles;
 mod reactions;
 pub(crate) mod received;
+pub(crate) mod thread_inbox;
 pub(crate) use reactions::{PostReaction, ReactionLoad, ReactionRead, ReactionSnapshot};
 pub(crate) mod sync;
 mod thread_summary;
