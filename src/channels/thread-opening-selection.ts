@@ -33,6 +33,7 @@ export function pairedOpening(
   start: () => {
     pending: Promise<void> | undefined;
     replies: readonly LocalPost[];
+    keepOlder: boolean;
   },
   signal: AbortSignal,
 ) {
@@ -43,6 +44,9 @@ export function pairedOpening(
     return read();
   }
   return {
+    keepsSeparateContext(snapshot: LocalThreadWindow) {
+      return start().keepOlder && !!detachedOpeningEdge(snapshot, last);
+    },
     async select(read: ReadWindow, before: (cursor: Cursor) => Promise<Page>) {
       let checking = start().pending;
       let snapshot = await project(read);

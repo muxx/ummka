@@ -1,5 +1,9 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import {
+  HistoryPageEdge,
+  historyPageError,
+} from "../../src/channels/HistoryPageEdge.tsx";
 import { ThreadContent } from "../../src/channels/ThreadPane.tsx";
 import { openThreadReplyWindow } from "../../src/channels/thread-reply-window.ts";
 import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
@@ -44,9 +48,57 @@ function moved([x, y]: Position, [left, top]: Position) {
 
 // WebKitGTK has no signed HTTP test runner. Replay the two publications
 // using the real panel, including day groups, loaders and receipt divider.
+function checkGapCaption() {
+  const host = document.createElement("section");
+  host.className = "timeline-scroll thread-feed";
+  host.style.cssText = "position:fixed;inset:0;height:200px";
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    flushSync(() =>
+      root.render(
+        <div className="timeline-day-group">
+          <HistoryPageEdge
+            direction="up"
+            locale="en"
+            failed
+            description={historyPageError(
+              "en",
+              "Couldn’t load the replies between these messages",
+              "server",
+            )}
+            action={{ label: "Load replies", run: noop }}
+          />
+        </div>,
+      ),
+    );
+    const caption = host.querySelector(".page-edge__caption");
+    const retry = host.querySelector("button");
+    if (!caption || !retry) throw Error("Missing gap caption or retry");
+    const bounds = host.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(caption);
+    const lines = Array.from(text.getClientRects());
+    if (
+      !lines.length ||
+      [...lines, retry.getBoundingClientRect()].some(
+        (box) =>
+          !box.width ||
+          box.left < bounds.left - 1 ||
+          box.right > bounds.right + 1,
+      )
+    )
+      throw Error("Clipped gap caption or retry at width " + bounds.width);
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
 export async function checkPairedContent(width: number) {
   if (window.innerWidth !== width)
     throw Error("Wrong thread viewport " + [window.innerWidth, width]);
+  checkGapCaption();
   const openings: Opening[] = [{ kind: "notification" }];
   for (const count of [3, 14] as const)
     for (const overnight of [false, true])

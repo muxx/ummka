@@ -20,7 +20,7 @@ export function threadRevisitFixture(
     is_pinned: false,
     message,
   });
-  const all = Array.from("ABCDEFGHIJK", (letter, index) => {
+  const all = Array.from("ABCDEFGHIJKL", (letter, index) => {
     const id = ("visit" + letter.toLowerCase()).padEnd(26, "0");
     const root = post(id, "", 10 + index, "Discussion " + letter);
     const replies = Array.from(
@@ -35,7 +35,7 @@ export function threadRevisitFixture(
     );
     return { root, replies };
   });
-  // G through K exercise the reader directly, outside the six-row inbox.
+  // G through L exercise the reader directly, outside the six-row inbox.
   const discussions = all.slice(0, 6);
   // Reserve both native observations before serving either response.
   // The client releases the second only after the first native commit.
@@ -102,6 +102,8 @@ export function threadRevisitFixture(
           "j-up",
           "k-down",
           "k-up",
+          "l-down",
+          "l-up",
         ]);
         phase = "finished";
       } else throw Error("Unknown thread revisit step");
@@ -184,7 +186,8 @@ export function threadRevisitFixture(
       result = {
         order: posts.map((p) => p.id),
         posts: Object.fromEntries(posts.map((p) => [p.id, p])),
-        has_next: false,
+        // L has older history beyond both the saved and refreshed windows.
+        has_next: up && discussion.root.id[5] === "l",
         first_inaccessible_post_time: 0,
         prev_post_id: "",
         next_post_id: "",

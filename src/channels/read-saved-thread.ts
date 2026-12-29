@@ -529,6 +529,7 @@ export function threadHistoryAccount(
       function lookup(): ThreadWindowQuery["position"] | undefined {
         if (
           !keepPlace ||
+          selection?.keepsSeparateContext(snapshot) ||
           snapshot.kind !== "ready" ||
           linkedReplyFallback(snapshot, link, emptyTail)
         )

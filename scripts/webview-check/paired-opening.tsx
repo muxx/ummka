@@ -24,6 +24,7 @@ export async function checkPairedOpening(
     await checkPair(account, release, "i", 14, "up", false);
     await checkPair(account, release, "j", 14, "down", false);
     await checkPair(account, release, "k", 14, "down", true);
+    await checkPair(account, release, "l", 14, "down", false);
   } finally {
     await account.close();
   }
@@ -42,6 +43,7 @@ async function checkPair(
     rootId: ("visit" + letter).padEnd(26, "0"),
     collapsedThreads: true,
   };
+  const partial = letter === "l";
   const address = { ...scope, teamId };
   await account.readThreadPage({ ...scope, direction: "up" });
   const saved = await account.readThreadWindow({
@@ -52,6 +54,7 @@ async function checkPair(
   if (
     saved.kind !== "ready" ||
     saved.replies.length !== count ||
+    saved.up.kind !== (partial ? "remote" : "end") ||
     saved.down.kind !== "end"
   )
     throw Error("Missing saved thread end " + letter);
@@ -265,7 +268,7 @@ async function checkPair(
     const { up, down } = reader.getSnapshot();
     if (
       !reader.hasCheckedOpening() ||
-      up.status !== "end" ||
+      up.status !== (partial ? "ready" : "end") ||
       down.status !== "end"
     )
       failure = "Incomplete pair " + up.status + "/" + down.status;
