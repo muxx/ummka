@@ -26,8 +26,6 @@ pub enum CredentialError {
     InvalidEntry,
     InstallationAccountConflict,
     StorageUnavailable,
-    /// The cached session must retire even though local cleanup needs a retry.
-    CleanupIncomplete,
     HistoryStorageUnavailable,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     MissingHistoryCredential {
@@ -59,7 +57,6 @@ impl fmt::Display for CredentialError {
                 "Local history cleanup or credential publication did not finish"
             }
             Self::SessionUnavailable => "The Mattermost account session is unavailable",
-            Self::CleanupIncomplete => "Local sign-out cleanup did not finish",
             Self::StorageUnavailable => "The platform credential store is unavailable",
         })
     }
@@ -116,9 +113,7 @@ impl From<CredentialError> for crate::rest::TransportError {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             CredentialError::ResetVerificationFailed => Self::SessionUnavailable,
             CredentialError::SessionUnavailable => Self::SessionUnavailable,
-            CredentialError::CleanupIncomplete | CredentialError::StorageUnavailable => {
-                Self::CredentialStorageUnavailable
-            }
+            CredentialError::StorageUnavailable => Self::CredentialStorageUnavailable,
         }
     }
 }
@@ -388,6 +383,24 @@ pub trait CredentialStore {
         account: &Account,
         expected: &SessionToken,
     ) -> Result<Removal, CredentialError>;
+    /// Stop dispatch when this login loses ownership. Stores that revoke
+    /// ownership before cleanup completes may retire the session earlier.
+    fn remove_session(
+        &self,
+        account: &Account,
+        expected: Option<&SessionToken>,
+        retire: &mut dyn FnMut(),
+    ) -> Result<Removal, CredentialError> {
+        let result = match expected {
+            Some(token) => self.remove_matching(account, token)?,
+            None => {
+                self.remove(account)?;
+                Removal::Removed
+            }
+        };
+        retire();
+        Ok(result)
+    }
     /// Whether a retired connection still has local data to sign out of on this device.
     fn has_retired_cleanup(
         &self,

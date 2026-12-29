@@ -200,30 +200,24 @@ impl Keychain {
         account: &Account,
         expected: Option<[u8; 16]>,
         bearer: Option<&SessionToken>,
+        retire: &mut dyn FnMut(),
     ) -> Result<Removal, CredentialError> {
         let _writer = writer()?;
         let key = Key::new(&self.profile, account.installation())?;
         let state = self.cleanup_state(account, &key, expected, bearer)?;
         if matches!(state, RemovalState::Superseded) {
+            if expected.is_none() {
+                return Err(CredentialError::InstallationAccountConflict);
+            }
+            retire();
             return Ok(Removal::Superseded);
         }
-        // Revoke SQLite ownership first. A crash leaves a discoverable cleanup
-        // target, but no restorable session. A retry also finishes reclamation.
-        if let Err(error) = super::files::remove(&self.root, &self.cache, account) {
-            // Reclamation and cache deletion can fail after the owner row is gone.
-            // Keep the bearer only if the database still confirms ownership.
-            if matches!(
-                HistoryDatabase::stored_generation(&self.root, account),
-                Ok(Some(_))
-            ) {
-                return Err(error);
-            }
-            return Err(CredentialError::CleanupIncomplete);
-        }
+        // Ownership was checked under the writer. Cancel dispatch before SQLite
+        // revocation, including while reclamation or Keychain deletion blocks.
+        retire();
+        super::files::remove(&self.root, &self.cache, account)?;
         if matches!(state, RemovalState::Stored) {
-            self.items
-                .delete(&key)
-                .map_err(|_| CredentialError::CleanupIncomplete)?;
+            self.items.delete(&key)?;
         }
         Ok(Removal::Removed)
     }
@@ -330,10 +324,7 @@ impl CredentialStore for Keychain {
     }
 
     fn remove(&self, account: &Account) -> Result<(), CredentialError> {
-        match self.remove_entry(account, None, None)? {
-            Removal::Removed => Ok(()),
-            Removal::Superseded => Err(CredentialError::InstallationAccountConflict),
-        }
+        self.remove_session(account, None, &mut || {}).map(|_| ())
     }
 
     fn remove_matching(
@@ -341,10 +332,21 @@ impl CredentialStore for Keychain {
         account: &Account,
         expected: &SessionToken,
     ) -> Result<Removal, CredentialError> {
-        let Some(generation) = expected.history_generation else {
+        self.remove_session(account, Some(expected), &mut || {})
+    }
+
+    fn remove_session(
+        &self,
+        account: &Account,
+        expected: Option<&SessionToken>,
+        retire: &mut dyn FnMut(),
+    ) -> Result<Removal, CredentialError> {
+        let generation = expected.and_then(|token| token.history_generation);
+        if expected.is_some() && generation.is_none() {
+            retire();
             return Ok(Removal::Superseded);
-        };
-        self.remove_entry(account, Some(generation), Some(expected))
+        }
+        self.remove_entry(account, generation, expected, retire)
     }
 
     fn has_retired_cleanup(
@@ -365,6 +367,6 @@ impl CredentialStore for Keychain {
         account: &Account,
         generation: [u8; 16],
     ) -> Result<Removal, CredentialError> {
-        self.remove_entry(account, Some(generation), None)
+        self.remove_entry(account, Some(generation), None, &mut || {})
     }
 }

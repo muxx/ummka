@@ -190,19 +190,6 @@ impl SessionState {
         self.entries.lock().unwrap().get(account).cloned()
     }
 
-    fn finish_removal<T>(
-        &self,
-        account: Account,
-        result: Result<T, CredentialError>,
-    ) -> Result<T, TransportError> {
-        // A superseded or locally revoked bearer must not survive in the fast
-        // restore path, even if the final cleanup step still needs a retry.
-        if matches!(result, Ok(_) | Err(CredentialError::CleanupIncomplete)) {
-            self.replace(account, None);
-        }
-        result.map_err(Into::into)
-    }
-
     // Called on a blocking worker under the lifecycle lock, after a confirmed storage operation.
     fn replace(&self, account: Account, next: Option<Arc<AccountSession>>) {
         let previous = {
@@ -338,8 +325,9 @@ impl AccountSessions {
     pub async fn forget(&self, base: &str, user_id: &str) -> Result<(), TransportError> {
         let account = Account::new(base, user_id)?;
         self.change(account.installation().to_owned(), move |state| {
-            let result = (state.open_store)()?.remove(&account);
-            state.finish_removal(account, result)
+            (state.open_store)()?
+                .remove_session(&account, None, &mut || state.replace(account.clone(), None))?;
+            Ok(())
         })
         .await
     }
@@ -376,12 +364,17 @@ impl AccountSessions {
             if !active.is_some_and(|current| Arc::ptr_eq(&current, &session)) {
                 return Ok(Removal::Superseded);
             }
-            let result = {
-                let guard = session.token.blocking_read();
-                let token = guard.as_ref().ok_or(TransportError::SessionUnavailable)?;
-                (state.open_store)()?.remove_matching(account, token)
-            };
-            state.finish_removal(account.clone(), result)
+            // Drop the read guard before the store can retire and drain the session.
+            let token = session
+                .token
+                .blocking_read()
+                .clone()
+                .ok_or(TransportError::SessionUnavailable)?;
+            Ok(
+                (state.open_store)()?.remove_session(account, Some(&token), &mut || {
+                    state.replace(account.clone(), None)
+                })?,
+            )
         })
         .await
     }

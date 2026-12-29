@@ -7,6 +7,7 @@ struct Memory {
     entries: Mutex<HashMap<(String, String), Vec<u8>>>,
     locked: AtomicBool,
     read_only: AtomicBool,
+    before_delete: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Default for Memory {
@@ -16,6 +17,7 @@ impl Default for Memory {
             entries: Mutex::default(),
             locked: AtomicBool::default(),
             read_only: AtomicBool::default(),
+            before_delete: Mutex::default(),
         }
     }
 }
@@ -43,6 +45,9 @@ impl Items for Memory {
     }
 
     fn delete(&self, key: &Key) -> Result<(), CredentialError> {
+        if let Some(check) = self.before_delete.lock().unwrap().take() {
+            check();
+        }
         if self.read_only.load(Ordering::Relaxed) {
             return Err(CredentialError::StorageUnavailable);
         }
@@ -316,7 +321,7 @@ fn interrupted_deletion_finishes_offline_on_restore() {
     items.read_only.store(true, Ordering::Relaxed);
     assert_eq!(
         first.remove_matching(&account, &current),
-        Err(CredentialError::CleanupIncomplete)
+        Err(CredentialError::StorageUnavailable)
     );
     items.read_only.store(false, Ordering::Relaxed);
     let reopened = store(&items);
@@ -365,12 +370,24 @@ async fn committed_removal_retires_the_cached_bearer_even_if_keychain_delete_fai
         sessions.activate(SITE, id, "fixture").await.unwrap();
         let active = sessions.restore(SITE, id).await.unwrap();
         items.read_only.store(true, Ordering::Relaxed);
+        let held = active.clone();
+        let (send, mut receive) = tokio::sync::oneshot::channel();
+        *items.before_delete.lock().unwrap() = Some(Box::new(move || {
+            use futures_util::FutureExt;
+            // SQLite has committed. Attempt dispatch while deletion is paused.
+            let result = held.dispatch(|_| async { Ok(()) }).now_or_never();
+            send.send(result).unwrap();
+        }));
         let result = if conditional {
             sessions.forget_current(active.clone()).await.map(|_| ())
         } else {
             sessions.forget(SITE, id).await
         };
         assert_eq!(result, Err(TransportError::CredentialStorageUnavailable));
+        assert_eq!(
+            receive.try_recv().unwrap(),
+            Some(Err(TransportError::SessionUnavailable))
+        );
         assert_eq!(
             HistoryDatabase::stored_generation(&store(&items).root, &account).unwrap(),
             None
