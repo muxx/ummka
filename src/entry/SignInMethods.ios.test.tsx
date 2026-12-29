@@ -31,7 +31,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(only = false) {
+function open(only = false, pendingLink = false) {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const changed = vi.fn();
   const back = vi.fn();
@@ -51,6 +51,8 @@ function open(only = false) {
       profile={profile}
       onAccountChanged={changed}
       onBack={back}
+      link={pendingLink ? { deliveryId: "incoming", dismiss: back } : undefined}
+      onOtherServer={pendingLink ? back : undefined}
     />,
   );
   const button = screen.getByRole("button", {
@@ -137,3 +139,33 @@ test.each([
     expect(changed).toHaveBeenCalledOnce();
   },
 );
+
+test("a pending link keeps both footer rows while the system owns sign-in", async () => {
+  const { attempt, back } = open(true, true);
+  const other = screen.getByRole("button", { name: "Another server" });
+  const decline = screen.getByRole("button", { name: "Don’t open this link" });
+  const request = attempt();
+  function checkFooter(returned: boolean) {
+    expect(screen.getAllByRole("button", { name: "Cancel sign-in" })).toContain(
+      decline,
+    );
+    expect(decline.hasAttribute("disabled")).toBe(returned);
+    expect(other.isConnected).toBe(true);
+    expect(other.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(other);
+    expect(back).not.toHaveBeenCalled();
+  }
+  checkFooter(false);
+  act(() => request.returned());
+  checkFooter(true);
+  fireEvent.click(decline);
+  expect(cancelBrowserSignIn).not.toHaveBeenCalled();
+  await act(async () =>
+    request.reject({ kind: "browser", cause: "cancelled" }),
+  );
+  expect(screen.getByRole("button", { name: "Don’t open this link" })).toBe(
+    decline,
+  );
+  expect(other.hasAttribute("disabled")).toBe(false);
+  expect(back).not.toHaveBeenCalled();
+});

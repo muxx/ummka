@@ -533,6 +533,16 @@ export function SignInMethods({
     }
   }
 
+  function exitCaption(idle: string) {
+    if (!systemSheet) return idle;
+    // Keep both footer heights even when the longer label wraps.
+    return (
+      <span className="entry-sheet-caption">
+        <span aria-hidden="true">{sheetBusy ? idle : labels.cancel}</span>
+        <span>{sheetBusy ? labels.cancel : idle}</span>
+      </span>
+    );
+  }
   function cancelCurrent() {
     if (operation.current && !operation.current.cancelling)
       void cancel(operation.current);
@@ -878,32 +888,22 @@ export function SignInMethods({
                   : text.browserHint}
             </p>
           )}
-          {sheetBusy && (link || onOtherServer) && (
-            <div className="entry-ordinary-actions">
-              <button
-                type="button"
-                disabled={finishing}
-                onClick={cancelCurrent}
-                className="entry-secondary"
-              >
-                {labels.cancel}
-              </button>
-            </div>
-          )}
-          {link && !sheetBusy && (
+          {link && (
             <div className="entry-link-actions">
               <button
                 className="entry-secondary entry-decline-link"
                 type="button"
-                onClick={link.dismiss}
+                disabled={finishing}
+                onClick={sheetBusy ? cancelCurrent : link.dismiss}
               >
-                {text.declineLink}
+                {exitCaption(text.declineLink)}
               </button>
               {onOtherServer && (
                 <button
                   ref={otherServer}
                   className="entry-secondary"
                   type="button"
+                  disabled={sheetBusy}
                   onClick={onOtherServer}
                 >
                   {text.otherServer}
@@ -911,20 +911,19 @@ export function SignInMethods({
               )}
             </div>
           )}
-          {!link &&
-            !sheetBusy &&
-            (onOtherServer || (!systemSheet && onBack)) && (
-              <div className="entry-ordinary-actions">
-                <button
-                  ref={onOtherServer ? otherServer : undefined}
-                  className="entry-secondary"
-                  type="button"
-                  onClick={onOtherServer ?? onBack}
-                >
-                  {onOtherServer ? text.otherServer : text.cancel}
-                </button>
-              </div>
-            )}
+          {!link && (onOtherServer || (!systemSheet && onBack)) && (
+            <div className="entry-ordinary-actions">
+              <button
+                ref={onOtherServer ? otherServer : undefined}
+                className="entry-secondary"
+                type="button"
+                disabled={finishing}
+                onClick={sheetBusy ? cancelCurrent : (onOtherServer ?? onBack)}
+              >
+                {exitCaption(onOtherServer ? text.otherServer : text.cancel)}
+              </button>
+            </div>
+          )}
         </>
       )}
       {message && !retry && (
