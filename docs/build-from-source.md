@@ -160,7 +160,7 @@ The package check verifies the XcodeGen 2.49.1 download and generates the projec
 - `src-tauri/gen/apple/build/arm64-sim/Ummka.app` runs in the simulator.
 - `src-tauri/gen/apple/build/ummka_iOS.xcarchive` contains an unsigned ARM64 app for physical devices. The check needs no Apple account or signing credentials and does not export an IPA.
 
-CI runs `make check-ios`. This adds an interactive XCTest before building the device archive. Run it only in a dedicated session. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form. On failure it tries to save the simulator screen under `artifacts/ios-launch/` before deleting the temporary device.
+Use `make check-ios-package` for local validation. Run `make check-ios` only in GitHub Actions. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form. On failure it tries to save the simulator screen under `artifacts/ios-launch/` before deleting the temporary device.
 
 **Android ARM64.** Install Temurin 17.0.21.1+2 and the Android SDK command-line tools. Set `ANDROID_HOME` to your SDK and `JAVA_HOME` to this JDK for the build. Install the SDK packages and the Rust target before building the APK.
 
