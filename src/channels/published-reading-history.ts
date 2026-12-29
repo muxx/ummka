@@ -525,7 +525,7 @@ export function createPublishedReadingHistory(account: Account) {
               kind: "ready",
               origin,
               post: cached.post,
-              threadRoot: undefined,
+              threadRoot: cached.seed?.root,
               cached,
               signal,
               commit,

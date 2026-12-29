@@ -29,7 +29,10 @@ import {
   watchChannelReturn,
 } from "../channels/saved-link-return.ts";
 import type { OpenThreadSession } from "../channels/ThreadPane.tsx";
-import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
+import {
+  openThreadReplyWindow,
+  type StoredThreadSeed,
+} from "../channels/thread-reply-window.ts";
 import type { TimelineRequest } from "../channels/timeline-reader.ts";
 import type { TimelinePlace } from "../channels/timeline-viewport.ts";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
@@ -129,6 +132,7 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
+    takeThreadSeed?: () => StoredThreadSeed | undefined;
     thread?: ReturnType<typeof openThreadReplyWindow>;
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
@@ -935,9 +939,9 @@ export function useMessageNavigation(
       scope.teamId === directory.selectedTeam &&
       !previous.inbox &&
       !previous.collection &&
-      !previous.rootId &&
       scope.channelId &&
-      (scope.teamId !== previous.teamId ||
+      (previous.rootId ||
+        scope.teamId !== previous.teamId ||
         scope.channelId !== previous.channelId)
         ? scope
         : undefined;
@@ -1179,7 +1183,7 @@ export function useMessageNavigation(
         }
         prepared = result;
       }
-      if (threadRoot) {
+      if (threadRoot && !cached) {
         const reader = openThreadReplyWindow(
           threadHistoryAccount(connection, team.id),
           {
@@ -1244,6 +1248,7 @@ export function useMessageNavigation(
               return true;
             }
           : undefined;
+      if (cached?.seed) watch?.holdThread(cached.seed);
       if (
         !(await selectTeam(
           team,
@@ -1267,6 +1272,7 @@ export function useMessageNavigation(
                 thread,
                 threadRoot,
                 fromHistory: !!cached,
+                takeThreadSeed: cached?.seed ? watch?.takeThread : undefined,
               },
               ...(origin.collection?.kind === "saved-team" && {
                 saved: origin.collection.source,

@@ -5609,6 +5609,7 @@ export function ChannelsWorkspace({
                           )
                         : undefined)
                     }
+                    takeThreadSeed={visibleLinkPlacement?.takeThreadSeed}
                     returningToLink={Boolean(visibleLinkPlacement)}
                     arrivalRequest={
                       timeline.focus?.focusedReply === panePost &&

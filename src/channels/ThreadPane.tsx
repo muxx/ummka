@@ -117,6 +117,7 @@ import {
   openThreadReplyWindow,
   type RemovedThreadRoot,
   type ReplyPageObserver,
+  type StoredThreadSeed,
 } from "./thread-reply-window.ts";
 import {
   playThreadSelectionMotion,
@@ -276,6 +277,7 @@ type Props = {
   post: LocalPost | RemovedThreadRoot;
   arrivalRequest?: number;
   prepared?: Reader;
+  takeThreadSeed?: () => StoredThreadSeed | undefined;
   preparedRoot?: LocalPost;
   returningToLink?: boolean;
   collapsedThreads: boolean;
@@ -396,6 +398,7 @@ export function ThreadPane(props: Props) {
     retained?: ThreadVisitPlace;
     lastViewedAt?: number;
     snapshot?: SavedThread;
+    seed?: StoredThreadSeed;
     readContext?: LocalOpening["readContext"];
     removed?: ReadonlySet<string>;
     current?: () => boolean;
@@ -408,6 +411,7 @@ export function ThreadPane(props: Props) {
   const initialPosition = useRef({
     post,
     localOpening: props.localOpening,
+    takeThreadSeed: props.takeThreadSeed,
     mark: read.openingMark ?? props.reading?.initial,
     confirmed: !!read.openingMark,
   });
@@ -551,6 +555,20 @@ export function ThreadPane(props: Props) {
         (error) => failed(error, at),
       );
     }
+    const seed = !readAttempt && !deleted && initial.takeThreadSeed?.();
+    if (seed) {
+      publishLocalRead(true);
+      setOpening({
+        post: initial.post,
+        seed,
+        handoff,
+        current: () => accept(0),
+      });
+      return () => {
+        controller.abort();
+        unwatch();
+      };
+    }
     const local = !readAttempt && !deleted && initial.localOpening;
     if (local) {
       if ("result" in local) opened(local.result, revision, local.updatedRoot);
@@ -590,17 +608,18 @@ export function ThreadPane(props: Props) {
             ? { lastViewedAt, userId }
             : undefined,
         published?.rootId === null ? published : undefined,
-        snapshot
-          ? savedThreadSeed(
-              connection,
-              { ...scope, teamId },
-              snapshot,
-              !published?.rootId &&
-                (retained && !retained.place.pendingUnread
-                  ? retained.place.atEnd
-                  : lastViewedAt === undefined),
-            )
-          : undefined,
+        opening.seed ??
+          (snapshot
+            ? savedThreadSeed(
+                connection,
+                { ...scope, teamId },
+                snapshot,
+                !published?.rootId &&
+                  (retained && !retained.place.pendingUnread
+                    ? retained.place.atEnd
+                    : lastViewedAt === undefined),
+              )
+            : undefined),
         "deleted" in initialPost ? initialPost : undefined,
       );
     const follow = (current: Reader) =>
