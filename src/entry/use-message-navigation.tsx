@@ -446,7 +446,8 @@ export function useMessageNavigation(
     const resolve = typeof input === "function" ? input : undefined;
     let source = typeof input === "function" ? undefined : input;
     if (!source?.result) stopBrowser();
-    if (!online) {
+    // A permalink may have waited for a local window since this render.
+    if (!navigator.onLine) {
       system?.request.stop("paused", "offline");
       return;
     }
@@ -772,8 +773,8 @@ export function useMessageNavigation(
         (target.post.rootId ?? target.post.id) === link.rootId
       ) {
         setModal(null);
-        await link.open(system.request, target.post);
-        return;
+        if (await link.open(system.request, target.post)) return;
+        signal.throwIfAborted();
       }
       const acceptedSource = source;
       // Keep the conversation if later navigation drops the local row navigator.

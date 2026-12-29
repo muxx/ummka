@@ -2225,9 +2225,9 @@ test("a failed mark lookup leaves the saved permalink history retry available", 
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
 
-function disconnect() {
-  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  act(() => window.dispatchEvent(new Event("offline")));
+function changeNetwork(online: boolean) {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+  act(() => window.dispatchEvent(new Event(online ? "online" : "offline")));
 }
 
 // The two replies belong to disjoint saved intervals of the same discussion.
@@ -2251,8 +2251,15 @@ async function openSavedIntervals(
     const returning = id === source.id;
     const first = !around.includes(id);
     around.push(id);
-    if (mode === "forward miss" && !returning && first)
-      return { kind: "missing" };
+    if (!returning && first) {
+      if (mode === "refused root")
+        return { kind: "unavailable", reason: "root" };
+      if (mode === "forward miss") {
+        pause?.started.resolve();
+        await pause?.held.promise;
+        return { kind: "missing" };
+      }
+    }
     if (returning && first && pause) {
       pause.started.resolve();
       await pause.held.promise;
@@ -2290,14 +2297,81 @@ async function openSavedIntervals(
   return { ...discussion, around };
 }
 
-test("a missing interval falls back to normal destination checks", async () => {
+test.each(["online", "reconnect", "disconnect"] as const)(
+  "a missing interval checks current connectivity before routing (%s)",
+  async (mode) => {
+    const started = deferred();
+    const held = deferred();
+    const { account, link, earlier, around } = await openSavedIntervals(
+      "forward miss",
+      { started, held },
+    );
+    if (mode === "reconnect") changeNetwork(false);
+    fireEvent.click(link);
+    await started.promise;
+    if (mode !== "online") changeNetwork(mode === "reconnect");
+    await act(async () => held.resolve());
+    if (mode === "disconnect") {
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      expect(account.readPostAnchor).not.toHaveBeenCalled();
+      expect(observedReadingHistory().hasPrevious()).toBe(false);
+      expect(link.isConnected).toBe(true);
+      return;
+    }
+    await waitForPublishedReceipt(earlier.id);
+    expect(account.readPostDestination).toHaveBeenCalledTimes(1);
+    expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
+    expect(around).toEqual([earlier.id, earlier.id]);
+  },
+);
+
+test("a refused root stays hidden while the destination is rechecked", async () => {
+  const { account, link, field, earlier } =
+    await openSavedIntervals("refused root");
+  const started = deferred();
+  const held = deferred();
+  account.readPostAnchor.mockImplementation(async () => {
+    started.resolve();
+    await held.promise;
+    throw new ResponseError(new Response(null, { status: 403 }));
+  });
+  fireEvent.click(link);
+  await started.promise;
+  expect(link.isConnected).toBe(false);
+  expect(field.isConnected).toBe(false);
+  expect(screen.queryByText(root.message)).toBeNull();
+  await act(async () => held.resolve());
+  await screen.findByText("The server refused access.");
+  expect(account.readPostAnchor.mock.calls[0]?.[0]).toBe(earlier.id);
+  expect(screen.queryByRole("link", { name: "Root" })).toBeNull();
+});
+
+test("a signed reply opens after the original reader refused its root", async () => {
   const { account, link, earlier, around } =
-    await openSavedIntervals("forward miss");
+    await openSavedIntervals("refused root");
+  account.readChannelWindow.mockResolvedValue({
+    posts: [root],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  account.readThreadPage.mockResolvedValue({
+    kind: "page",
+    root: {
+      ...root,
+      rootId: "",
+      messageSource: undefined,
+      deleteAt: 0,
+      isFollowing: true,
+    },
+    replies: [{ ...earlier, messageSource: undefined, deleteAt: 0 }],
+    next: null,
+  });
   fireEvent.click(link);
   await waitForPublishedReceipt(earlier.id);
+  expect(around.filter((id) => id === earlier.id).length).toBeGreaterThan(1);
   expect(account.readPostDestination).toHaveBeenCalledTimes(1);
-  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
-  expect(around).toEqual([earlier.id, earlier.id]);
+  expect(account.readPostAnchor).toHaveBeenCalled();
 });
 
 test.each(["online", "delayed", "offline", "disconnect on return"] as const)(
@@ -2307,7 +2381,7 @@ test.each(["online", "delayed", "offline", "disconnect on return"] as const)(
       await openSavedIntervals();
     const pages = account.readThreadPage.mock.calls.length;
     if (mode === "offline") {
-      disconnect();
+      changeNetwork(false);
     }
     if (mode === "delayed")
       account.readPostDestination.mockImplementation(
@@ -2318,7 +2392,7 @@ test.each(["online", "delayed", "offline", "disconnect on return"] as const)(
     const back = await readingBack();
     expect(link.isConnected).toBe(false);
     if (mode === "disconnect on return") {
-      disconnect();
+      changeNetwork(false);
     }
     fireEvent.click(back);
     await waitFor(() => expect(around).toEqual([earlier.id, source.id]));
@@ -2367,11 +2441,6 @@ test.each([
     await waitForPublishedReceipt(earlier.id);
     const back = await readingBack();
     const target = screen.getByRole("link", { name: "Root" });
-    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-    const changeNetwork = (value: boolean) => {
-      online.mockReturnValue(value);
-      act(() => window.dispatchEvent(new Event(value ? "online" : "offline")));
-    };
     if (mode === "offline miss" || mode === "reconnect on miss")
       changeNetwork(false);
     const pages = account.readThreadPage.mock.calls.length;

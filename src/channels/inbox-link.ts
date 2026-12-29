@@ -41,6 +41,19 @@ export function captureInboxLink(
       if (!id) return false;
       const { signal } = request;
       const current = reader.getSnapshot();
+      // A refused reader cannot show even a newly verified reply. Allow
+      // normal routing to open it without reviving the refused window.
+      const canRoute = () =>
+        !signal.aborted &&
+        (active.current === session ||
+          (!active.current && reader.getSnapshot().unavailable));
+      if (
+        current.unavailable &&
+        current.unavailable !== "session" &&
+        current.unavailable !== "unauthorized" &&
+        canRoute()
+      )
+        return false;
       if (signal.aborted || active.current !== session || current.unavailable) {
         request.dismiss();
         return true;
@@ -54,13 +67,7 @@ export function captureInboxLink(
         );
         // A refusal of the source may have detached this reader. The
         // destination still needs its own signed check unless we left.
-        if (
-          loaded === "missing" &&
-          !signal.aborted &&
-          (active.current === session ||
-            (!active.current && reader.getSnapshot().unavailable))
-        )
-          return false;
+        if (loaded === "missing" && canRoute()) return false;
         if (signal.aborted || active.current !== session) {
           request.dismiss();
           return true;

@@ -1847,8 +1847,12 @@ export function openThreadReplyWindow(
             ? ("missing" as const)
             : rejectedJump() || ("missing" as const);
         if (local?.kind === "unavailable") {
-          if (revision === accessRevision && local.reason !== "reply")
-            stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          if (revision === accessRevision && local.reason !== "reply") {
+            // A hidden root body can be verified again. A local probe
+            // cannot revoke membership for a subsequent signed visit.
+            if (probing && local.reason === "root") stop("archived");
+            else stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          }
           if (probing) return "missing" as const;
           if (revision !== accessRevision) return rejectedJump();
           return target ? ("unavailable" as const) : false;

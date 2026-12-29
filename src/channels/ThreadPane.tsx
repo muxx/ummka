@@ -1474,6 +1474,14 @@ export function ThreadContent({
       : undefined) ??
     (hidePublished ? "deleted" : state.unavailable);
   const deletedRoot = inaccessible === "deleted";
+  const inbox = reading?.inbox;
+  useLayoutEffect(() => {
+    if (inaccessible === "archived")
+      inbox?.restrictWindows(post.channelId, {
+        kind: "body",
+        postId: reader.rootId,
+      });
+  }, [inaccessible, inbox, post.channelId, reader.rootId]);
   const privateReplies = useContext(PrivateMessages);
   useLayoutEffect(() => {
     if (
