@@ -55,6 +55,9 @@ import {
   workspaceFailure,
 } from "./workspace-data.ts";
 
+// A bare ID can select a saved window but cannot authorize a server read.
+export type ThreadJumpTarget = LocalPost | { id: string; localOnly: true };
+
 type NativeAccount = Awaited<ReturnType<typeof openAccountRestConnection>>;
 type NativeThreadPage = Awaited<ReturnType<NativeAccount["readThreadPage"]>>;
 type SavedRefusal = Extract<
@@ -1779,7 +1782,7 @@ export function openThreadReplyWindow(
   async function jump(
     attempt: AbortSignal,
     destination:
-      | { target: LocalPost; beforePublish?: (lastId?: string) => void }
+      | { target: ThreadJumpTarget; beforePublish?: (lastId?: string) => void }
       | { online: boolean; readMembershipAt?: () => number | undefined },
   ) {
     const target = "target" in destination ? destination.target : undefined;
@@ -1789,6 +1792,7 @@ export function openThreadReplyWindow(
         : undefined;
     if (
       target &&
+      !("localOnly" in target) &&
       (target.channelId !== channelId ||
         (target.rootId ?? target.id) !== rootId)
     )
@@ -1796,10 +1800,15 @@ export function openThreadReplyWindow(
     // A changed access revision invalidates the window. Only a confirmed
     // restriction or deletion of this target rules out retrying the link.
     const rejectedJump = () =>
-      target && (deleted.has(target.id) || restricted(target))
+      target &&
+      (deleted.has(target.id) ||
+        ("localOnly" in target ? withheld.has(target.id) : restricted(target)))
         ? ("unavailable" as const)
         : false;
-    if (target && !canShow(target)) return rejectedJump();
+    if (target) {
+      const denial = rejectedJump();
+      if (denial || awaitingBody.has(target.id)) return denial;
+    }
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
     const stamp = ++observation;
@@ -1812,6 +1821,8 @@ export function openThreadReplyWindow(
         const local = await account.readJumpWindow?.(scope, signal, target);
         signal.throwIfAborted();
         if (revision !== accessRevision) return rejectedJump();
+        if (local?.kind === "missing" && target && "localOnly" in target)
+          return "missing" as const;
         if (local?.kind === "unavailable") {
           if (local.reason !== "reply")
             stop(local.reason === "deleted" ? "deleted" : "forbidden");
@@ -2330,7 +2341,7 @@ export function openThreadReplyWindow(
         (result) => result === true,
       ),
     jumpToPost: (
-      target: LocalPost,
+      target: ThreadJumpTarget,
       attempt: AbortSignal,
       beforePublish?: (lastId?: string) => void,
     ) => trackRead(jump(attempt, { target, beforePublish })),

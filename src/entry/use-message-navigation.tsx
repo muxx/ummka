@@ -887,16 +887,26 @@ export function useMessageNavigation(
     feed?.beginLink();
     const snapshot = local?.reader.getSnapshot();
     const mounted =
-      snapshot?.root && !snapshot.unavailable
+      local && feed && snapshot?.root && !snapshot.unavailable
         ? {
             root: snapshot.root,
+            async restoreSaved(id: string, signal: AbortSignal) {
+              const result = await local.reader.jumpToPost(
+                { id, localOnly: true },
+                signal,
+                feed.holdLinkEnd,
+              );
+              return result === "missing" && !online
+                ? ("offline" as const)
+                : result;
+            },
             post:
               snapshot.root.id === previous?.postId
                 ? snapshot.root
                 : snapshot.replies.find((row) => row.id === previous?.postId),
           }
         : undefined;
-    if (previous && !online && !mounted?.post) {
+    if (previous && !online && !mounted) {
       setReadingNotice("offline");
       return;
     }
@@ -998,8 +1008,14 @@ export function useMessageNavigation(
         mounted,
       );
       if (task.signal.aborted) return;
+      if (result.kind === "restored") {
+        if (result.commit())
+          feed?.restoreLink(result.origin, result.signal, setReadingNotice);
+        return;
+      }
       if (result.kind !== "ready") {
-        if (result.kind === "unavailable") setReadingNotice("unavailable");
+        if (result.kind === "offline") setReadingNotice("offline");
+        else if (result.kind === "unavailable") setReadingNotice("unavailable");
         else if (result.kind === "failed") {
           if (result.reason === "unauthorized") sessionIssue(result.reason);
           else setReadingNotice("failed");
@@ -1015,14 +1031,16 @@ export function useMessageNavigation(
       if (local && mounted && feed) {
         if (!mounted.post || (post.id === origin.rootId && !feed.hasRoot())) {
           const loaded = await local.reader.jumpToPost(
-            post,
+            online ? post : { id: post.id, localOnly: true },
             signal,
             feed.holdLinkEnd,
           );
           if (signal.aborted) return;
           if (loaded === "unavailable") return unavailable();
-          if (!loaded) {
-            setReadingNotice("failed");
+          if (loaded !== true) {
+            setReadingNotice(
+              loaded === "missing" && !online ? "offline" : "failed",
+            );
             return;
           }
         }

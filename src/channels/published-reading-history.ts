@@ -484,7 +484,14 @@ export function createPublishedReadingHistory(account: Account) {
     close: history.close,
     async prepareReturn(
       caller: AbortSignal,
-      mounted?: { root: LocalPost; post?: LocalPost },
+      mounted?: {
+        root: LocalPost;
+        post?: LocalPost;
+        restoreSaved?: (
+          id: string,
+          signal: AbortSignal,
+        ) => Promise<boolean | "missing" | "unavailable" | "offline">;
+      },
     ) {
       const step = history.beginReturn(caller);
       if (!step || !("link" in step.origin)) return { kind: "empty" } as const;
@@ -494,6 +501,16 @@ export function createPublishedReadingHistory(account: Account) {
           ? ({ kind: "unavailable" } as const)
           : ({ kind: "cancelled" } as const);
       try {
+        if (mounted?.restoreSaved && !mounted.post) {
+          const restored = await mounted.restoreSaved(origin.postId, signal);
+          if (!current()) return { kind: "cancelled" } as const;
+          if (restored === "unavailable") return unavailable();
+          if (restored === "offline") return { kind: "offline" } as const;
+          if (restored === false)
+            return { kind: "failed", reason: "storage" } as const;
+          if (restored === true)
+            return { kind: "restored", origin, signal, commit } as const;
+        }
         const target = mounted?.post
           ? ({
               kind: "ready",

@@ -47,10 +47,8 @@ export function captureInboxLink(
       }
       const root = id === current.root?.id ? current.root : undefined;
       if (root ? !feed?.current?.hasRoot() : !reader.hasPost(id)) {
-        const target = root ?? post;
-        if (!target) return false;
         const loaded = await reader.jumpToPost(
-          target,
+          root ?? post ?? { id, localOnly: true },
           signal,
           feed?.current?.holdLinkEnd,
         );
@@ -58,6 +56,9 @@ export function captureInboxLink(
           request.dismiss();
           return true;
         }
+        // An unknown ID may belong to a different conversation. Let the
+        // normal destination and membership checks decide where to go.
+        if (loaded === "missing") return false;
         if (loaded !== true) {
           request.stop(loaded === "unavailable" ? "unavailable" : "failed");
           return true;

@@ -2127,3 +2127,181 @@ test("a failed mark lookup leaves the saved permalink history retry available", 
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
+
+function disconnect() {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  act(() => window.dispatchEvent(new Event("offline")));
+}
+
+// The two replies belong to disjoint saved intervals of the same discussion.
+async function openSavedIntervals(
+  mode?: string,
+  pause?: {
+    started: ReturnType<typeof deferred>;
+    held: ReturnType<typeof deferred>;
+  },
+) {
+  const discussion = await openLinkedDiscussion(false);
+  const { account, earlier, source } = discussion;
+  const old = account.readThreadWindow.getMockImplementation();
+  const around: string[] = [];
+  account.readThreadWindow.mockImplementation(async (query, options) => {
+    if (query.position.kind !== "around") {
+      if (!old) throw Error("Missing history fixture");
+      return old(query, options);
+    }
+    const id = query.position.postId;
+    const returning = id === source.id;
+    const first = !around.includes(id);
+    around.push(id);
+    if (mode === "forward miss" && !returning && first)
+      return { kind: "missing" };
+    if (returning && first && pause) {
+      pause.started.resolve();
+      await pause.held.promise;
+      if (mode === "miss" || mode === "offline miss")
+        return { kind: "missing" };
+      if (mode === "denied") return { kind: "unavailable", reason: "reply" };
+    }
+    const current =
+      mode === "edited"
+        ? {
+            ...source,
+            message: "Edited source without the link",
+            updateAt: 500,
+          }
+        : source;
+    return {
+      kind: "ready",
+      root,
+      replies: [returning ? current : earlier],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    };
+  });
+  account.readPostAnchor.mockClear();
+  account.readPostDestination.mockClear();
+  return { ...discussion, around };
+}
+
+test("a missing interval falls back to normal destination checks", async () => {
+  const { account, link, earlier, around } =
+    await openSavedIntervals("forward miss");
+  fireEvent.click(link);
+  await waitForPublishedReceipt(earlier.id);
+  expect(account.readPostDestination).toHaveBeenCalledTimes(1);
+  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
+  expect(around).toEqual([earlier.id, earlier.id]);
+});
+
+test.each(["online", "delayed", "offline", "disconnect on return"] as const)(
+  "returning to a saved reply outside the active slice works %s",
+  async (mode) => {
+    const { account, field, link, earlier, source, around } =
+      await openSavedIntervals();
+    const pages = account.readThreadPage.mock.calls.length;
+    if (mode === "offline") {
+      disconnect();
+    }
+    if (mode === "delayed")
+      account.readPostDestination.mockImplementation(
+        () => new Promise(() => {}),
+      );
+    fireEvent.click(link);
+    await waitForPublishedReceipt(earlier.id);
+    const back = await readingBack();
+    expect(link.isConnected).toBe(false);
+    if (mode === "disconnect on return") {
+      disconnect();
+    }
+    fireEvent.click(back);
+    await waitFor(() => expect(around).toEqual([earlier.id, source.id]));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("link", { name: "Earlier" }),
+      ),
+    );
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(account.readThreadPage.mock.calls.length).toBe(pages);
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+    expect(field.isConnected).toBe(true);
+    expect((field as HTMLTextAreaElement).value).toBe("A draft");
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  "miss",
+  "offline miss",
+  "denied",
+  "deleted during return",
+  "edited",
+] as const)(
+  "return from another saved interval handles a source that is %s",
+  async (mode) => {
+    const held = deferred();
+    const started = deferred();
+    const { account, field, link, earlier, source } = await openSavedIntervals(
+      mode,
+      {
+        started,
+        held,
+      },
+    );
+    fireEvent.click(link);
+    await waitForPublishedReceipt(earlier.id);
+    const back = await readingBack();
+    const target = screen.getByRole("link", { name: "Root" });
+    if (mode === "offline miss") {
+      disconnect();
+    }
+    const pages = account.readThreadPage.mock.calls.length;
+    fireEvent.click(back);
+    await started.promise;
+    expect(target.isConnected).toBe(true);
+    expect(field.isConnected).toBe(true);
+    expect(observedReadingHistory().hasPrevious()).toBe(true);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    if (mode === "deleted during return")
+      await act(async () =>
+        account.notifyChannelHistoryChanged(design, undefined, [
+          { kind: "remove", channelId: design, id: source.id },
+        ]),
+      );
+    await act(async () => held.resolve());
+    if (mode === "denied" || mode === "deleted during return") {
+      await screen.findByText("Message unavailable");
+      expect(target.isConnected).toBe(true);
+      expect(screen.queryByRole("link", { name: "Earlier" })).toBeNull();
+    } else if (mode === "edited") {
+      await screen.findByText("Edited source without the link");
+      await screen.findByText(
+        "The link is gone because the message was edited",
+      );
+    } else {
+      if (mode === "offline miss") {
+        await screen.findByText("Couldn’t go back: you’re offline");
+        expect(target.isConnected).toBe(true);
+        expect(observedReadingHistory().hasPrevious()).toBe(true);
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Try again" }),
+        );
+      }
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("link", { name: "Earlier" }),
+        ),
+      );
+    }
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+    expect(account.readPostDestination).toHaveBeenCalledTimes(
+      mode === "miss" ? 1 : 0,
+    );
+    expect(account.readPostAnchor).toHaveBeenCalledTimes(
+      mode === "miss" ? 1 : 0,
+    );
+    expect(account.readThreadPage.mock.calls.length).toBe(pages);
+    expect(field.isConnected).toBe(true);
+  },
+);
