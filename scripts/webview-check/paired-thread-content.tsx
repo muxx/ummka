@@ -36,6 +36,12 @@ function gate() {
   return { wait, release };
 }
 
+type Position = [left: number, top: number];
+
+function moved([x, y]: Position, [left, top]: Position) {
+  return Math.abs(x - left) > 1 || Math.abs(y - top) > 1;
+}
+
 // WebKitGTK has no signed HTTP test runner. Replay the two publications
 // using the real panel, including day groups, loaders and receipt divider.
 export async function checkPairedContent(width: number) {
@@ -48,7 +54,7 @@ export async function checkPairedContent(width: number) {
   for (const scenario of openings) {
     const up = await renderPair(scenario, "up");
     const down = await renderPair(scenario, "down");
-    if (Math.abs(up - down) > 1)
+    if (moved(up, down))
       throw Error(
         "Page order changed reply position " +
           [width, JSON.stringify(scenario), up, down],
@@ -116,10 +122,10 @@ async function checkLateScroll(host: HTMLElement, stage: "gap" | "final") {
   if (!feed || !row || !feed.contains(row))
     throw Error("Missing focused reply");
   const top = () => row.getBoundingClientRect().top;
-  const initial = top();
+  const initial = row.getBoundingClientRect();
   let shifted = false;
   const frames = watchFrames(host, () => {
-    if (Math.abs(top() - initial - 16) <= 1) shifted = true;
+    if (Math.abs(top() - initial.top - 16) <= 1) shifted = true;
   });
   // While the gap is open the production scroll handler restores the row.
   // Once both pages arrive, move after sample two and undo it a frame later.
@@ -138,11 +144,11 @@ async function checkLateScroll(host: HTMLElement, stage: "gap" | "final") {
     await frames.nextPair();
     if (!shifted) throw Error("Missed late scroll at " + stage);
     if (stage === "final") await frames.nextPair();
-    if (Math.abs(top() - initial) > 1)
+    if (Math.abs(top() - initial.top) > 1)
       throw Error(
-        "Failed to restore after late scroll " + [stage, initial, top()],
+        "Failed to restore after late scroll " + [stage, initial.top, top()],
       );
-    return initial;
+    return [initial.left, initial.top] satisfies Position;
   } finally {
     cancelAnimationFrame(change);
     frames.stop();
@@ -243,7 +249,7 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
   const loader = ".reading-pane-loading, .page-edge__progress";
   // PostCentering focuses synchronously and places the row in its first frame.
   let placed = false;
-  const check = () => {
+  const check = (): Position | undefined => {
     const feed = host.querySelector<HTMLElement>(".thread-feed");
     if (!feed) throw Error("Lost saved feed");
     if (target) {
@@ -268,15 +274,24 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
       if (
         !rect.width ||
         !rect.height ||
-        rect.top < box.top ||
-        rect.bottom > box.bottom + 1
+        rect.left < Math.max(box.left, 0) - 1 ||
+        rect.right > Math.min(box.right, window.innerWidth) + 1 ||
+        rect.top < Math.max(box.top, 0) ||
+        rect.bottom > Math.min(box.bottom, window.innerHeight) + 1
       )
         throw Error(
           "Notification outside feed " +
-            [rect.top, rect.bottom, box.top, box.bottom],
+            [
+              rect.left,
+              rect.top,
+              rect.right,
+              rect.bottom,
+              box.width,
+              box.height,
+            ],
         );
       // A moving feed can keep the row's relative offset unchanged.
-      return rect.top;
+      return [rect.left, rect.top];
     }
     if (host.querySelector(loader)) throw Error("Lost saved feed");
     const rows = feed.querySelectorAll<HTMLElement>(
@@ -323,23 +338,20 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
       divider.bottom > box.bottom
     )
       throw Error("Hidden unread divider");
-    const top = unread.getBoundingClientRect().top;
+    const { left, top } = unread.getBoundingClientRect();
     if (top < box.top || top >= box.bottom)
       throw Error("Unread outside " + [top, box.top, box.bottom]);
-    return top;
+    return [left, top];
   };
   let opening: Promise<unknown> | undefined;
   const original = reader.open;
   reader.open = (...args) => (opening = original(...args));
   let failure: unknown;
-  let confirmed: number | undefined;
+  let confirmed: Position | undefined;
   const capture = () => {
     try {
-      const top = check();
-      if (
-        confirmed !== undefined &&
-        (top === undefined || Math.abs(top - confirmed) > 1)
-      )
+      const position = check();
+      if (confirmed && (!position || moved(confirmed, position)))
         throw Error(
           "Lost reply position " +
             [
@@ -349,10 +361,10 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
               first,
               completed.join("/"),
               confirmed,
-              top,
+              position,
             ],
         );
-      if (top !== undefined) confirmed ??= top;
+      confirmed ??= position;
     } catch (error) {
       failure ??= error;
     }
