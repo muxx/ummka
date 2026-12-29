@@ -21,6 +21,8 @@ A channel cutoff removes hidden keys from the ordered index. Replies use the ear
 
 Format 108 keeps the selected compact tab for each team and drops the visit times from format 101. Leaving a team or signing in again clears the choice. Opening Reactions sorts messages by the time of the latest reaction from another user. While the list stays open, existing rows keep their relative order.
 
+Format 109 stores the server order and membership of the first 25 followed or unread discussions per team. A pending refresh keeps the previous page readable. Only its latest reservation can replace that page. Leaving the team, starting a new login or clearing the snapshot retires outstanding reservations. Each read checks the current sidebar, channel membership, body access and root revision in the same SQLite transaction. Missing or older bodies are omitted. An empty local result proves neither an empty server list nor a read receipt. No message text, server continuation or aggregate count is copied into the membership snapshot.
+
 The Rust host opens an installation-specific SQLite file and binds access to the current account owner. A Tauri resource ID (RID) identifies an open account connection. The native operation checks the owner before serving data. Opening another connection for the same owner can reuse committed history. [Account history](../src-tauri/src/history.rs) · [Native history commands](../src-tauri/src/rest_ipc/history.rs)
 
 ## Showing saved history during refresh
