@@ -14,7 +14,6 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { isAndroid } from "../build-platform.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import {
@@ -43,19 +42,12 @@ function pendingReactions() {
 
 test("received reactions show all badges, open a reply and restore the row and toolbar", async () => {
   resizeWorkspace(1440);
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const { account, profileReads } = fixture();
   const vera = channelProfile({ id: other, username: "vera" });
   profileReads.mockResolvedValue([vera]);
   account.readSavedProfiles.mockResolvedValue({
     profiles: { [other]: vera },
     usernames: { vera: other },
-  });
-  account.readReactionActivity.mockResolvedValue({
-    membership: "0",
-    seenThrough: 50,
-    compactTab: "mentions",
-    hasNew: true,
   });
   const reactions = Array.from({ length: 20 }, (_, i) => ({
     postId: reply.id,
@@ -78,10 +70,13 @@ test("received reactions show all badges, open a reply and restore the row and t
     next: null,
   });
   const trigger = await screen.findByRole("button", {
-    name: /^Reactions to my messages, New/,
+    name: "Reactions to my messages",
   });
   fireEvent.click(trigger);
   const row = await screen.findByRole("button", { name: /Release ready/ });
+  expect(row.textContent).not.toContain("New reactions");
+  expect(trigger.childElementCount).toBe(1);
+  expect(row.hasAttribute("data-new")).toBe(false);
   expect(row.querySelectorAll(".post-reaction")).toHaveLength(20);
   expect(row.querySelector("button")).toBeNull();
   await waitFor(() =>
@@ -94,17 +89,11 @@ test("received reactions show all badges, open a reply and restore the row and t
   expect(row.querySelector(".inbox-excerpt")?.textContent).toBe(
     "Release ready",
   );
-  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
   const list = row.closest(".collection-rows") as HTMLElement;
   list.scrollTop = 19;
   fireEvent.click(row.querySelector(".post-reaction") as HTMLElement);
   const thread = await screen.findByRole("complementary", { name: "Thread" });
   expect(await within(thread).findByText(reply.message)).toBeTruthy();
-  expect(account.markReactionActivitySeen).toHaveBeenCalledWith(
-    winter,
-    100,
-    "0",
-  );
   fireEvent.click(screen.getByRole("button", { name: "Back to reactions" }));
   const restored = await screen.findByRole("button", { name: /Release ready/ });
   await waitFor(() => expect(document.activeElement).toBe(restored));
@@ -403,7 +392,6 @@ test.each(["ready", "cancel", "slow"])(
     if (mode === "cancel") {
       expect(screen.queryByRole("heading", { name: "Reactions" })).toBeNull();
       expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
-      expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
     } else {
       expect(
         screen.getByRole("button", { name: /Local reaction/ }),
@@ -836,12 +824,6 @@ test("reactions from the Threads list use the main area even with a retained cha
 test("the opposite arrow cancels a pending compact Reactions switch", async () => {
   resizeWorkspace(390);
   const { account } = fixture();
-  account.readReactionActivity.mockResolvedValue({
-    membership: "0",
-    hasNew: false,
-    compactTab: "mentions",
-    seenThrough: 50,
-  });
   let finish!: () => void;
   account.readReceivedReactions.mockImplementationOnce(
     () =>
@@ -990,9 +972,7 @@ test("closing reactions returns focus to the compact entry while the initial tab
         finish = () =>
           resolve({
             membership: "0",
-            hasNew: false,
             compactTab: "reactions",
-            seenThrough: 50,
           });
       }),
   );
@@ -1110,7 +1090,6 @@ test("received reactions keep the focused post through a resize and restore focu
     await screen.findByRole("heading", { name: "Reactions" }),
   );
   resize(740);
-  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
   expect(account.setCompactActivityTab).not.toHaveBeenCalled();
   fireEvent.keyDown(row, { key: "Escape" });
   const compact = await screen.findByRole("button", {
@@ -1118,69 +1097,6 @@ test("received reactions keep the focused post through a resize and restore focu
   });
   await waitFor(() => expect(document.activeElement).toBe(compact));
 });
-
-test.each(
-  isAndroid ? ["channel drawer", "full-screen search"] : ["full-screen search"],
-)(
-  "the %s only acknowledges reactions visible before it opened",
-  async (cover) => {
-    vi.stubGlobal("innerWidth", 390);
-    resizeWorkspace(390);
-    vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const { account } = fixture();
-    account.readReactionActivity.mockResolvedValue({
-      membership: "0",
-      seenThrough: 1,
-      compactTab: "reactions",
-      hasNew: false,
-    });
-    const show = (at: number) =>
-      account.readReceivedReactions.mockResolvedValue({
-        membership: "0",
-        items: [{ post: { ...root, message: "Covered reaction " + at }, at }],
-        next: null,
-      });
-    show(70);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Mentions and reactions" }),
-    );
-    await screen.findByRole("button", { name: /Covered reaction 70/ });
-    const drawer = cover === "channel drawer";
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: drawer ? "Open channels" : "Search",
-      }),
-    );
-    if (!drawer)
-      await waitFor(() =>
-        expect(
-          document.querySelector("dialog[open][data-covers-viewport]"),
-        ).toBeTruthy(),
-      );
-    show(80);
-    await act(async () => {
-      for (const [notify] of account.subscribeToReactionActivity.mock.calls)
-        notify();
-    });
-    expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
-    if (drawer)
-      fireEvent.click(await screen.findByRole("button", { name: "Home" }));
-    else {
-      const dialog = within(screen.getByRole("dialog"));
-      fireEvent.change(dialog.getByRole("combobox"), {
-        target: { value: "window" },
-      });
-      fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    }
-    await waitFor(() =>
-      expect(account.markReactionActivitySeen).toHaveBeenCalledExactlyOnceWith(
-        winter,
-        70,
-        "0",
-      ),
-    );
-  },
-);
 
 test("received reactions remember the compact tab across visits and a fresh workspace", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
@@ -1228,9 +1144,7 @@ test("received reactions remember the compact tab across visits and a fresh work
   const fresh = fixture().account;
   fresh.readReactionActivity.mockResolvedValue({
     membership: "0",
-    seenThrough: 50,
     compactTab: "reactions",
-    hasNew: false,
   });
   await open();
   await selected();

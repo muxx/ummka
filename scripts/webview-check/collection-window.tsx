@@ -956,7 +956,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const title = compact ? "Mentions and reactions" : "Mentions";
     const mentions = await waitFor(() => {
       const button = ui.getByRole<HTMLButtonElement>("button", {
-        name: compact ? /^Mentions and reactions(?:, New reactions)?$/ : title,
+        name: compact ? "Mentions and reactions" : title,
       });
       if (button.disabled || button.getAttribute("aria-disabled") === "true")
         throw Error("The mentions opener is still disabled");
@@ -1016,15 +1016,15 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     });
     const reactions = compact
       ? mentions
-      : await ui.findByRole("button", { name: /^Reactions to my messages/ });
+      : await ui.findByRole("button", { name: "Reactions to my messages" });
     click(reactions);
     if (compact) {
-      const tab = await ui.findByRole("tab", { name: /^Reactions/ });
+      const tab = await ui.findByRole("tab", { name: "Reactions" });
       if (tab.getAttribute("aria-selected") !== "true") click(tab);
     }
     const reactionList = await ui.findByRole(
       compact ? "tabpanel" : "region",
-      { name: compact ? /^Reactions/ : "Reactions to my messages" },
+      { name: compact ? "Reactions" : "Reactions to my messages" },
       { timeout: 10000 },
     );
     checkCollectionProgress(reactionList);

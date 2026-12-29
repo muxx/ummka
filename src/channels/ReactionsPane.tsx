@@ -47,7 +47,6 @@ export const reactionCopy = {
     button: "Реакции на мои сообщения",
     both: "Упоминания и реакции",
     back: "К реакциям",
-    fresh: "Есть новые реакции",
     members: "Участники",
     reply: "ответ",
     dm: "Личная беседа",
@@ -64,7 +63,6 @@ export const reactionCopy = {
     button: "Reactions to my messages",
     both: "Mentions and reactions",
     back: "Back to reactions",
-    fresh: "New reactions",
     members: "Members",
     reply: "reply",
     dm: "Direct message",
@@ -82,14 +80,12 @@ export function ActivityTabs({
   selected,
   pending,
   language,
-  fresh,
   onSelect,
 }: {
   prefix: string;
   selected: ActivityTab;
   pending?: ActivityTab;
   language: EntryLanguage;
-  fresh: boolean;
   onSelect: (tab: ActivityTab) => Promise<boolean | undefined>;
 }) {
   const text = reactionCopy[language];
@@ -148,11 +144,6 @@ export function ActivityTabs({
           <span className="panel-tabs__label">
             {tab === "mentions" ? mentionCopy[language].title : text.title}
           </span>
-          {tab === "reactions" && fresh && (
-            <span className="reaction-new">
-              <span className="list-announcement">{text.fresh}</span>
-            </span>
-          )}
         </button>
       ))}
     </div>
@@ -233,7 +224,6 @@ export function ReactionsPane({
   standalone,
   author,
   channelName,
-  seenThrough,
   tabs,
   reading,
   restore,
@@ -249,7 +239,6 @@ export function ReactionsPane({
   standalone: boolean;
   author: TimelineAuthor;
   channelName: (id: string) => string | undefined;
-  seenThrough: number | null;
   tabs: ((prefix: string) => ReactNode) | null;
   reading?: CollectionReading;
   restore: {
@@ -339,7 +328,6 @@ export function ReactionsPane({
         {notice}
         {state.items.map((post) => {
           const at = post.receivedAt;
-          const fresh = seenThrough !== null && at > seenThrough;
           const room =
             channelName(post.channelId) ??
             (language === "ru" ? "Канал" : "Channel");
@@ -353,7 +341,6 @@ export function ReactionsPane({
               type="button"
               data-collection-post={post.id}
               className="received-row"
-              data-new={fresh || undefined}
               aria-current={
                 (restore?.id ?? reading?.currentId) === post.id || undefined
               }
@@ -381,11 +368,6 @@ export function ReactionsPane({
                 {dates.dayKey.format(at) === today
                   ? dates.time.format(at)
                   : dates.day.format(at)}
-                {fresh && (
-                  <span className="reaction-new">
-                    <span className="list-announcement">{text.fresh}</span>
-                  </span>
-                )}
               </time>
               <span className="received-place">
                 <span title={room}>{room}</span>

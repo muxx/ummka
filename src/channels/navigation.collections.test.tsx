@@ -644,6 +644,7 @@ test("labels empty published bodies and attachments in saved rows", async () => 
     await screen.findByRole("complementary", { name: "Saved messages" }),
   );
   expect(await pane.findByText("Attachment")).toBeTruthy();
+  expect(trigger.textContent).toBe("");
   expect(pane.getByText("Message")).toBeTruthy();
 });
 

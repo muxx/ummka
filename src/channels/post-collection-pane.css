@@ -332,19 +332,6 @@
     margin-block-start: 2px;
   }
 }
-.collection-saved-trigger small {
-  position: absolute;
-  inset-inline-end: 0;
-  inset-block-start: 2px;
-  border-radius: 1rem;
-  padding-inline: 4px;
-  font-size: 0.65rem;
-  font-weight: 600;
-  line-height: 1.45;
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
 .collection-edge--action:has(> [data-collection-page="newer"])
   ~ .collection-edge--action:has(> [data-collection-page="older"]) {
   margin-block-start: 46px;

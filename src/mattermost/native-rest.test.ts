@@ -3307,7 +3307,6 @@ test("opens a native account by installation and user ID", async () => {
     "hasCachedOriginal",
     "imageSources",
     "incomingTyping",
-    "initializeReactionActivity",
     "inviteTeamEmails",
     "inviteTeamGuests",
     "isPostSending",
@@ -3316,7 +3315,6 @@ test("opens a native account by installation and user ID", async () => {
     "markChannelsRead",
     "markFollowedThreadRead",
     "markPostUnread",
-    "markReactionActivitySeen",
     "markTeamThreadsRead",
     "markThreadUnreadFromPost",
     "moveChannelBookmark",
@@ -9491,7 +9489,6 @@ test.each([
             channelId,
             postId,
             action: "dirty",
-            peer,
             revision: "10",
           },
           account.lifetime,
@@ -9531,7 +9528,6 @@ test("an ownership-only get retires a peer revision conditionally without storin
     postId,
     revision: "8",
     action: "body" as const,
-    peer: false,
   };
   try {
     let release!: () => void;

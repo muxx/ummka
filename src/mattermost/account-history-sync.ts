@@ -34,14 +34,9 @@ type UnreadContinuation = {
 type Catalog = {
   collapsed: boolean;
   channels: Map<string, string>;
-  sharedTeams?: Map<string, string[]>;
   visits: Map<string, { at: number; unread: boolean }>;
   threads: Map<string, ThreadHistoryAddress>;
 };
-function activityTeams(state: Catalog, id: string) {
-  const first = state.channels.get(id);
-  return first ? (state.sharedTeams?.get(id) ?? [first]) : [];
-}
 type MembershipProbe = { signal: AbortSignal; accepted?: string };
 function rateLimitedResponse(error: unknown) {
   return error instanceof ResponseError && error.response.status === 429;
@@ -59,12 +54,6 @@ export type QueuedHistory = {
 };
 export type ReactionWork = Pick<Work, "channelId" | "postId" | "revision"> & {
   action: "done" | "dirty" | "hidden" | "exact" | "body";
-  peer: boolean;
-};
-type ReactionBaseline = {
-  captured: number;
-  recovered: number;
-  membership: string;
 };
 type Store = {
   pendingReactions(
@@ -106,11 +95,6 @@ type Owner = {
     onPeer: () => void,
   ): Promise<boolean>;
   reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
-  captureActivity(teamId: string): Promise<ReactionBaseline | undefined>;
-  initializeActivity(
-    teamId: string,
-    snapshot: ReactionBaseline,
-  ): Promise<boolean>;
   catalog(signal: AbortSignal): Promise<Catalog>;
   isMember(
     teamId: string,
@@ -180,7 +164,6 @@ export function accountHistorySync(
       channelId: string;
       at: number;
       delay?: number;
-      peer: boolean;
       ownershipRevision?: string;
     }
   >();
@@ -193,22 +176,14 @@ export function accountHistorySync(
   let backoff = 1000;
   let retryAt = 0;
   let rateLimited = false;
-  const channelChecks = new Map<
-    string,
-    { controller: AbortController; capped: boolean }
-  >();
+  const channelChecks = new Map<string, AbortController>();
   function cancelChannelChecks(channelId: string) {
-    channelChecks.get(channelId)?.controller.abort();
+    channelChecks.get(channelId)?.abort();
     channelChecks.delete(channelId);
   }
   function finishChannelChecks(channelId: string, controller: AbortController) {
-    const check = channelChecks.get(channelId);
-    if (check?.controller !== controller) return;
-    channelChecks.delete(channelId);
-    if (check.capped && baseline.size && !reactionsPending && !reactionTurn) {
-      reactionsPending = true;
-      wake();
-    }
+    if (channelChecks.get(channelId) === controller)
+      channelChecks.delete(channelId);
   }
   function retainChannelChecks(previous: Catalog | undefined, state: Catalog) {
     if (!channelChecks.size) return;
@@ -233,8 +208,6 @@ export function accountHistorySync(
   let queueGeneration: number | undefined;
   let requested = false;
   let recover = false;
-  // Keep the first snapshot across interruptions of this account sweep.
-  const baseline = new Map<string, ReactionBaseline>();
   const interruptedVisits = new Map<string, ThreadHistoryAddress>();
   const refreshRoots = new Map<string, string>(); // root ID → channel ID
   const verifyRoots = new Set<string>();
@@ -395,7 +368,7 @@ export function accountHistorySync(
       return;
     }
     const controller = new AbortController();
-    channelChecks.set(channelId, { controller, capped: true });
+    channelChecks.set(channelId, controller);
     const active = AbortSignal.any([signal, controller.signal]);
     // Each cursor holds one SQLite page and one outstanding read. A retry
     // stays at that row even if the catalog or the other pass is unavailable.
@@ -446,21 +419,11 @@ export function accountHistorySync(
     );
   }
   async function readRecoveryPage(
-    state: Catalog,
     query: ChannelRefreshRequest,
     signal: AbortSignal,
   ) {
-    const { channelId } = query;
     const receipt = await owner.page(query, signal);
     signal.throwIfAborted();
-    // The persisted recovery cursor can be deliberately lower for a
-    // disjoint cache or a cut page. Keep the signed page time separately.
-    if (baseline.size)
-      for (const team of activityTeams(state, channelId)) {
-        const initial = baseline.get(team);
-        if (initial)
-          initial.recovered = Math.max(initial.recovered, receipt.updated);
-      }
     return receipt;
   }
 
@@ -484,7 +447,6 @@ export function accountHistorySync(
     )
       return;
     await readRecoveryPage(
-      state,
       {
         channelId,
         collapsedThreads: state.collapsed,
@@ -511,7 +473,7 @@ export function accountHistorySync(
     const readPage = async (query: ChannelRefreshRequest) => {
       await yieldToJournal();
       signal.throwIfAborted();
-      return readRecoveryPage(state, query, signal);
+      return readRecoveryPage(query, signal);
     };
     let boundary = await store.checkpoint(channelId, collapsedThreads);
     const checkpoint = async (
@@ -760,7 +722,7 @@ export function accountHistorySync(
     // account disconnects, replay this delta before advancing its watermark.
     if (!summaries.length) return finishRecovery();
     const controller = new AbortController();
-    channelChecks.set(channelId, { controller, capped: false });
+    channelChecks.set(channelId, controller);
     void Promise.all(summaries)
       .then(
         async () => {
@@ -870,7 +832,6 @@ export function accountHistorySync(
       recover = false;
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
-      const incompleteHeads = new Set<string>();
       const awaitingCatalog = new Set<string>();
       if (!catalog || checking) {
         const revision = catalogRevision;
@@ -929,19 +890,6 @@ export function accountHistorySync(
         }
       }
       const state = catalog;
-      if (checking) {
-        const teams = new Set(
-          [...state.channels.keys()].flatMap((id) => activityTeams(state, id)),
-        );
-        for (const teamId of baseline.keys())
-          if (!teams.has(teamId)) baseline.delete(teamId);
-        for (const teamId of teams) {
-          if (baseline.has(teamId)) continue;
-          signal.throwIfAborted();
-          const snapshot = await owner.captureActivity(teamId);
-          if (snapshot) baseline.set(teamId, snapshot);
-        }
-      }
       for (const [id, channelId] of refreshRoots) {
         refreshRoots.delete(id);
         const address = state.threads.get(id);
@@ -994,22 +942,11 @@ export function accountHistorySync(
       async function drainReactions(active: AbortSignal) {
         const skipped = new Set<string>();
         const failedPosts = new Set<string>();
-        const unfinished = new Set<string>();
-        function defer(
-          postId: string,
-          failed: { channelId: string; peer: boolean },
-        ) {
-          failedPosts.add(postId);
-          // A cached peer post cannot contribute to received activity.
-          if (!failed.peer)
-            for (const team of activityTeams(state, failed.channelId))
-              unfinished.add(team);
-        }
         const checked = new Set<string>();
         const now = Date.now();
         for (const [postId, failed] of deferredReactions) {
           if (failed.at <= now || failed.ownershipRevision) continue;
-          defer(postId, failed);
+          failedPosts.add(postId);
         }
         for (;;) {
           active.throwIfAborted();
@@ -1023,7 +960,7 @@ export function accountHistorySync(
             // A regular page may already have covered a deferred post.
             for (const id of deferredReactions.keys())
               if (!failedPosts.has(id)) deferredReactions.delete(id);
-            return unfinished;
+            return;
           }
           for (const row of rows) {
             active.throwIfAborted();
@@ -1070,7 +1007,6 @@ export function accountHistorySync(
                     // the journal again to see which addresses the delta covered.
                     try {
                       await readRecoveryPage(
-                        state,
                         {
                           kind: "since",
                           channelId,
@@ -1097,7 +1033,6 @@ export function accountHistorySync(
                     if (active.aborted) return;
                     proof = {
                       channelId,
-                      peer: true,
                       ownershipRevision: row.revision,
                       at: 0,
                     };
@@ -1124,12 +1059,11 @@ export function accountHistorySync(
               // A local write failure does not invalidate the signed ownership proof.
               const failed = {
                 channelId,
-                peer: proof?.peer ?? row.peer,
                 ownershipRevision: proof?.ownershipRevision,
                 delay,
                 at: Date.now() + delay,
               };
-              defer(row.postId, failed);
+              failedPosts.add(row.postId);
               deferredReactions.set(row.postId, failed);
               if (error instanceof ResponseError) void releaseErrorBody(error);
             }
@@ -1324,7 +1258,6 @@ export function accountHistorySync(
         } catch (error) {
           signal.throwIfAborted();
           if (controller.signal.aborted) continue;
-          incompleteHeads.add(channelId);
           if (error instanceof ResponseError && error.response.status === 429)
             throw error;
           if (
@@ -1368,9 +1301,8 @@ export function accountHistorySync(
         const turn = new AbortController();
         reactionTurn = turn;
         const active = AbortSignal.any([signal, turn.signal]);
-        let unfinished: Set<string>;
         try {
-          unfinished = await drainReactions(active);
+          await drainReactions(active);
           active.throwIfAborted();
         } catch (error) {
           signal.throwIfAborted();
@@ -1382,20 +1314,6 @@ export function accountHistorySync(
           reactionTurn = undefined;
         }
         retryReactions();
-        if (requested && recover) return;
-        // A complete delta already covers activity while summaries settle.
-        for (const [id, check] of channelChecks)
-          if (check.capped) incompleteHeads.add(id);
-        // An unrelated page failure must not hold back a healthy team.
-        for (const id of [...incompleteHeads, ...deferredChannels])
-          for (const team of activityTeams(state, id)) unfinished.add(team);
-        for (const [teamId, snapshot] of baseline) {
-          if (unfinished.has(teamId)) continue;
-          signal.throwIfAborted();
-          const current = await owner.initializeActivity(teamId, snapshot);
-          baseline.delete(teamId);
-          if (!current) throw new PostObservationSuperseded();
-        }
       }
     }
   }
