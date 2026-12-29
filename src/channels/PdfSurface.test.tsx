@@ -208,6 +208,11 @@ test("a speculative failure is retried and reported only on entering the page", 
   await act(async () => {});
   expect(onPresent).toHaveBeenCalledOnce();
   expect(fail).not.toHaveBeenCalled();
+  for (const y of [8, 16, 24]) {
+    ui.rerender(at(3, y));
+    await act(async () => {});
+  }
+  expect(renderPageRegion.mock.calls.filter(([n]) => n === 2)).toHaveLength(1);
   ui.rerender(at(2));
   await act(async () => {});
   expect(fail).toHaveBeenCalledWith(Error("unreadable"));
@@ -234,6 +239,7 @@ test("an in-flight preview survives scrolling within its page, but a stale sharp
     ],
   );
   expect(output.drawImage).toHaveBeenCalledTimes(2);
+  expect(onPresent).toHaveBeenCalledOnce();
   ui.rerender(at(1, 35));
   output.putImageData.mockClear();
   const stale = new Uint8ClampedArray(4).fill(123);
@@ -242,7 +248,7 @@ test("an in-flight preview survives scrolling within its page, but a stale sharp
   expect(
     output.putImageData.mock.calls.some(([image]) => image.data === stale),
   ).toBe(false);
-  expect(onPresent).toHaveBeenCalledOnce();
+  expect(onPresent).toHaveBeenCalledTimes(2);
   expect(fail).not.toHaveBeenCalled();
 });
 

@@ -82,7 +82,9 @@ function contextOf(canvas: HTMLCanvasElement) {
 }
 
 function reader(element: HTMLCanvasElement, doc: PdfDocument) {
-  const cache = new Map<string, HTMLCanvasElement>();
+  // A null entry suppresses repeated speculative failures only while the
+  // strip is nearby. A visible strip must always have real pixels.
+  const cache = new Map<string, HTMLCanvasElement | null>();
   let next: Frame | null = null;
   let shown: Frame | null = null;
   let working = false;
@@ -91,7 +93,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
   // needs previews; keep sharp pixels where the previous frame overlaps.
   function present(frame: Frame) {
     const { plan, strips } = frame;
-    if (strips.some((s) => !s.distance && !cache.has(s.key))) return false;
+    if (strips.some((s) => !s.distance && !cache.get(s.key))) return false;
     const {
       canvasWidth,
       canvasHeight,
@@ -136,6 +138,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
     }
     context.restore();
     shown = frame;
+    frame.onPresent?.();
     return true;
   }
 
@@ -162,6 +165,8 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
       // Retry an off-screen failure only if the strip becomes visible.
       if (error instanceof CachedPdfError && error.reason === "closed")
         throw error;
+      if (next?.strips.some((s) => s.key === strip.key))
+        cache.set(strip.key, null);
     }
   }
 
@@ -172,7 +177,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
         try {
           for (const strip of frame.strips) {
             if (next !== frame || strip.distance) break;
-            if (!cache.has(strip.key)) await prepare(strip);
+            if (!cache.get(strip.key)) await prepare(strip);
           }
           if (next !== frame) continue;
           if (shown !== frame && !present(frame))
@@ -197,7 +202,6 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
               );
             }
           }
-          if (next === frame) frame.onPresent?.();
           for (const strip of nearby.slice(frame.moving ? 1 : 0)) {
             if (next !== frame) break;
             await prefetch(strip);
@@ -237,7 +241,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
       const keys = new Set(strips.map((s) => s.key));
       for (const [key, image] of cache) {
         if (keys.has(key)) continue;
-        release(image);
+        if (image) release(image);
         cache.delete(key);
       }
       const moving =
@@ -259,7 +263,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
     },
     close() {
       next = shown = null;
-      for (const image of cache.values()) release(image);
+      for (const image of cache.values()) if (image) release(image);
       cache.clear();
       release(element);
     },
