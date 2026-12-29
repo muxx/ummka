@@ -281,6 +281,25 @@ export async function checkVisiblePdfReader(
       }
       await inside.findByRole("button", { name: "Zoom 125 %, Fit to width" });
       if (round === 1) {
+        if (checkScroll) {
+          const root = document.documentElement;
+          const keyboard = root.hasAttribute("data-keyboard-navigation");
+          root.setAttribute("data-keyboard-navigation", "");
+          try {
+            region.focus({ preventScroll: true });
+            const overlay = getComputedStyle(
+              canvas.parentElement ?? canvas,
+              "::after",
+            );
+            if (
+              !(Number.parseFloat(overlay.outlineWidth) > 0) ||
+              overlay.pointerEvents !== "none"
+            )
+              throw Error("Missing keyboard focus ring above the PDF");
+          } finally {
+            if (!keyboard) root.removeAttribute("data-keyboard-navigation");
+          }
+        }
         fireEvent.keyDown(region, { key: "End" });
         await inside.findByRole("group", { name: "Page 5 of 5" });
         await inside.findByText(

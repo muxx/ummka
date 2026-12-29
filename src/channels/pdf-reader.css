@@ -74,7 +74,12 @@
   overflow-anchor: none;
   touch-action: pan-x pan-y;
 }
-:root[data-keyboard-navigation] .pdf-scroll:focus-visible {
+/* The document owns focus. Paint its ring above the opaque PDF pixels. */
+:root[data-keyboard-navigation] .pdf-viewport:focus-within::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   outline: 2px solid var(--keyboard-focus);
   outline-offset: -2px;
 }

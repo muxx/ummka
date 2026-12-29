@@ -177,7 +177,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
               );
             }
           }
-          if (next === frame && frame.plan.tiles.length) frame.onPresent?.();
+          if (next === frame) frame.onPresent?.();
           for (const strip of frame.strips) {
             if (next !== frame) break;
             if (strip.distance && !cache.has(strip.key)) {
@@ -221,6 +221,9 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
         viewport,
         window.devicePixelRatio || 1,
       );
+      // Home/End can replace the page window before the parent restores
+      // its scroll position. An empty plan must not replace a complete frame.
+      if (!plan.tiles.length) return;
       const strips = previewStrips(layout, plan);
       const keys = new Set(strips.map((s) => s.key));
       for (const [key, image] of cache) {

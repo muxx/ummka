@@ -245,3 +245,51 @@ test("an in-flight preview survives scrolling within its page, but a stale sharp
   expect(onPresent).toHaveBeenCalledOnce();
   expect(fail).not.toHaveBeenCalled();
 });
+
+test("End recenters a long document without clearing the last frame before the target arrives", async () => {
+  const { output, renderPageRegion, fail } = fixture();
+  const doc = {
+    pages: 250,
+    close: vi.fn(),
+    readPage: vi.fn(),
+    readPageSize: vi.fn(),
+    renderPageRegion,
+  };
+  const sizes = new Map([
+    [1, { number: 1, width: 16, height: 3000 }],
+    [249, { number: 249, width: 16, height: 9 }],
+    [250, { number: 250, width: 16, height: 9 }],
+  ]);
+  const start = pageLayout(250, 1, sizes, 950, 680, 1.5);
+  const end = pageLayout(250, 250, sizes, 950, 680, 1.5);
+  const deep = 110000;
+  expect(deep).toBeGreaterThan(end.height);
+  function at(layout: typeof start, y: number) {
+    return (
+      <PdfSurface
+        document={doc}
+        layout={layout}
+        viewport={{ x: 40, y, width: 950, height: 680 }}
+        fail={fail}
+      />
+    );
+  }
+  const ui = render(at(start, deep));
+  await act(async () => {});
+  expect(output.drawImage).toHaveBeenCalled();
+  output.clearRect.mockClear();
+  output.drawImage.mockClear();
+  const target = heldTile();
+  renderPageRegion.mockImplementation(async (n) =>
+    n === 250 ? target.promise : new Uint8ClampedArray(4),
+  );
+  ui.rerender(at(end, deep));
+  ui.rerender(at(end, end.height - 680));
+  await act(async () => {});
+  expect(renderPageRegion.mock.calls.at(-1)?.[0]).toBe(250);
+  expect(output.clearRect).not.toHaveBeenCalled();
+  expect(output.drawImage).not.toHaveBeenCalled();
+  await act(async () => target.resolve(new Uint8ClampedArray(4)));
+  expect(output.drawImage).toHaveBeenCalledTimes(2);
+  expect(fail).not.toHaveBeenCalled();
+});
