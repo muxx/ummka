@@ -591,12 +591,24 @@ test("Back follows links before Saved restores the original row after a same-acc
   expect(screen.queryByRole("button", { name: /^Back to link/ })).toBeNull();
 });
 
+function refuseRoot(account: ReturnType<typeof boot>["account"]) {
+  account.notifyChannelHistoryChanged(
+    design,
+    undefined,
+    [],
+    undefined,
+    undefined,
+    [{ kind: "body", postId: root.id }],
+  );
+}
+
 test.each([
   { cross: false, status: 0 },
   { cross: false, status: 0, probeResult: "storage failure" },
   { cross: false, status: 0, probeResult: "unrelated deletion" },
   { cross: false, status: 0, probeResult: "hidden elsewhere" },
   { cross: false, status: 0, probeResult: "withheld" },
+  { cross: false, status: 0, probeResult: "live refusal" },
   { cross: false, status: 0, probeResult: "channel" },
   { cross: false, status: 0, probeResult: "root" },
   { cross: false, status: 0, probeResult: "deleted" },
@@ -869,12 +881,17 @@ test.each([
       });
     }
     fireEvent.click(exactLink());
-    if (probeResult === "unrelated deletion") {
+    if (
+      probeResult === "unrelated deletion" ||
+      probeResult === "live refusal"
+    ) {
       await started.promise;
       await act(async () => {
-        account.notifyChannelHistoryChanged(design, undefined, [
-          { kind: "remove", channelId: design, id: "x".repeat(26) },
-        ]);
+        if (probeResult === "live refusal") refuseRoot(account);
+        else
+          account.notifyChannelHistoryChanged(design, undefined, [
+            { kind: "remove", channelId: design, id: "x".repeat(26) },
+          ]);
         held.resolve();
       });
     }
@@ -893,6 +910,7 @@ test.each([
         probeResult === "channel" ||
         probeResult === "root" ||
         probeResult === "deleted" ||
+        probeResult === "live refusal" ||
         probeResult === "withheld"
       )
         return;
@@ -2328,6 +2346,7 @@ test.each([
   "denied",
   "deleted during return",
   "interrupted",
+  "live refusal",
   "root",
   "channel",
   "deleted",
@@ -2371,6 +2390,7 @@ test.each([
           { kind: "remove", channelId: design, id: source.id },
         ]),
       );
+    if (mode === "live refusal") await act(async () => refuseRoot(account));
     if (mode === "interrupted") observedReadingHistory().interrupt();
     await act(async () => held.resolve());
     if (mode === "interrupted") {
@@ -2379,7 +2399,12 @@ test.each([
       expect(target.isConnected).toBe(true);
       return;
     }
-    if (mode === "root" || mode === "deleted" || mode === "channel") {
+    if (
+      mode === "live refusal" ||
+      mode === "root" ||
+      mode === "deleted" ||
+      mode === "channel"
+    ) {
       await waitFor(() =>
         expect(observedReadingHistory().hasPrevious()).toBe(false),
       );

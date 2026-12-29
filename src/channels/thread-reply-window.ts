@@ -2366,11 +2366,22 @@ export function openThreadReplyWindow(
       trackRead(jump(attempt, { online, readMembershipAt })).then(
         (result) => result === true,
       ),
-    jumpToPost: (
+    async jumpToPost(
       target: ThreadJumpTarget,
       attempt: AbortSignal,
       beforePublish?: (lastId?: string) => void,
-    ) => trackRead(jump(attempt, { target, beforePublish })),
+    ) {
+      const result = await trackRead(jump(attempt, { target, beforePublish }));
+      // A live refusal can stop the reader while SQLite is still running.
+      // Report it just like a saved refusal. The caller owns cancellation
+      // of the link request or history step, independently of this reader.
+      const reason = state.unavailable;
+      if (reason && reason !== "unauthorized" && reason !== "session")
+        return "lookup" in target && target.lookup === "link"
+          ? ("missing" as const)
+          : ("unavailable" as const);
+      return result;
+    },
     retryRefresh,
     cancelQueuedCheck,
     verifyEnd() {

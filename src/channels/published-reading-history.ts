@@ -509,7 +509,10 @@ export function createPublishedReadingHistory(account: Account) {
           : ({ kind: "cancelled" } as const);
       try {
         if (mounted?.restoreSaved && !mounted.post) {
-          const restored = await mounted.restoreSaved(origin.postId, signal);
+          const restored = await mounted.restoreSaved(
+            origin.postId,
+            step.signal,
+          );
           if (restored === "unavailable") return unavailable();
           if (!current()) return { kind: "cancelled" } as const;
           if (restored === "offline") return { kind: "offline" } as const;
