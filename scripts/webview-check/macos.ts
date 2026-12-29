@@ -370,6 +370,22 @@ export async function checkMacWebview(
         linkWindowFailures,
         "macOS system link window checks failed",
       );
+    // Finish keyboard focus checks before AppKit panels and browser sessions
+    // can take the foreground during a subsequent offline launch.
+    if (process.env.UMMKA_CHECK_MACOS_OFFLINE === "1") {
+      const { stdout } = await exec(
+        "bash",
+        [
+          "scripts/with-macos-offline.sh",
+          process.execPath,
+          import.meta.filename,
+        ],
+        { env },
+      );
+      console.log(stdout.trim());
+    } else {
+      await checkRestartsAndLinks(dir, env);
+    }
     // The ordinary build verifies the actual NSWindow without showing anything on a developer's Mac.
     await launch("browser-anchor", {
       ...env,
@@ -402,20 +418,6 @@ export async function checkMacWebview(
       console.log(
         "AuthenticationServices opened and cancelled a session anchored to the application window.",
       );
-    }
-    if (process.env.UMMKA_CHECK_MACOS_OFFLINE === "1") {
-      const { stdout } = await exec(
-        "bash",
-        [
-          "scripts/with-macos-offline.sh",
-          process.execPath,
-          import.meta.filename,
-        ],
-        { env },
-      );
-      console.log(stdout.trim());
-    } else {
-      await checkRestartsAndLinks(dir, env);
     }
     const file = join(dir, "data", "installations.sqlite");
     await unlink(file);
