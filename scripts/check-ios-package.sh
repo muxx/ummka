@@ -5,9 +5,10 @@ export LC_ALL=C
 project=src-tauri/gen/apple
 target=aarch64-apple-ios-sim
 # The simulator never needs distribution credentials, even in a release shell.
-unset IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION APPLE_DEVELOPMENT_TEAM
-unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_API_PRIVATE_KEY
-unset UMMKA_RELEASE_UPDATES POSTHOG_PROJECT_TOKEN
+for name in "${!APPLE_@}" "${!IOS_@}" "${!ANDROID_@}" "${!TAURI_SIGNING_@}" "${!UMMKA_@}" "${!POSTHOG_@}"; do
+    unset "$name"
+done
+unset GH_TOKEN GITHUB_TOKEN
 
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
 if ! xcrun simctl list runtimes --json | jq -e --arg sdk "$sdk" '
