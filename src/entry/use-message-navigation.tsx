@@ -22,6 +22,11 @@ import {
   type PublishedReadingOrigin,
 } from "../channels/published-reading-history.ts";
 import { threadHistoryAccount } from "../channels/read-saved-thread.ts";
+import {
+  type ChannelReturnScope,
+  savedLinkReturn,
+  watchChannelReturn,
+} from "../channels/saved-link-return.ts";
 import type { OpenThreadSession } from "../channels/ThreadPane.tsx";
 import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
 import type { TimelineRequest } from "../channels/timeline-reader.ts";
@@ -117,6 +122,7 @@ type Position = {
   };
   readingReturn?: {
     origin: PublishedReadingOrigin;
+    fromHistory?: boolean;
     thread?: ReturnType<typeof openThreadReplyWindow>;
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
@@ -222,7 +228,11 @@ export type MessageNavigation = {
     previous?: PublishedReadingOrigin;
     visit?: WorkspaceVisit;
     notice?: ReadingNotice;
-    back: (collapsedThreads: boolean, inbox?: ActiveInbox) => void;
+    back: (
+      collapsedThreads: boolean,
+      inbox?: ActiveInbox,
+      scope?: ChannelReturnScope,
+    ) => void;
     landed: (requestId: number, notice?: PublishedLinkLanding) => void;
   };
   open: (
@@ -273,7 +283,7 @@ export function useMessageNavigation(
   const [modal, setModal] = useState<Modal | null>(null);
   const current = useRef<{
     controller: AbortController;
-    kind: "open" | "return" | "reading" | "saved-reply";
+    kind: "open" | "return" | "reading" | "saved-history";
   } | null>(null);
   const counter = useRef(0);
   const beginRequest = () => ++counter.current;
@@ -406,7 +416,7 @@ export function useMessageNavigation(
     if (
       online ||
       !current.current ||
-      current.current.kind === "saved-reply" ||
+      current.current.kind === "saved-history" ||
       modal?.kind === "access" ||
       modal?.kind === "waiting"
     )
@@ -867,6 +877,7 @@ export function useMessageNavigation(
   async function returnToReading(
     collapsedThreads: boolean,
     inbox?: ActiveInbox,
+    scope?: ChannelReturnScope,
   ) {
     if (
       !connection ||
@@ -912,7 +923,19 @@ export function useMessageNavigation(
                 : snapshot.replies.find((row) => row.id === previous?.postId),
           }
         : undefined;
-    if (previous && !online && !mounted) {
+    const channel =
+      previous &&
+      scope &&
+      scope.teamId === directory.selectedTeam &&
+      previous.teamId === scope.teamId &&
+      !previous.inbox &&
+      !previous.collection &&
+      !previous.rootId &&
+      scope.channelId &&
+      scope.channelId !== previous.channelId
+        ? scope
+        : undefined;
+    if (previous && !online && !mounted && !channel) {
       setReadingNotice("offline");
       return;
     }
@@ -921,11 +944,12 @@ export function useMessageNavigation(
     const task = new AbortController();
     current.current = {
       controller: task,
-      kind: mounted && !mounted.post ? "saved-reply" : "reading",
+      kind: channel || (mounted && !mounted.post) ? "saved-history" : "reading",
     };
     setReadingNotice("busy");
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
     let presented = false;
+    let stopWatching: (() => void) | undefined;
     let attemptSignal = task.signal;
     let consume: (() => boolean) | undefined;
     try {
@@ -1014,6 +1038,29 @@ export function useMessageNavigation(
         task.signal,
         mounted,
         local?.reader.signal,
+        channel
+          ? async (origin, signal) => {
+              attemptSignal = signal;
+              stopWatching = watchChannelReturn(connection, origin, () =>
+                task.abort(),
+              );
+              const saved = await savedLinkReturn(
+                connection,
+                origin,
+                channel,
+                collapsedThreads,
+                signal,
+              );
+              if (saved.kind === "missing") {
+                if (!navigator.onLine) return { kind: "offline" as const };
+                stopWatching();
+                stopWatching = undefined;
+                if (current.current?.controller === task)
+                  current.current.kind = "reading";
+              }
+              return saved;
+            }
+          : undefined,
       );
       if (task.signal.aborted) return;
       if (result.kind === "restored") {
@@ -1058,7 +1105,9 @@ export function useMessageNavigation(
       }
       const team = directory.teams.find(({ id }) => id === origin.teamId);
       if (!team) return unavailable();
-      let sidebar = await connection.readTeamSidebar(team.id);
+      const cached = "cached" in result ? result.cached : undefined;
+      let sidebar =
+        cached?.sidebar ?? (await connection.readTeamSidebar(team.id));
       signal.throwIfAborted();
       if (!sidebar?.data.channels.some(({ id }) => id === origin.channelId)) {
         const refreshed = await refreshNavigationSidebar(
@@ -1076,8 +1125,8 @@ export function useMessageNavigation(
       }
       if (!sidebar?.data.channels.some(({ id }) => id === origin.channelId))
         return unavailable();
-      let prepared: PreparedConversation | undefined;
-      if (!origin.inbox) {
+      let prepared: PreparedConversation | undefined = cached?.prepared;
+      if (!prepared && !origin.inbox) {
         const result = await prepareFocusedConversation(
           connection,
           post,
@@ -1143,7 +1192,12 @@ export function useMessageNavigation(
               },
               sidebar,
               membership: "",
-              readingReturn: { origin, thread, threadRoot },
+              readingReturn: {
+                origin,
+                thread,
+                threadRoot,
+                fromHistory: !!cached,
+              },
               ...(origin.collection?.kind === "saved-team" && {
                 saved: origin.collection.source,
               }),
@@ -1172,6 +1226,7 @@ export function useMessageNavigation(
         else setReadingNotice("failed");
       }
     } finally {
+      stopWatching?.();
       if (!presented) thread?.close();
       if (current.current?.controller === task) {
         current.current = null;
@@ -1329,8 +1384,23 @@ export function useMessageNavigation(
           notice: readingNotice,
           back: returnToReading,
           landed(requestId: number, notice?: PublishedLinkLanding) {
-            if (position?.request.requestId === requestId && notice)
-              setReadingNotice(notice);
+            if (position?.request.requestId !== requestId) return;
+            if (notice) setReadingNotice(notice);
+            // The mounted reader owns the opening. A later mount must consult SQLite.
+            if (
+              position.readingReturn?.fromHistory &&
+              position.request.kind === "focus" &&
+              position.request.prepared
+            ) {
+              setPosition((current) =>
+                current === position && current.request.kind === "focus"
+                  ? {
+                      ...current,
+                      request: { ...current.request, prepared: undefined },
+                    }
+                  : current,
+              );
+            }
           },
         },
       }),

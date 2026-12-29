@@ -4076,6 +4076,14 @@ export function ChannelsWorkspace({
       inbox.visible && selection && eventThread.current
         ? { ...eventThread.current, teamId: team.id }
         : undefined,
+      directoryDenied
+        ? undefined
+        : {
+            userId,
+            teamId: team.id,
+            channelId: chosen,
+            access: channelHistoryAccess,
+          },
     );
   }
   const traversalLabel = resultBackLabel(language, traversalSource?.kind);
@@ -4288,6 +4296,18 @@ export function ChannelsWorkspace({
     ? inbox.visible && selection?.post?.id === linkPlacement?.origin.rootId
     : timeline.focus?.requestId === focusRequest?.requestId;
   usePublishedReadingReturn({
+    connection,
+    online,
+    chosen,
+    collapsed: settings?.collapsedThreads,
+    onVerificationFailure(post, issue) {
+      if (issue === "left") return timeline.denyAccess();
+      if (issue !== "unavailable") return sessionIssue(issue);
+      restrictOpenHistory(post.channelId, {
+        kind: "unavailable",
+        postId: post.id,
+      });
+    },
     host,
     focusRequest,
     linkPlacement,

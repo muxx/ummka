@@ -13,6 +13,46 @@ type Account = Pick<
 
 const neighbors = 30;
 
+function aroundPost(scope: {
+  channelId: string;
+  collapsedThreads: boolean;
+  postId: string;
+}) {
+  return {
+    ...scope,
+    kind: "around" as const,
+    older: neighbors,
+    newer: neighbors,
+  };
+}
+
+// A saved return has an address, not a signed post to merge into the window.
+export async function readSavedChannelFocus(
+  account: Account,
+  scope: Parameters<typeof aroundPost>[0],
+  signal: AbortSignal,
+) {
+  const page = await account.readChannelWindow(aroundPost(scope), { signal });
+  signal.throwIfAborted();
+  if (!page) return;
+  const post = page.posts.find(
+    (row) => row.id === scope.postId && row.channelId === scope.channelId,
+  );
+  if (
+    !post ||
+    (scope.collapsedThreads && post.rootId) ||
+    post.createAt <= page.firstInaccessiblePostTime
+  )
+    return;
+  const prepared: PreparedConversation = {
+    status: "ready",
+    anchorId: post.id,
+    page: await prepareChannelWindow(account, page, signal),
+  };
+  signal.throwIfAborted();
+  return { post, prepared };
+}
+
 /** Prepare the channel around a resolved navigation target on the same account. */
 export async function prepareFocusedConversation(
   account: Account,
@@ -38,12 +78,7 @@ export async function prepareFocusedConversation(
     collapsedThreads,
     postId: anchorId,
   };
-  const around = {
-    ...scope,
-    kind: "around" as const,
-    older: neighbors,
-    newer: neighbors,
-  };
+  const around = aroundPost(scope);
   let page = await account.readChannelWindow(around, { signal });
   signal.throwIfAborted();
   if (!page) {

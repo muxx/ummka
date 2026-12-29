@@ -1,0 +1,145 @@
+import { isPostHidden, type LocalPost } from "../mattermost/local-history.ts";
+import { inspectPostTarget } from "./inspect-post-target.ts";
+import { readSavedChannelFocus } from "./prepare-focused-conversation.ts";
+import type { ChannelHistoryAccess } from "./timeline-reader.ts";
+import { restrictedPage } from "./timeline-window-span.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { workspaceFailure } from "./workspace-data.ts";
+import { readVisitSidebar } from "./workspace-visit.ts";
+
+type ChannelOrigin = {
+  teamId: string;
+  channelId: string;
+  postId: string;
+};
+
+export type ChannelReturnScope = {
+  userId: string;
+  channelId: string | null;
+  teamId: string;
+  access: ReadonlyMap<string, ChannelHistoryAccess>;
+};
+
+// Keep the window valid through the queued sidebar selection.
+export function watchChannelReturn(
+  connection: WorkspaceConnection,
+  origin: ChannelOrigin,
+  invalidate: () => void,
+) {
+  return connection.subscribeToChannelHistory(
+    origin.channelId,
+    (_source, posts, _order, _time, _reaction, access) => {
+      if (
+        access?.length ||
+        posts?.some((p) => p.kind === "remove" || p.id === origin.postId)
+      )
+        invalidate();
+    },
+    undefined,
+    (change) => {
+      if (
+        change.kind === "left" ||
+        change.kind === "deleted" ||
+        (change.kind === "edited" && change.postId === origin.postId)
+      )
+        invalidate();
+    },
+  );
+}
+
+export async function savedLinkReturn(
+  connection: WorkspaceConnection,
+  origin: ChannelOrigin,
+  scope: ChannelReturnScope,
+  collapsedThreads: boolean,
+  signal: AbortSignal,
+) {
+  const { channelId, teamId, postId } = origin;
+  const visit = await readVisitSidebar(
+    connection,
+    { teamId, channelId, userId: scope.userId },
+    signal,
+  );
+  if (visit.kind !== "ready") return visit;
+  const saved = await readSavedChannelFocus(
+    connection,
+    { channelId, postId, collapsedThreads },
+    signal,
+  );
+  const access = scope.access.get(channelId);
+  if (access?.revoked || access?.unavailablePosts?.has(postId))
+    return { kind: "unavailable" } as const;
+  if (!saved) return { kind: "missing" } as const;
+  const { post, prepared } = saved;
+  const hidden = new Map(access?.unavailablePosts);
+  if (
+    post.createAt <= (access?.cutoff ?? 0) ||
+    isPostHidden(hidden, post.id, post.rootId)
+  )
+    return { kind: "unavailable" } as const;
+  const page = restrictedPage(prepared.page, access?.cutoff ?? 0, (row) =>
+    isPostHidden(hidden, row.id, row.rootId),
+  );
+  return {
+    kind: "ready",
+    post,
+    prepared: { ...prepared, page },
+    sidebar: visit.sidebar,
+  } as const;
+}
+
+// A background check can update the active page, but never selects a conversation.
+export async function verifyChannelLink(
+  connection: WorkspaceConnection,
+  teamId: string,
+  post: LocalPost,
+  collapsedThreads: boolean,
+  signal: AbortSignal,
+) {
+  try {
+    const result = await inspectPostTarget(
+      connection,
+      { kind: "post", id: post.id },
+      teamId,
+      signal,
+    );
+    signal.throwIfAborted();
+    if (
+      result.kind === "joinTeam" ||
+      result.kind === "joinChannel" ||
+      result.kind === "confirmPrivateChannel"
+    )
+      return "left";
+    if (
+      result.kind !== "ready" ||
+      result.teamId !== teamId ||
+      result.channelId !== post.channelId ||
+      result.post.id !== post.id ||
+      result.post.rootId !== post.rootId
+    )
+      return "unavailable";
+    // Point reads only persist metadata. Let the usual history writer publish edits
+    // in commit order so a newer live edit always wins.
+    if (
+      result.post.editAt > post.editAt ||
+      result.post.message !== post.message
+    ) {
+      const refreshed = await connection.refreshChannelHistory(
+        {
+          kind: "focused",
+          channelId: post.channelId,
+          postId: post.id,
+          collapsedThreads,
+          ...(post.rootId && { parentId: post.rootId }),
+        },
+        signal,
+      );
+      if (refreshed.kind === "inaccessible") return "unavailable";
+    }
+  } catch (error) {
+    if (signal.aborted) return;
+    const failure = workspaceFailure(error, "network");
+    if (failure === "session" || failure === "unauthorized") return failure;
+    if (failure === "forbidden") return "unavailable";
+  }
+}

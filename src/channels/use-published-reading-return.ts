@@ -1,14 +1,28 @@
-import { type RefObject, useEffectEvent, useLayoutEffect, useRef } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
+import type { LocalPost } from "../mattermost/local-history.ts";
 import type {
   PublishedLinkLanding,
   PublishedReadingOrigin,
 } from "./published-reading-history.ts";
 import { restoreReadingLink } from "./restore-reading-link.ts";
+import { verifyChannelLink } from "./saved-link-return.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Position = NonNullable<MessageNavigation["position"]>;
 
 export function usePublishedReadingReturn({
+  connection,
+  online,
+  chosen,
+  collapsed,
+  onVerificationFailure,
   host,
   focusRequest,
   linkPlacement,
@@ -16,6 +30,14 @@ export function usePublishedReadingReturn({
   readingReturn,
   onRestore,
 }: {
+  connection: WorkspaceConnection;
+  online: boolean;
+  chosen: string | null;
+  collapsed?: boolean;
+  onVerificationFailure: (
+    post: LocalPost,
+    issue: "unavailable" | "left" | "session" | "unauthorized",
+  ) => void;
   host: RefObject<HTMLElement | null>;
   focusRequest?: Extract<Position["request"], { kind: "focus" }>;
   linkPlacement: Position["readingReturn"];
@@ -23,6 +45,47 @@ export function usePublishedReadingReturn({
   readingReturn: MessageNavigation["readingReturn"];
   onRestore: (collection: PublishedReadingOrigin["collection"]) => void;
 }) {
+  const verifiedReturn = useEffectEvent(
+    (
+      requestId: number,
+      post: LocalPost,
+      issue: "unavailable" | "left" | "session" | "unauthorized",
+    ) => {
+      if (focusRequest?.requestId !== requestId || chosen !== post.channelId)
+        return;
+      onVerificationFailure(post, issue);
+      if (issue === "unavailable" || issue === "left")
+        readingReturn?.landed(requestId, "unavailable");
+    },
+  );
+  const savedFocus =
+    linkPlacement?.fromHistory && readingReady ? focusRequest : undefined;
+  const savedPost = savedFocus?.post;
+  const savedTeam = savedFocus?.teamId;
+  const savedId = savedFocus?.requestId;
+  useEffect(() => {
+    if (
+      !savedPost ||
+      !savedTeam ||
+      savedId === undefined ||
+      !online ||
+      collapsed === undefined ||
+      chosen !== savedPost.channelId
+    )
+      return;
+    const controller = new AbortController();
+    void verifyChannelLink(
+      connection,
+      savedTeam,
+      savedPost,
+      collapsed,
+      controller.signal,
+    ).then((issue) => {
+      if (!controller.signal.aborted && issue)
+        verifiedReturn(savedId, savedPost, issue);
+    });
+    return () => controller.abort();
+  }, [savedId, savedPost, savedTeam, online, collapsed, chosen, connection]);
   const landedReading = useRef<number | undefined>(undefined);
   const reportReadingLanding = useEffectEvent(
     (id: number, notice?: PublishedLinkLanding) =>

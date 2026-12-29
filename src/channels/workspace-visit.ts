@@ -32,13 +32,12 @@ export type WorkspaceVisit = {
 
 // Read the current sidebar even on same-team returns. A visit must not
 // re-open a closed direct conversation or grant access to a departed room.
-export async function readVisit(
+export async function readVisitSidebar(
   connection: WorkspaceConnection,
-  visit: WorkspaceVisit,
+  visit: Pick<WorkspaceVisit, "teamId" | "channelId" | "inbox" | "userId">,
   signal: AbortSignal,
-  offlineScope?: { collapsedThreads: boolean },
 ) {
-  const { teamId, channelId, rootId, reading } = visit;
+  const { teamId, channelId } = visit;
   const sidebar = await connection.readTeamSidebar(teamId);
   signal.throwIfAborted();
   if (!sidebar) return { kind: "failed" } as const;
@@ -55,6 +54,19 @@ export async function readVisit(
     if (!conversationShown(room, visit.userId, settings))
       return { kind: "unavailable" } as const;
   }
+  return { kind: "ready", sidebar, threadChannel } as const;
+}
+
+export async function readVisit(
+  connection: WorkspaceConnection,
+  visit: WorkspaceVisit,
+  signal: AbortSignal,
+  offlineScope?: { collapsedThreads: boolean },
+) {
+  const access = await readVisitSidebar(connection, visit, signal);
+  if (access.kind !== "ready") return access;
+  const { sidebar, threadChannel } = access;
+  const { teamId, channelId, rootId, reading } = visit;
   const root =
     rootId && threadChannel
       ? await connection.readSavedPost(threadChannel, rootId)
