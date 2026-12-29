@@ -25,7 +25,7 @@ import { isAndroid } from "../build-platform.ts";
 import * as androidClipboardPolicy from "../device/android-clipboard-policy.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
-import { fixtureClipboard } from "./workspace-dom.test-utils.ts";
+import { fixtureClipboard as fixtureBrowserClipboard } from "./workspace-dom.test-utils.ts";
 import {
   general,
   localRoot,
@@ -57,6 +57,16 @@ function holdClipboardRead() {
     }),
   );
   return resolve;
+}
+
+function fixtureClipboard() {
+  const write = fixtureBrowserClipboard();
+  if (isAndroid)
+    vi.spyOn(
+      androidClipboardPolicy,
+      "writeAndroidClipboardText",
+    ).mockImplementation(write);
+  return write;
 }
 
 test("copies each published message's own permalink in Channels and in a thread, and returns keyboard focus", async () => {
@@ -191,6 +201,34 @@ test.runIf(isAndroid).each([true, false])(
     );
     if (allowed) expect(write).toHaveBeenCalledExactlyOnceWith(source);
     else expect(write).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(origin);
+  },
+);
+
+test.runIf(isAndroid)(
+  "rejects a published text write when the Android policy changes after it was read",
+  async () => {
+    const browserWrite = fixtureBrowserClipboard();
+    const allow = holdClipboardRead();
+    let deviceAllowsCopy = true;
+    const nativeWrite = vi
+      .spyOn(androidClipboardPolicy, "writeAndroidClipboardText")
+      .mockImplementation(async () => {
+        if (!deviceAllowsCopy) throw Error("Clipboard restricted");
+      });
+    mount(true);
+    const origin = await rowActions(root.message);
+    fireEvent.click(origin);
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledOnce();
+    expect(nativeWrite).not.toHaveBeenCalled();
+
+    deviceAllowsCopy = false;
+    await act(async () => allow(true));
+
+    await screen.findByText("Couldn’t copy the text.");
+    expect(nativeWrite).toHaveBeenCalledExactlyOnceWith(root.message);
+    expect(browserWrite).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(origin);
   },
 );

@@ -123,12 +123,16 @@ export function useClipboardGrant() {
   return { allowed, clipboardGrant };
 }
 
-export async function copyToClipboard(value: string, isCurrent: () => boolean) {
+export async function copyToClipboard(
+  value: string,
+  isCurrent: () => boolean,
+  write = writeClipboardText,
+) {
   if (!isCurrent()) return false;
   const allowed = !isAndroid || (await readClipboardAllowed());
   if (!isCurrent()) return false;
   if (!allowed) throw Error("Clipboard restricted");
-  await writeClipboardText(value);
+  await write(value);
   return true;
 }
 

@@ -16,12 +16,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { isMobile } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { LinkIcon } from "../controls/LinkIcon.tsx";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
+import { writeAndroidClipboardText } from "../device/android-clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { CopyMark } from "./CopyMark.tsx";
@@ -516,7 +517,12 @@ function ActionDialog({
     // Begin the clipboard operation in the initiating gesture on desktop WebKit.
     try {
       const copied = await (kind === "text"
-        ? copyToClipboard(messageText, mayCopy)
+        ? copyToClipboard(
+            messageText,
+            mayCopy,
+            // Recheck the managed policy in the same native command as the write.
+            isAndroid ? writeAndroidClipboardText : undefined,
+          )
         : scope.copyLink(post.id, mayCopy));
       if (!copied) return;
       result = feedback.copied;

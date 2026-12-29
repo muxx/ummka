@@ -64,7 +64,11 @@ export async function checkRowText(
   const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
-    value: undefined,
+    value: {
+      async writeText() {
+        throw Error("Published text copy must use the Android clipboard");
+      },
+    },
   });
   // Only the disposable Android fixture pastes from the system clipboard.
   const field = document.createElement("textarea");
