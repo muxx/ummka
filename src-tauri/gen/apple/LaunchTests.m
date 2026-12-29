@@ -16,9 +16,13 @@
     // The test runner has no host target. Exercise the package installed by simctl.
     XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.ios"];
     NSString *first = @"chat.example.test";
+    // WKWebView can expose the HTML identifier or the associated localized label.
+    NSPredicate *server = [NSPredicate predicateWithFormat:
+        @"identifier == %@ OR label IN %@ OR placeholderValue == %@",
+        @"server-address", @[@"Server address", @"Адрес сервера"], @"chat.example.org/mattermost"];
     for (NSString *address in @[first, @"other.example.test"]) {
         [app launch];
-        XCUIElement *field = app.webViews.textFields.firstMatch;
+        XCUIElement *field = [app.webViews.textFields matchingPredicate:server].firstMatch;
         XCTAssertTrue([field waitForExistenceWithTimeout:30]);
         NSPredicate *ready = [NSPredicate predicateWithFormat:@"hittable == YES"];
         [self expectationForPredicate:ready evaluatedWithObject:field handler:nil];
