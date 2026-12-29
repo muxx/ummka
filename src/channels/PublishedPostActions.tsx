@@ -24,6 +24,7 @@ import { LinkIcon } from "../controls/LinkIcon.tsx";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { CopyMark } from "./CopyMark.tsx";
 import { draftCopy } from "./draft-copy.ts";
 import {
   ownPublishedPostCopy,
@@ -36,7 +37,11 @@ import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
-import { PostActionScope, type QuoteDraft } from "./post-action-scope.ts";
+import {
+  copyToClipboard,
+  PostActionScope,
+  type QuoteDraft,
+} from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { usePostValue } from "./post-values.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
@@ -376,6 +381,7 @@ function ActionDialog({
   const copying = useRef(false);
   const title = useId();
   const { message, cards, attachments } = post;
+  const messageText = post.messageSource || message;
   const showExcerpt = Boolean(postTime);
   const preview = useMemo(
     () => (showExcerpt ? publishedPostPreview({ message, cards }) : undefined),
@@ -499,30 +505,31 @@ function ActionDialog({
         ? { x: event.clientX, y: event.clientY }
         : undefined;
   }
-  async function copy() {
-    if (copying.current) return;
+  async function copy(kind: "link" | "text") {
+    if (copying.current || dismissed.current) return;
     copying.current = true;
     const isCurrent = scope.copyGuard(anchor);
-    let message: string;
+    const mayCopy = () => !dismissed.current && isCurrent();
+    const feedback = kind === "text" ? text.copyText : text;
+    let result: string;
     // Begin the clipboard operation in the initiating gesture on desktop WebKit.
     try {
-      const copied = await scope.copyLink(
-        post.id,
-        () => !dismissed.current && isCurrent(),
-      );
+      const copied = await (kind === "text"
+        ? copyToClipboard(messageText, mayCopy)
+        : scope.copyLink(post.id, mayCopy));
       if (!copied) return;
-      message = text.copied;
+      result = feedback.copied;
     } catch {
-      message = text.failed;
+      result = feedback.failed;
     } finally {
       copying.current = false;
     }
-    if (dismissed.current || !isCurrent()) return;
+    if (!mayCopy()) return;
     dismiss();
     scope.notify(
       anchor,
-      message,
-      message === text.copied ? "success" : "error",
+      result,
+      result === feedback.copied ? "success" : "error",
     );
   }
   const timestamp = postTime && (
@@ -675,7 +682,7 @@ function ActionDialog({
             }}
           />
           {scope.allowed && (
-            <button type="button" onClick={() => void copy()}>
+            <button type="button" onClick={() => void copy("link")}>
               <LinkIcon size={18} />
               {text.copy}
             </button>
@@ -714,6 +721,12 @@ function ActionDialog({
                 {text.markUnread}
               </button>
             )}
+          {scope.allowed && messageText && post.type !== "burn_on_read" && (
+            <button type="button" onClick={() => void copy("text")}>
+              <CopyMark size={18} status="ready" />
+              {text.copyText.label}
+            </button>
+          )}
           {rights && rights.edit !== "unknown" && (
             <OwnMenuAction
               kind="edit"

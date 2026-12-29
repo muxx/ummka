@@ -43,7 +43,7 @@ export async function checkRowPermalink(
   const origin = within(row).getByRole("button", {
     name: new RegExp(`^${title}(?: · .+)?$`),
   });
-  await checkPermalink(
+  await checkClipboardAction(
     origin,
     expected,
     title,
@@ -53,8 +53,22 @@ export async function checkRowPermalink(
   );
 }
 
+export function checkRowText(row: HTMLElement, expected: string) {
+  const origin = within(row).getByRole("button", {
+    name: /^Message actions(?: · .+)?$/,
+  });
+  return checkClipboardAction(
+    origin,
+    expected,
+    "Message actions",
+    "Copy text",
+    "Text copied.",
+    false,
+  );
+}
+
 export function checkThreadPermalink(origin: HTMLElement, expected: string) {
-  return checkPermalink(
+  return checkClipboardAction(
     origin,
     expected,
     "Discussion actions",
@@ -64,7 +78,7 @@ export function checkThreadPermalink(origin: HTMLElement, expected: string) {
   );
 }
 
-async function checkPermalink(
+async function checkClipboardAction(
   origin: HTMLElement,
   expected: string,
   title: string,
@@ -107,7 +121,7 @@ async function checkPermalink(
         writes[0] !== expected ||
         document.activeElement !== origin
       )
-        throw Error("Wrong permalink or focus after copy");
+        throw Error(`Wrong payload or focus after ${option}`);
     });
   } finally {
     if (previous) Object.defineProperty(navigator, "clipboard", previous);

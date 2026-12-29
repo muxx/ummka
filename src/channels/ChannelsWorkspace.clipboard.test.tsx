@@ -101,30 +101,91 @@ test("copies each published message's own permalink in Channels and in a thread,
   expect(draft.value).toBe("Keep this draft");
 });
 
-test.runIf(isAndroid)(
-  "reads the device again for an explicit Android copy",
-  async () => {
-    const write = fixtureClipboard();
-    vi.mocked(clipboardPolicy.readClipboardAllowed).mockResolvedValueOnce(
-      false,
-    );
-    mount(true);
-    fireEvent.click(await rowActions(root.message));
-    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
-    await screen.findByText("Couldn’t copy the link.");
-    expect(write).not.toHaveBeenCalled();
-  },
-);
+test("copies the selected publication's text in the channel and on both thread rows", async () => {
+  const write = fixtureClipboard();
+  mount(true);
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(draft, { target: { value: "Keep this draft" } });
+  const copy = async (origin: HTMLElement, message: string) => {
+    fireEvent.click(origin);
+    const menu = screen.getByRole("dialog", { name: "Message actions" });
+    const command = within(menu).getByRole("button", { name: "Copy text" });
+    command.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(menu.isConnected).toBe(false));
+    expect(write).toHaveBeenLastCalledWith(message);
+    expect(document.activeElement).toBe(origin);
+  };
+  await copy(await rowActions(root.message), root.message);
+  fireEvent.click(screen.getByRole("button", { name: /Open thread, 1 reply/ }));
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  await copy(await rowActions(root.message, thread), root.message);
+  await copy(await rowActions(reply.message, thread), reply.message);
+  expect(write.mock.calls).toEqual([
+    [root.message],
+    [root.message],
+    [reply.message],
+  ]);
+  expect(draft.value).toBe("Keep this draft");
+});
 
-test.runIf(isAndroid)(
-  "a late policy read cannot resume a copy from an earlier visit",
-  async () => {
+test("copies the original Markdown including the blank line and the undisplayed ending", async () => {
+  const write = fixtureClipboard();
+  const source = `**First paragraph**\n\n${"Second paragraph. ".repeat(70)}`;
+  mount(true, false, {
+    additionalPosts: [
+      {
+        ...secondRoot,
+        message: "Rendered variant",
+        messageSource: source,
+        rootId: null,
+      },
+    ],
+  });
+  const origin = await rowActions("Rendered variant");
+  fireEvent.click(origin);
+  fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+  await screen.findByText("Text copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(source);
+  expect(document.activeElement).toBe(origin);
+});
+
+test("offers copying a link for a publication without text", async () => {
+  mount(true, true, { contents: { message: "" } });
+  const origin = await screen.findByRole("button", { name: "Message actions" });
+  fireEvent.click(origin);
+  const menu = within(screen.getByRole("dialog", { name: "Message actions" }));
+  expect(menu.getByRole("button", { name: "Copy link" })).toBeTruthy();
+  expect(menu.queryByRole("button", { name: "Copy text" })).toBeNull();
+});
+
+test.runIf(isAndroid).each([
+  ["Copy link", "Couldn’t copy the link."],
+  ["Copy text", "Couldn’t copy the text."],
+])("reads the device again before %s", async (action, failure) => {
+  const write = fixtureClipboard();
+  vi.mocked(clipboardPolicy.readClipboardAllowed).mockResolvedValueOnce(false);
+  mount(true);
+  fireEvent.click(await rowActions(root.message));
+  fireEvent.click(screen.getByRole("button", { name: action }));
+  await screen.findByText(failure);
+  expect(write).not.toHaveBeenCalled();
+});
+
+test.runIf(isAndroid).each([
+  ["Copy link", "Message link copied."],
+  ["Copy text", "Text copied."],
+])(
+  "a late policy read cannot resume %s from an earlier visit",
+  async (action, success) => {
     const write = fixtureClipboard();
     const allow = holdClipboardRead();
     mount(true);
     const origin = await rowActions(root.message);
     fireEvent.click(origin);
-    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    fireEvent.click(screen.getByRole("button", { name: action }));
     fireEvent.click(screen.getByRole("button", { name: "Reply in thread" }));
     const thread = await screen.findByRole("complementary", { name: "Thread" });
     fireEvent.click(
@@ -133,7 +194,7 @@ test.runIf(isAndroid)(
     expect(origin.isConnected).toBe(true);
     await act(async () => allow(true));
     expect(write).not.toHaveBeenCalled();
-    expect(screen.queryByText("Message link copied.")).toBeNull();
+    expect(screen.queryByText(success)).toBeNull();
   },
 );
 
@@ -355,6 +416,7 @@ test.each([
         screen.getByRole("dialog", { name: "Message actions" }),
       );
       expect(menu.getByRole("button", { name: "Copy link" })).toBeTruthy();
+      expect(menu.queryByRole("button", { name: "Copy text" })).toBeNull();
       expect(menu.queryByRole("button", { name: /thread/i })).toBeNull();
     }
   },
@@ -383,7 +445,7 @@ test("a device policy change hides both copy actions while the channel thread ac
     fireEvent.click(await rowActions(root.message));
     const menu = screen.getByRole("dialog", { name: "Message actions" });
     const actions = within(menu);
-    actions.getByRole("button", { name: "Copy link" }).focus();
+    actions.getByRole("button", { name: "Copy text" }).focus();
     act(() => change(false));
     expect(menu.isConnected).toBe(true);
     expect(actions.queryByRole("button", { name: "Copy link" })).toBeNull();

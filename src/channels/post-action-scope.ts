@@ -43,6 +43,11 @@ const postActionText = {
     copy: "Copy link",
     copied: "Message link copied.",
     failed: "Couldn’t copy the link.",
+    copyText: {
+      label: "Copy text",
+      copied: "Text copied.",
+      failed: "Couldn’t copy the text.",
+    },
     close: "Close",
     save: "Save",
     unsave: "Remove from Saved",
@@ -73,6 +78,11 @@ const postActionText = {
     copy: "Скопировать ссылку",
     copied: "Ссылка на сообщение скопирована.",
     failed: "Не удалось скопировать ссылку.",
+    copyText: {
+      label: "Копировать текст",
+      copied: "Текст скопирован.",
+      failed: "Не удалось скопировать текст.",
+    },
     close: "Закрыть",
     save: "Сохранить",
     unsave: "Убрать из сохранённых",
