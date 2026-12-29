@@ -388,3 +388,48 @@ async fn committed_removal_retires_the_cached_bearer_even_if_keychain_delete_fai
         assert!(sessions.account_ids(SITE).await.unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn only_the_committed_login_can_sign_out_after_an_interrupted_renewal() {
+    use crate::sessions::AccountSessions;
+    let items = Arc::new(Memory::default());
+    let backend = items.clone();
+    let sessions = AccountSessions::with_store(move || Ok(Box::new(store(&backend))));
+    let store = store(&items);
+    let account = account("u");
+    let id = account.user_id();
+    sessions.activate(SITE, id, "original").await.unwrap();
+    let active = sessions.restore(SITE, id).await.unwrap();
+    let mut history = sessions.open_history(active.clone()).await.unwrap();
+    let channel = "c".repeat(26);
+    history.save_draft(&channel, None, None, "draft").unwrap();
+    let key = Key::new(&store.profile, SITE).unwrap();
+    let mut staged = SessionToken::new("renewal").unwrap();
+    staged.history_generation = Some(history.generation());
+    assert_eq!(
+        store.remove_matching(&account, &staged),
+        Ok(Removal::Superseded)
+    );
+    // Keychain accepted the replacement, but SQLite rolled back and the old
+    // Keychain value could not be restored.
+    staged.history_generation = Some([7; 16]);
+    items
+        .store(&key, &Login::encode(&account, &staged, [7; 16]), true)
+        .unwrap();
+    assert!(store.read(&account).unwrap().is_none());
+    assert_eq!(
+        store.remove_matching(&account, &staged),
+        Ok(Removal::Superseded)
+    );
+    assert!(
+        store
+            .has_retired_cleanup(&account, history.generation())
+            .unwrap()
+    );
+    assert_eq!(sessions.forget_current(active).await, Ok(Removal::Removed));
+    assert_eq!(
+        history.read_draft(&channel, None),
+        Err(HistoryError::StaleOwner)
+    );
+    assert!(sessions.account_ids(SITE).await.unwrap().is_empty());
+}

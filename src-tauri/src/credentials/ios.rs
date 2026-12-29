@@ -170,29 +170,33 @@ impl Keychain {
         expected: Option<[u8; 16]>,
         bearer: Option<&SessionToken>,
     ) -> Result<RemovalState, CredentialError> {
-        let login = self.login(key)?;
-        if let Some(login) = &login
-            && (login.user_id != account.user_id()
-                || expected
-                    .is_some_and(|generation| Some(generation) != login.token.history_generation)
-                || bearer.is_some_and(|token| token.secret() != login.token.secret()))
+        let committed = match HistoryDatabase::stored_generation(&self.root, account) {
+            Err(HistoryError::OwnerConflict) => return Ok(RemovalState::Superseded),
+            result => result?,
+        };
+        if let (Some(old), Some(current)) = (expected, committed)
+            && old != current
         {
             return Ok(RemovalState::Superseded);
         }
-        match HistoryDatabase::stored_generation(&self.root, account) {
-            Err(HistoryError::OwnerConflict) => return Ok(RemovalState::Superseded),
-            Ok(Some(generation)) if expected.is_some_and(|old| old != generation) => {
+        let Some(login) = self.login(key)? else {
+            return Ok(RemovalState::Absent);
+        };
+        if login.user_id != account.user_id() {
+            return Ok(RemovalState::Superseded);
+        }
+        if let Some(generation) = expected {
+            if login.token.history_generation != Some(generation) {
+                // A staged renewal can outlive a rollback. Only the still-committed
+                // owner can discard that grant together with its own history.
+                if committed.is_none() {
+                    return Ok(RemovalState::Superseded);
+                }
+            } else if bearer.is_some_and(|token| token.secret() != login.token.secret()) {
                 return Ok(RemovalState::Superseded);
             }
-            result => {
-                result?;
-            }
         }
-        Ok(if login.is_some() {
-            RemovalState::Stored
-        } else {
-            RemovalState::Absent
-        })
+        Ok(RemovalState::Stored)
     }
 
     fn remove_entry(
