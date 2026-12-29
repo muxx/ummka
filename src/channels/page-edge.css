@@ -55,6 +55,11 @@
   text-align: center;
   text-wrap: balance;
 }
+/* Allow for both caption margins even when the retry wraps below it. */
+.page-edge--history .page-edge__caption {
+  max-width: calc(100% - 10px);
+  white-space: normal;
+}
 .page-edge__caption:empty {
   position: absolute;
   width: 1px;
