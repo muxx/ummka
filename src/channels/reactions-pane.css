@@ -2,20 +2,6 @@
   width: 20px;
   height: 20px;
 }
-.reaction-new {
-  display: inline-block;
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-:is(.mentions-trigger, .reactions-trigger) .reaction-new {
-  position: absolute;
-  inset-block-start: 5px;
-  inset-inline-end: 4px;
-  background: var(--on-topbar);
-}
 .mentions-pane.reactions-pane .collection-rows {
   container-type: inline-size;
   padding: 0;
@@ -102,10 +88,6 @@
   color: var(--muted);
   white-space: nowrap;
   font-size: 0.76rem;
-}
-.received-row time .reaction-new {
-  margin-inline-start: 6px;
-  vertical-align: 1px;
 }
 .received-row :is(.post-reactions, .inbox-excerpt, .received-place) {
   grid-column: 1 / -1;

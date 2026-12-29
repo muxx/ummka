@@ -1,7 +1,7 @@
 use super::{ALICE, BASE, BOB, CHANNEL, REPLY, ROOT, account, post, reaction};
 use crate::history::{
     AccountHistory, HistoryDatabase, HistoryError, ReactionRead,
-    received::{BODY_BOUNDARY, CANDIDATES, CHANNELS},
+    received::CANDIDATES,
     schema::{MIGRATIONS, Migration},
 };
 use rusqlite::params;
@@ -171,40 +171,10 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
             WHERE CAST(id AS INT)>65",[OTHER,BOB])?;
         tx.execute_batch("ANALYZE")
     })?;
-    use crate::history::received::Operation;
-    let through = view
-        .reaction_activity(TEAM, Operation::Capture)?
-        .baseline
-        .unwrap();
-    assert_eq!(
-        view.reaction_activity(
-            TEAM,
-            Operation::Initialize {
-                membership: "0".into(),
-                recovered: 0,
-                captured: through
-            }
-        )?
-        .seen_through,
-        // The preserved body version is newer than its last reaction (80).
-        Some(100)
-    );
-    assert!(!view.reaction_activity(TEAM, Operation::Read)?.has_new);
     assert_eq!(
         view.read_received_reactions(OTHER, None, 1)?.items[0].at,
         200
     );
-    // A cached channel with 4,935 rows remains in the sidebar after refusal.
-    // Neither the page nor the dot should open its reaction index range.
-    view.reaction_activity(
-        OTHER,
-        Operation::Initialize {
-            membership: "0".into(),
-            recovered: 0,
-            captured: 1,
-        },
-    )?;
-    assert!(view.reaction_activity(OTHER, Operation::Read)?.has_new);
     // A channel-wide signed cutoff leaves the reaction keys intact.
     let load = view.begin_channel_load(OTHER)?;
     let mut cut = super::window(json!({"kind":"latest"}), &[], &[]);
@@ -212,20 +182,20 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     cut.first_inaccessible_post_time = Some(1);
     view.apply_channel_window(load, &cut)?;
     let bounded = |view: &mut AccountHistory| -> Result<(), HistoryError> {
-        view.read(|tx|{
-            let count:i64=tx.query_row("SELECT count(*) FROM history_post WHERE channel_id=?1 AND last_peer_reaction_at IS NOT NULL",[OTHER],|row|row.get(0))?;
-            assert_eq!(count,4935);
-            let cutoff:i64=tx.prepare(CHANNELS)?.query_row([OTHER],|row|row.get(2))?;
-            assert_eq!(cutoff,1);
-            for watermark in [0,1] {
-                let mut query=tx.prepare(CANDIDATES)?;
-                assert!(!query.exists(params![OTHER,201,"",watermark])?);
-                let steps=query.get_status(rusqlite::StatementStatus::VmStep);
-                assert!(steps<100,"{steps} instructions to reject a hidden range");
-            }
+        view.read(|tx| {
+            let count: i64 = tx.query_row(
+                "SELECT count(*) FROM history_post
+                 WHERE channel_id=?1 AND last_peer_reaction_at IS NOT NULL",
+                [OTHER],
+                |row| row.get(0),
+            )?;
+            assert_eq!(count, 4935);
+            let mut query = tx.prepare(CANDIDATES)?;
+            assert!(!query.exists(params![OTHER, 201, ""])?);
+            let steps = query.get_status(rusqlite::StatementStatus::VmStep);
+            assert!(steps < 100, "{steps} instructions to reject a hidden range");
             Ok(())
         })?;
-        assert!(!view.reaction_activity(OTHER, Operation::Read)?.has_new);
         assert!(
             view.read_received_reactions(OTHER, None, 30)?
                 .items
@@ -263,7 +233,6 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
         view.read_received_reactions(OTHER, None, 30)?.items.len(),
         1
     );
-    assert!(view.reaction_activity(OTHER, Operation::Read)?.has_new);
     // Creation order at the cutoff must not determine page order or the dot.
     for (created, at) in [(3, 300), (4, 200), (5, 400)] {
         let id = format!("x{created:025}");
@@ -306,8 +275,6 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     );
     assert!(next.next.is_none());
     view.set_permalink_membership(OTHER, false)?;
-    assert!(!view.read(|tx| tx.prepare(CHANNELS)?.exists([OTHER]))?);
-    assert!(!view.reaction_activity(OTHER, Operation::Read)?.has_new);
     assert!(
         view.read_received_reactions(OTHER, None, 30)?
             .items
@@ -316,7 +283,7 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     view.read(|tx| {
         let plan = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {CANDIDATES}"))?
-            .query_map(params![CHANNEL, 81, "", 0], |r| r.get::<_, String>(3))?
+            .query_map(params![CHANNEL, 81, ""], |r| r.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
         assert!(
@@ -350,8 +317,7 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
 }
 
 #[test]
-fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(), HistoryError> {
-    use crate::history::received::Operation;
+fn populated_cutoff_seeks_by_reaction_time_for_page() -> Result<(), HistoryError> {
     use rusqlite::StatementStatus::VmStep;
     let dir = tempfile::tempdir().unwrap();
     let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
@@ -373,17 +339,15 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
             view.write(|tx| tx.execute_batch("ANALYZE"))?;
         }
         view.read(|tx| {
-            for (watermark, limit, expected) in [(0, 31, 31), (1, 1, 1), (5001, 1, 0)] {
+            for (before, limit, expected) in [(5002, 31, 31), (5001, 1, 1), (2, 1, 0)] {
                 let mut query = tx.prepare(CANDIDATES)?;
                 let rows = query
-                    .query_map(params![CHANNEL, 5002, "", watermark], |row| {
-                        row.get::<_, i64>(1)
-                    })?
+                    .query_map(params![CHANNEL, before, ""], |row| row.get::<_, i64>(1))?
                     .take(limit + 1)
                     .collect::<Result<Vec<_>, _>>()?;
                 assert_eq!(rows.len().min(limit), expected);
                 let steps = query.get_status(VmStep);
-                assert!(steps < 1500, "{steps} instructions at {watermark}");
+                assert!(steps < 1500, "{steps} instructions at {before}");
             }
             Ok(())
         })?;
@@ -392,27 +356,7 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
         assert_eq!(page.items[0].at, 5001);
         assert_eq!(page.items[29].at, 4972);
     }
-    let initial = view.reaction_activity(
-        TEAM,
-        Operation::Initialize {
-            captured: 1,
-            recovered: 0,
-            membership: "0".into(),
-        },
-    )?;
-    assert!(initial.has_new);
-    assert!(
-        !view
-            .reaction_activity(
-                TEAM,
-                Operation::Seen {
-                    through: 5001,
-                    membership: "0".into()
-                }
-            )?
-            .has_new
-    );
-    // A few or many newer reactions on hidden posts must not force a scan
+    // Newer reactions on hidden posts must not force a scan
     // of either side of the cutoff. The visible creation order is reversed.
     let steps = |view: &mut AccountHistory| {
         view.read(|tx| Ok(tx.prepare_cached(CANDIDATES)?.reset_status(VmStep)))
@@ -450,10 +394,6 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
             );
             let next = view.read_received_reactions(TEAM, page.next, 30)?;
             assert_eq!(next.items[0].at, 4971);
-            steps(&mut view)?;
-            assert!(!view.reaction_activity(TEAM, Operation::Read)?.has_new);
-            let work = steps(&mut view)?;
-            assert!((1..100).contains(&work), "{work} steps for mixed activity");
         }
     }
     for (created, expected) in [(2, 15000), (1, 5001)] {
@@ -489,428 +429,66 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
 }
 
 #[test]
-fn startup_seeks_past_covered_versions_on_upgrade() -> Result<(), HistoryError> {
-    use rusqlite::StatementStatus::VmStep;
-    let dir = tempfile::tempdir().unwrap();
-    let identity = account(BASE, ALICE);
-    let mut old = HistoryDatabase::open_with(dir.path(), BASE, &MIGRATIONS[..98])?;
-    let owner = old.restore(&identity)?;
-    old.write(&owner,|tx|{
-        tx.execute("WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<5000)
-            INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned)
-            SELECT printf('%026d',i),?1,?2,1,i,0,'','saved','',0 FROM numbers",params![CHANNEL,ALICE])?;
-        tx.execute("INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids)
-                    VALUES(?1,1,5000,'[]')",[CHANNEL])?;
-        Ok(())
-    })?;
-    drop(old);
-    let mut view = AccountHistory::open(dir.path(), &identity)?;
-    catalog(&mut view)?;
-    for analyze in [false, true] {
-        if analyze {
-            view.write(|tx| tx.execute_batch("ANALYZE"))?;
-        }
-        view.read(|tx| {
-            let plan = tx
-                .prepare(&format!("EXPLAIN QUERY PLAN {BODY_BOUNDARY}"))?
-                .query_map(params![CHANNEL, 5000, 0], |r| r.get::<_, String>(3))?
-                .collect::<Result<Vec<_>, _>>()?
-                .join(" ");
-            assert!(
-                plan.contains("history_post_by_version (channel_id=? AND update_at>?")
-                    && !plan.contains("TEMP B-TREE"),
-                "{plan}"
-            );
-            let mut q = tx.prepare(BODY_BOUNDARY)?;
-            assert!(!q.exists(params![CHANNEL, 5000, 0])?);
-            assert!(q.get_status(VmStep) < 100);
-            Ok(())
-        })?;
-    }
-    let load = view.begin_channel_load(CHANNEL)?;
-    view.apply_channel_events(
-        load,
-        vec![serde_json::from_value(post(ROOT, 5001, None)).unwrap()],
-        vec![],
-        &[],
-    )?;
-    assert_eq!(
-        view.reaction_activity(TEAM, crate::history::received::Operation::Capture)?
-            .baseline,
-        Some(5001)
-    );
-    Ok(())
-}
-
-#[test]
-fn startup_includes_signed_body_versions_ahead_of_the_checkpoint() -> Result<(), HistoryError> {
-    use crate::history::received::Operation::{Capture, Initialize, Read};
-    let dir = tempfile::tempdir().unwrap();
-    let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
-    catalog(&mut view)?;
-    view.write(|tx| {
-        tx.execute(
-            "INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids)
-                     VALUES(?1,1,10,'[]')",
-            [CHANNEL],
-        )
-    })?;
-    let save = |view: &mut AccountHistory, id: &str, version, rows| -> Result<(), HistoryError> {
-        let load = view.begin_channel_load(CHANNEL)?;
-        view.apply_channel_events(
-            load,
-            vec![serde_json::from_value(post(id, version, rows)).unwrap()],
-            vec![],
-            &[],
-        )?;
-        Ok(())
-    };
-    save(&mut view, ROOT, 100, None)?;
-    assert_eq!(view.reaction_activity(TEAM, Capture)?.baseline, Some(100));
-    // Format 72 only backfilled denials for pre-existing signed bodies.
-    view.write(|tx| tx.execute("DELETE FROM history_body_access WHERE post_id=?1", [ROOT]))?;
-    save(&mut view, OTHER, 200, None)?;
-    let ticket = view.begin_cached_post_observation(OTHER.into())?;
-    view.archive_cached_post(ticket)?;
-    let activity = view.reaction_activity(TEAM, Capture)?;
-    assert_eq!(activity.baseline, Some(100));
-    view.reaction_activity(
-        TEAM,
-        Initialize {
-            captured: activity.baseline.unwrap(),
-            recovered: 10,
-            membership: activity.membership,
-        },
-    )?;
-    let mut r = reaction(ROOT, BOB, "wave", CHANNEL);
-    r["createAt"] = json!(2);
-    r["updateAt"] = json!(50);
-    save(&mut view, ROOT, 100, Some(json!([r])))?;
-    assert_eq!(view.read_received_reactions(TEAM, None, 1)?.items[0].at, 50);
-    assert!(!view.reaction_activity(TEAM, Read)?.has_new);
-    Ok(())
-}
-
-#[test]
-fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryError> {
+fn upgrade_preserves_the_compact_tab_and_discards_visits() -> Result<(), HistoryError> {
     use crate::history::received::{
-        Activity,
-        Operation::{Initialize, Read, Seen, Select},
+        Operation::{Read, Select},
         Tab,
     };
     let dir = tempfile::tempdir().unwrap();
     let identity = account(BASE, ALICE);
+    let mut previous = HistoryDatabase::open_with(dir.path(), BASE, &MIGRATIONS[..107])?;
+    let owner = previous.restore(&identity)?;
+    previous.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO history_reaction_view(team_id,compact_tab,seen_through,pending_through)
+             VALUES(?1,'reactions',42,NULL),(?2,'mentions',NULL,90)",
+            params![TEAM, OTHER],
+        )
+    })?;
+    drop(previous);
     let mut view = AccountHistory::open(dir.path(), &identity)?;
     catalog(&mut view)?;
-    let mut other = AccountHistory::open(dir.path(), &identity)?;
-    let tab = Select {
-        membership: "0".into(),
-        tab: Tab::Reactions,
-    };
-    assert_eq!(view.reaction_activity(TEAM, tab)?.seen_through, None);
     assert_eq!(
-        view.reaction_activity(OTHER, Read)?,
-        Activity {
-            membership: "0".into(),
-            ..Default::default()
-        }
+        view.reaction_activity(TEAM, Read)?.compact_tab,
+        Tab::Reactions
     );
-    let save = |view: &mut AccountHistory,
-                id: &str,
-                time: i64,
-                version: i64,
-                peer: bool|
-     -> Result<(), HistoryError> {
-        let mut row = reaction(id, if peer { BOB } else { ALICE }, "heart", CHANNEL);
-        row["createAt"] = json!(2);
-        row["updateAt"] = json!(time);
-        let load = view.begin_channel_load(CHANNEL)?;
-        view.apply_channel_page(
-            load,
-            &[serde_json::from_value(post(id, version, Some(json!([row])))).unwrap()],
-        )?;
-        Ok(())
-    };
-    save(&mut view, ROOT, 10, 10, true)?;
-    assert!(!view.reaction_activity(TEAM, Read)?.has_new);
-    // The old sidebar still lists a channel already observed in another team.
-    view.write(|tx| {
-        tx.execute("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,delete_at,muted)
-                    VALUES(?1,1,?2,'P','moved','Moved','','',0,0)", [TEAM,OTHER])?;
-        tx.execute("INSERT INTO channel_team_observation(channel_id,team_id,observation) VALUES(?1,?1,99)",[OTHER])?;
-        tx.execute("INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids)
-                    VALUES(?1,1,100,'[]'),(?2,1,10,'[]')",[OTHER,CHANNEL])?;
-        Ok(())
-    })?;
-    let through = other
-        .reaction_activity(TEAM, crate::history::received::Operation::Capture)?
-        .baseline
-        .unwrap();
-    let baseline = other.reaction_activity(
-        TEAM,
-        Initialize {
-            membership: "0".into(),
-            recovered: 0,
-            captured: through,
-        },
-    )?;
     assert_eq!(
-        baseline,
-        Activity {
-            membership: "0".into(),
-            seen_through: Some(10),
-            compact_tab: Tab::Reactions,
-            has_new: false,
-            baseline: None
-        }
+        view.reaction_activity(OTHER, Read)?.compact_tab,
+        Tab::Mentions
     );
-    save(&mut view, REPLY, 10, 11, true)?;
-    assert_eq!(view.reaction_activity(TEAM, Read)?, baseline);
-    save(&mut view, REPLY, 20, 20, true)?;
-    let shown = view.read_received_reactions(TEAM, None, 30)?.items[0].at;
-    assert_eq!(shown, 20);
-    assert!(
-        other
-            .reaction_activity(
-                TEAM,
-                Initialize {
-                    membership: "0".into(),
-                    recovered: 0,
-                    captured: 100
-                }
-            )?
-            .has_new
+    assert_eq!(
+        view.read(
+            |tx| tx.query_row("SELECT count(*) FROM history_reaction_view", [], |row| row
+                .get::<_, i64>(
+                0
+            ))
+        )?,
+        1
     );
-    assert!(view.read_post(REPLY)?.is_some());
-    save(&mut other, ROOT, 30, 30, true)?;
-    assert!(
-        view.reaction_activity(
-            TEAM,
-            Seen {
-                membership: "0".into(),
-                through: shown
-            }
-        )?
-        .has_new
-    );
-    other.reaction_activity(
-        TEAM,
+    view.reaction_activity(
+        OTHER,
         Select {
             membership: "0".into(),
-            tab: Tab::Mentions,
-        },
-    )?;
-    assert_eq!(
-        view.reaction_activity(
-            TEAM,
-            Seen {
-                membership: "0".into(),
-                through: 10
-            }
-        )?
-        .seen_through,
-        Some(20)
-    );
-    drop(view);
-    let mut view = AccountHistory::open(dir.path(), &identity)?;
-    let latest = view.reaction_activity(TEAM, Read)?;
-    assert_eq!(
-        latest,
-        Activity {
-            membership: "0".into(),
-            seen_through: Some(20),
-            compact_tab: Tab::Mentions,
-            has_new: true,
-            baseline: None
-        }
-    );
-    save(&mut other, ROOT, 40, 40, false)?;
-    assert!(!view.reaction_activity(TEAM, Read)?.has_new);
-    save(&mut other, ROOT, 50, 50, true)?;
-    view.set_permalink_membership(CHANNEL, false)?;
-    assert!(!view.reaction_activity(TEAM, Read)?.has_new);
-    other.reaction_activity(
-        OTHER,
-        Initialize {
-            membership: "0".into(),
-            recovered: 0,
-            captured: 0,
+            tab: Tab::Reactions,
         },
     )?;
     view.remove_departed_team(TEAM)?;
+    assert_eq!(view.reaction_activity(TEAM, Read)?.membership, "");
     assert_eq!(
-        other.reaction_activity(
-            TEAM,
-            Seen {
-                membership: "0".into(),
-                through: 50
-            }
-        )?,
-        Activity::default()
-    );
-    assert_eq!(
-        other.read(
-            |tx| tx.query_row("SELECT team_id FROM history_reaction_view", [], |row| {
-                row.get::<_, String>(0)
-            })
-        )?,
-        OTHER
+        view.reaction_activity(OTHER, Read)?.compact_tab,
+        Tab::Reactions
     );
     view.database.new_login(&identity)?;
-    assert!(matches!(
-        other.reaction_activity(
-            OTHER,
-            Seen {
-                membership: "0".into(),
-                through: 50
-            }
-        ),
-        Err(HistoryError::StaleOwner)
-    ));
     let mut fresh = AccountHistory::open(dir.path(), &identity)?;
     assert_eq!(
-        fresh.reaction_activity(OTHER, Read)?,
-        Activity {
-            membership: "0".into(),
-            ..Default::default()
-        }
+        fresh.reaction_activity(OTHER, Read)?.compact_tab,
+        Tab::Mentions
     );
-    Ok(())
-}
-
-#[test]
-fn startup_snapshot_separates_later_live_reactions_from_old_thread_history()
--> Result<(), HistoryError> {
-    use crate::history::received::Operation::{Capture, Initialize, Read};
-    for with_thread in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
-        catalog(&mut view)?;
-        let save = |view: &mut AccountHistory, time: i64| -> Result<(), HistoryError> {
-            let mut r = reaction(ROOT, BOB, "heart", CHANNEL);
-            r["createAt"] = json!(2);
-            r["updateAt"] = json!(time);
-            let load = view.begin_channel_load(CHANNEL)?;
-            view.apply_channel_page(
-                load,
-                &[serde_json::from_value(post(ROOT, time, Some(json!([r])))).unwrap()],
-            )?;
-            Ok(())
-        };
-        save(&mut view, 10)?;
-        let marks = if with_thread {
-            json!({ROOT:100})
-        } else {
-            json!({})
-        };
-        view.write(|tx|tx.execute("INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids,thread_marks)
-                     VALUES(?1,1,10,'[]',?2)",params![CHANNEL, marks.to_string()]))?;
-        let through = view.reaction_activity(TEAM, Capture)?.baseline.unwrap();
-        assert_eq!(through, if with_thread { 100 } else { 10 });
-        if !with_thread {
-            save(&mut view, 50)?;
-            view.write(|tx|tx.execute("UPDATE history_sync_checkpoint SET updated=51, thread_marks=json_object(?1,52)",[ROOT]))?;
-        }
-        let activity = view.reaction_activity(
-            TEAM,
-            Initialize {
-                membership: "0".into(),
-                recovered: 0,
-                captured: through,
-            },
-        )?;
-        if with_thread {
-            save(&mut view, 50)?;
-        }
-        assert_eq!(
-            activity.seen_through,
-            Some(if with_thread { 100 } else { 10 })
-        );
-        assert_eq!(view.reaction_activity(TEAM, Read)?.has_new, !with_thread);
-    }
-    Ok(())
-}
-
-#[test]
-fn initial_recovery_merges_early_visits_without_swallowing_later_events() -> Result<(), HistoryError>
-{
-    use crate::history::received::Operation::{Capture, Initialize, Read, Seen};
-    for early in [None, Some(10), Some(80)] {
-        let dir = tempfile::tempdir().unwrap();
-        let identity = account(BASE, ALICE);
-        let mut view = AccountHistory::open(dir.path(), &identity)?;
-        catalog(&mut view)?;
-        let save = |view: &mut AccountHistory, time: i64| -> Result<(), HistoryError> {
-            let mut r = reaction(ROOT, BOB, "heart", CHANNEL);
-            r["createAt"] = json!(2);
-            r["updateAt"] = json!(time);
-            let load = view.begin_channel_load(CHANNEL)?;
-            view.apply_channel_events(
-                load,
-                vec![serde_json::from_value(post(ROOT, time, Some(json!([r])))).unwrap()],
-                vec![],
-                &[],
-            )?;
-            Ok(())
-        };
-        if early.is_some() {
-            save(&mut view, 10)?;
-        }
-        let snapshot = view.reaction_activity(TEAM, Capture)?;
-        let captured = snapshot.baseline.unwrap();
-        assert_eq!(captured, if early.is_some() { 10 } else { 0 });
-        let membership = snapshot.membership;
-        if let Some(at) = early {
-            if at > 10 {
-                save(&mut view, at)?;
-            }
-            for through in [at, 10] {
-                let pending = view.reaction_activity(
-                    TEAM,
-                    Seen {
-                        through,
-                        membership: membership.clone(),
-                    },
-                )?;
-                assert_eq!(pending.seen_through, None);
-                assert!(!pending.has_new);
-            }
-        }
-        save(&mut view, 50)?;
-        let recovered = 51;
-        view.write(|tx| {
-            tx.execute(
-                "INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids)
-                     VALUES(?1,1,?2,'[]')",
-                params![CHANNEL, recovered],
-            )
-        })?;
-        drop(view);
-        let mut view = AccountHistory::open(dir.path(), &identity)?;
-        // Live reconciliation advances SQLite after the last signed page.
-        if early.is_none() {
-            save(&mut view, 100)?;
-            view.write(|tx| tx.execute("UPDATE history_sync_checkpoint SET updated=101", []))?;
-        }
-        let init = view.reaction_activity(
-            TEAM,
-            Initialize {
-                captured,
-                recovered,
-                membership,
-            },
-        )?;
-        assert_eq!(init.seen_through, Some(recovered.max(early.unwrap_or(0))));
-        assert_eq!(init.has_new, early.is_none());
-        save(&mut view, 100)?;
-        assert!(view.reaction_activity(TEAM, Read)?.has_new);
-    }
     Ok(())
 }
 
 #[test]
 fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(), HistoryError> {
-    use crate::history::received::Operation::{Read, Seen};
     let dir = tempfile::tempdir().unwrap();
     let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
     catalog(&mut view)?;
@@ -921,21 +499,12 @@ fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(
         Some(json!([reaction(REPLY, BOB, "heart", CHANNEL)])),
     );
     view.apply_channel_page(load, &[serde_json::from_value(reply).unwrap()])?;
-    view.reaction_activity(
-        TEAM,
-        Initialize {
-            membership: "0".into(),
-            recovered: 0,
-            captured: 1,
-        },
-    )?;
     let check = |view: &mut AccountHistory, visible: bool| -> Result<(), HistoryError> {
         assert!(view.read_post(ROOT)?.is_none());
         assert_eq!(
             view.read_received_reactions(TEAM, None, 1)?.items.len(),
             usize::from(visible)
         );
-        assert_eq!(view.reaction_activity(TEAM, Read)?.has_new, visible);
         Ok(())
     };
     check(&mut view, true)?;
@@ -960,39 +529,19 @@ fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(
         )
     })?;
     use crate::history::received::{
-        Operation::{Capture, Initialize, Select},
+        Operation::{Read, Select},
         Tab,
     };
-    let fresh = view.reaction_activity(TEAM, Capture)?;
+    let fresh = view.reaction_activity(TEAM, Read)?;
     assert_ne!(fresh.membership, old);
-    for stale in [
-        Initialize {
-            recovered: 0,
-            captured: 12,
-            membership: old.clone(),
-        },
-        Seen {
-            through: 90,
-            membership: old.clone(),
-        },
+    let ignored = view.reaction_activity(
+        TEAM,
         Select {
             tab: Tab::Reactions,
             membership: old,
         },
-    ] {
-        let ignored = view.reaction_activity(TEAM, stale)?;
-        assert_eq!(ignored.seen_through, None);
-        assert_eq!(ignored.compact_tab, Tab::Mentions);
-    }
-    let init = view.reaction_activity(
-        TEAM,
-        Initialize {
-            recovered: 0,
-            captured: 52,
-            membership: fresh.membership,
-        },
     )?;
-    assert_eq!(init.seen_through, Some(52));
+    assert_eq!(ignored.compact_tab, Tab::Mentions);
     let load = view.begin_channel_load(CHANNEL)?;
     let change = post(
         REPLY,
@@ -1184,7 +733,7 @@ fn reaction_journal_recovers_dirty_own_posts_after_upgrade() -> Result<(), Histo
         .apply(&mut view)?;
         assert_eq!(
             serde_json::to_value(rows).unwrap(),
-            json!([{"channelId":CHANNEL,"postId":ROOT,"action":"dirty","peer":false,"revision":"10"}])
+            json!([{"channelId":CHANNEL,"postId":ROOT,"action":"dirty","revision":"10"}])
         );
     }
     Ok(())
@@ -1308,7 +857,6 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
     let peer = &first[0];
     assert_eq!(peer["postId"], OTHER);
     assert_eq!(peer["action"], "dirty");
-    assert_eq!(peer["peer"], true);
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address(OTHER), false)?
     else {
         panic!("missing pending event");
@@ -1337,7 +885,6 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
     let again = pending_reactions(&mut view)?;
     let removal = &again[0];
     assert_eq!(removal["action"], "dirty");
-    assert_eq!(removal["peer"], true);
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address(OTHER), false)?
     else {
         panic!("missing removal");
@@ -1421,7 +968,6 @@ fn check_first_peer_page(id: &str, finish_first: bool) -> Result<(), HistoryErro
     }
     let work = pending_reactions(&mut view)?;
     assert_eq!(work[0]["revision"], selected[0]["revision"]);
-    assert_eq!(work[0]["peer"], true);
     assert_eq!(work[0]["action"], "exact");
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address, true)? else {
         panic!("missing exact read")

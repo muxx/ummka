@@ -454,25 +454,13 @@ export function fixture({
       .fn<Account["readReactionActivity"]>()
       .mockResolvedValue({
         membership: "0",
-        seenThrough: 50,
         compactTab: "mentions",
-        hasNew: false,
-      }),
-    markReactionActivitySeen: vi
-      .fn<Account["markReactionActivitySeen"]>()
-      .mockResolvedValue({
-        membership: "0",
-        seenThrough: 100,
-        compactTab: "mentions",
-        hasNew: false,
       }),
     setCompactActivityTab: vi
       .fn<Account["setCompactActivityTab"]>()
       .mockImplementation(async (_team, tab) => ({
         compactTab: tab,
         membership: "0",
-        seenThrough: 50,
-        hasNew: false,
       })),
     readReceivedReactions: vi
       .fn<Account["readReceivedReactions"]>()

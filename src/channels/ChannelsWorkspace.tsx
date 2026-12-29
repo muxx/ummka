@@ -665,23 +665,17 @@ export function ChannelsWorkspace({
     else focusAfterClose.current = notification.opener;
     setNotification(null);
   }
-  const [knownSaves, setKnownSaves] = useState<{
-    ids: ReadonlySet<string>;
-    complete: boolean;
-  }>(() => ({ ids: new Set(), complete: false }));
+  const [knownSaves, setKnownSaves] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const savedValue =
     collections.view?.kind === "all" ? collections.state : null;
   const savedItems = savedValue?.value?.items;
   const hasSavedView = Boolean(savedValue);
-  const complete =
-    Boolean(savedValue?.value) && savedValue?.continuation === "none";
   useEffect(() => {
     if (hasSavedView)
-      setKnownSaves({
-        ids: new Set(savedItems?.map((post) => post.id)),
-        complete,
-      });
-  }, [hasSavedView, savedItems, complete]);
+      setKnownSaves(new Set(savedItems?.map((post) => post.id)));
+  }, [hasSavedView, savedItems]);
   useLayoutEffect(() => {
     if (accountOverlay) return;
     accountOverlayReturn.current?.focus({ preventScroll: true });
@@ -792,12 +786,7 @@ export function ChannelsWorkspace({
   const position = requestedPosition?.choosingChannel
     ? null
     : requestedPosition;
-  const activity = useReactionActivity(
-    connection,
-    team.id,
-    position || browser.handoff ? undefined : reactionItems,
-    Boolean(drawerOpener),
-  );
+  const activity = useReactionActivity(connection, team.id);
   const entryTab = compact ? activity.compactTab : "mentions";
   const entryPending =
     (compact && !activity.ready) ||
@@ -810,7 +799,6 @@ export function ChannelsWorkspace({
             language={language}
             selected={currentActivity.kind}
             pending={collections.preparingReactions ? "reactions" : undefined}
-            fresh={activity.hasNew}
             onSelect={async (tab) => {
               if (tab === currentActivity.kind) {
                 collections.cancelPreparation();
@@ -4643,27 +4631,20 @@ export function ChannelsWorkspace({
                 type="button"
                 ref={reactionOpener}
                 className="channels-icon-action reactions-trigger"
-                aria-label={
-                  reactionLabels.button +
-                  (activity.hasNew ? ", " + reactionLabels.fresh : "")
-                }
+                aria-label={reactionLabels.button}
                 data-tooltip={reactionLabels.button}
                 onClick={(event) =>
                   showActivity("reactions", event.currentTarget)
                 }
               >
                 <ReactionIcon />
-                {activity.hasNew && <span className="reaction-new" />}
               </button>
             )}
             <button
               type="button"
               ref={mentionOpener}
-              className="channels-icon-action mentions-trigger"
-              aria-label={
-                mentionTitle +
-                (compact && activity.hasNew ? ", " + reactionLabels.fresh : "")
-              }
+              className="channels-icon-action"
+              aria-label={mentionTitle}
               data-tooltip={mentionTitle}
               disabled={!compact && entryPending}
               aria-disabled={(compact && entryPending) || undefined}
@@ -4672,11 +4653,10 @@ export function ChannelsWorkspace({
               }}
             >
               <MentionMark />
-              {compact && activity.hasNew && <span className="reaction-new" />}
             </button>
             <button
               type="button"
-              className="channels-icon-action collection-saved-trigger"
+              className="channels-icon-action"
               ref={savedButton}
               aria-label={collectionLabels.saved}
               data-tooltip={collectionLabels.saved}
@@ -4685,9 +4665,6 @@ export function ChannelsWorkspace({
               }
             >
               <CollectionMark kind="all" />
-              {knownSaves.complete && knownSaves.ids.size > 0 && (
-                <small aria-hidden="true">{knownSaves.ids.size}</small>
-              )}
             </button>
             <button
               ref={settingsButton}
@@ -5162,7 +5139,6 @@ export function ChannelsWorkspace({
                     ? room.title
                     : "# " + room.title;
               }}
-              seenThrough={activity.seenThrough}
               tabs={activityTabs}
               reading={collections.reading}
               restore={collections.restore}
@@ -5228,7 +5204,7 @@ export function ChannelsWorkspace({
               channelInfo={(id) => resultRooms.get(id)}
               authorName={(id) => author(id)?.name}
               authorProfile={(id) => profiles.byId.get(id)}
-              savedIds={knownSaves.ids}
+              savedIds={knownSaves}
               restore={collections.restore}
               reading={collections.reading}
               openRow={openCollectionRow}

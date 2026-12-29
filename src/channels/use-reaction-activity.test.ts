@@ -1,8 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ReceivedPost } from "./reaction-list.ts";
 import { useReactionActivity } from "./use-reaction-activity.ts";
-import { root } from "./workspace-thread.test-utils.ts";
 
 afterEach(() => {
   cleanup();
@@ -12,9 +10,7 @@ function fixture() {
   type Account = Parameters<typeof useReactionActivity>[0];
   const value = {
     membership: "0",
-    seenThrough: 1,
     compactTab: "mentions" as const,
-    hasNew: true,
   };
   const account = {
     readReactionActivity: vi
@@ -23,9 +19,6 @@ function fixture() {
     subscribeToReactionActivity: vi.fn<Account["subscribeToReactionActivity"]>(
       () => vi.fn(),
     ),
-    markReactionActivitySeen: vi
-      .fn<Account["markReactionActivitySeen"]>()
-      .mockResolvedValue({ ...value, seenThrough: 30 }),
     setCompactActivityTab: vi
       .fn<Account["setCompactActivityTab"]>()
       .mockImplementation(async (_team, tab) => ({
@@ -33,47 +26,9 @@ function fixture() {
         compactTab: tab,
       })),
   };
-  const hook = renderHook(
-    ({ shown, covered }: { shown?: ReceivedPost[]; covered?: boolean }) =>
-      useReactionActivity(account, "team", shown, covered),
-    { initialProps: {} as { shown?: ReceivedPost[]; covered?: boolean } },
-  );
+  const hook = renderHook(() => useReactionActivity(account, "team"));
   return { account, ...hook };
 }
-const row = (receivedAt: number) => ({
-  ...root,
-  rootId: null,
-  messageSource: null,
-  receivedAt,
-  membership: "10",
-});
-
-test("only leaving a foreground reaction visit marks its rendered maximum, independent of newer activity", async () => {
-  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const { account, rerender, result } = fixture();
-  await waitFor(() => expect(result.current.ready).toBe(true));
-  rerender({ shown: [] });
-  rerender({});
-  focus.mockReturnValue(false);
-  rerender({ shown: [row(10)] });
-  rerender({});
-  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
-  focus.mockReturnValue(true);
-  rerender({ shown: [row(30), row(10)] });
-  focus.mockReturnValue(false);
-  rerender({ shown: [row(40)] });
-  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
-  focus.mockReturnValue(true);
-  rerender({});
-  expect(account.markReactionActivitySeen).toHaveBeenCalledExactlyOnceWith(
-    "team",
-    30,
-    "10",
-  );
-  await waitFor(() => expect(result.current.seenThrough).toBe(30));
-  expect(result.current.hasNew).toBe(true);
-});
-
 test("only the latest compact tab choice is written when the initial membership arrives", async () => {
   const { account, result } = fixture();
   act(() => {
@@ -108,7 +63,7 @@ test.each(["resolve", "reject"])(
           if (outcome === "reject") throw new Error("storage");
         }
         stored = tab;
-        return { membership, compactTab: tab, seenThrough: 1, hasNew: true };
+        return { membership, compactTab: tab };
       },
     );
     await act(async () => {
@@ -135,9 +90,7 @@ test("a delayed activity read cannot reset a later compact tab choice", async ()
         pending = () =>
           resolve({
             membership: "0",
-            seenThrough: 1,
             compactTab: "mentions",
-            hasNew: true,
           });
       }),
   );
@@ -145,31 +98,17 @@ test("a delayed activity read cannot reset a later compact tab choice", async ()
   await act(async () => result.current.select("reactions"));
   await act(async () => pending());
   expect(result.current.compactTab).toBe("reactions");
-  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
 });
 
-test("a drawer hides later reactions without ending the visit", async () => {
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const { account, rerender, result } = fixture();
-  await waitFor(() => expect(result.current.ready).toBe(true));
-  rerender({ shown: [row(70)] });
-  rerender({ shown: [row(80)], covered: true });
-  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
-  rerender({});
-  expect(account.markReactionActivitySeen).toHaveBeenCalledExactlyOnceWith(
-    "team",
-    70,
-    "10",
-  );
-});
-
-test("a burst of account publications while the pane is closed needs only one trailing activity read", async () => {
+test("channel updates skip tab reads and catalog changes coalesce", async () => {
   const { account, result } = fixture();
   await waitFor(() => expect(result.current.ready).toBe(true));
   const read = account.readReactionActivity;
   const before = result.current;
   read.mockClear();
   const notify = account.subscribeToReactionActivity.mock.calls[0][0];
+  await act(async () => notify("channel"));
+  expect(read).not.toHaveBeenCalled();
   await act(async () => {
     for (let i = 0; i < 100; i++) notify();
   });

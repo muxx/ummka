@@ -1498,6 +1498,22 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[THREAD_TIME_CUT],
         objects: THREAD_TIME_OBJECTS,
     },
+    Migration {
+        statements: &[
+            "DROP INDEX history_post_by_version",
+            "DROP TRIGGER reset_reaction_view",
+            "ALTER TABLE history_reaction_view RENAME TO old_reaction_view",
+            COMPACT_TAB,
+            "INSERT INTO history_reaction_view(owner,team_id,compact_tab)
+             SELECT owner,team_id,compact_tab FROM old_reaction_view WHERE compact_tab='reactions'",
+            "DROP TABLE old_reaction_view",
+            RESET_REACTION_VIEW,
+            // Reclaim the two retired roots even when upgrading a signed-out database.
+            "PRAGMA incremental_vacuum(1)",
+            "PRAGMA incremental_vacuum(1)",
+        ],
+        objects: COMPACT_TAB_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1728,6 +1744,9 @@ const POSTS_V106: &str = include_str!("migrations/0106_posts_schema.sql");
 const WEBHOOK_AUTHOR_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V106, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_ROOT_INSERT, RECEIVED_ROOT_CHANGE, RECEIVED_ROOT_DELETE, RECEIVED_VISIBILITY, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS, REACTION_VIEW, RESET_REACTION_VIEW, REACTION_WORK, DELETED_EMOJI);
 const THREAD_TIME_CUT: &str = include_str!("migrations/0107_thread_time_cut.sql");
 const THREAD_TIME_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V106, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_ROOT_INSERT, RECEIVED_ROOT_CHANGE, RECEIVED_ROOT_DELETE, RECEIVED_VISIBILITY, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS, REACTION_VIEW, RESET_REACTION_VIEW, REACTION_WORK, DELETED_EMOJI, THREAD_TIME_CUT);
+
+const COMPACT_TAB: &str = include_str!("migrations/0108_compact_tab.sql");
+const COMPACT_TAB_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V106, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_ROOT_INSERT, RECEIVED_ROOT_CHANGE, RECEIVED_ROOT_DELETE, RECEIVED_VISIBILITY, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, COMPACT_TAB, RESET_REACTION_VIEW, REACTION_WORK, DELETED_EMOJI, THREAD_TIME_CUT);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =

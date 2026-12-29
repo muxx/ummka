@@ -1,30 +1,17 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { hasOpenScreenDialog, watchDialogs } from "../controls/open-dialog.ts";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
-import type { ReceivedPost } from "./reaction-list.ts";
 
 type Account = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
   | "readReactionActivity"
   | "subscribeToReactionActivity"
-  | "markReactionActivitySeen"
   | "setCompactActivityTab"
 >;
 type Activity = Awaited<ReturnType<Account["readReactionActivity"]>>;
 export type ActivityTab = Activity["compactTab"];
-const ignoreDialogs = () => () => {};
 const initial: Activity = {
   membership: "",
   compactTab: "mentions",
-  hasNew: false,
-  seenThrough: null,
 };
 
 // Native commands can reach SQLite out of order. Keep the queue across
@@ -58,12 +45,7 @@ function writeTab(
   return result;
 }
 
-export function useReactionActivity(
-  account: Account,
-  teamId: string,
-  shown: ReceivedPost[] | undefined,
-  covered = false,
-) {
+export function useReactionActivity(account: Account, teamId: string) {
   const [saved, setSaved] = useState(initial);
   const [ready, setReady] = useState(false);
   const order = useRef(0);
@@ -76,9 +58,7 @@ export function useReactionActivity(
           if (value)
             setSaved((previous) =>
               previous.membership === value.membership &&
-              previous.compactTab === value.compactTab &&
-              previous.seenThrough === value.seenThrough &&
-              previous.hasNew === value.hasNew
+              previous.compactTab === value.compactTab
                 ? previous
                 : value,
             );
@@ -115,7 +95,10 @@ export function useReactionActivity(
       reading = false;
     }
     void read();
-    const stop = account.subscribeToReactionActivity(() => void read());
+    // Only catalog changes can invalidate the saved team tab.
+    const stop = account.subscribeToReactionActivity((channelId) => {
+      if (!channelId) void read();
+    });
     return () => {
       closed = true;
       ++order.current;
@@ -123,59 +106,6 @@ export function useReactionActivity(
     };
   }, [account, teamId, observe]);
 
-  const presented = useRef<{ membership: string; through: number } | undefined>(
-    undefined,
-  );
-  const visible = shown !== undefined;
-  const dialogCoversList = useSyncExternalStore(
-    visible ? watchDialogs : ignoreDialogs,
-    hasOpenScreenDialog,
-  );
-  useEffect(() => {
-    if (covered || dialogCoversList || !shown?.length) return;
-    function record() {
-      if (document.visibilityState === "hidden" || !document.hasFocus()) return;
-      for (const item of shown ?? []) {
-        const previous = presented.current;
-        if (
-          previous?.membership !== item.membership ||
-          previous.through < item.receivedAt
-        )
-          presented.current = {
-            membership: item.membership,
-            through: item.receivedAt,
-          };
-      }
-    }
-    record();
-    window.addEventListener("focus", record);
-    document.addEventListener("visibilitychange", record);
-    return () => {
-      window.removeEventListener("focus", record);
-      document.removeEventListener("visibilitychange", record);
-    };
-  }, [shown, covered, dialogCoversList]);
-  useLayoutEffect(() => {
-    if (!visible) return;
-    return () => {
-      const snapshot = presented.current;
-      presented.current = undefined;
-      if (
-        snapshot &&
-        document.visibilityState !== "hidden" &&
-        document.hasFocus()
-      )
-        observe(
-          afterTabWrites(account, teamId, () =>
-            account.markReactionActivitySeen(
-              teamId,
-              snapshot.through,
-              snapshot.membership,
-            ),
-          ),
-        );
-    };
-  }, [visible, account, teamId, observe]);
   useLayoutEffect(() => {
     const tab = pendingTab.current;
     if (!tab || !saved.membership) return;

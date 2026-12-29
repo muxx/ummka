@@ -281,9 +281,7 @@ test.skipIf(!isAndroid).each(["channel", "navigation"])(
     const { account } = fixture();
     account.readReactionActivity.mockResolvedValue({
       membership: "0",
-      hasNew: false,
       compactTab: "reactions",
-      seenThrough: 50,
     });
     let finish!: () => void;
     account.readReceivedReactions.mockImplementationOnce(

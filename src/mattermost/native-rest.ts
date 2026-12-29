@@ -2366,22 +2366,12 @@ export async function openAccountRestConnection(
   function reactionActivity(
     teamId: string,
     operation:
-      | { kind: "read" | "capture" }
-      | { kind: "seen"; through: number; membership: string }
-      | {
-          kind: "initialize";
-          captured: number;
-          recovered: number;
-          membership: string;
-        }
+      | { kind: "read" }
       | { kind: "select"; tab: "mentions" | "reactions"; membership: string },
   ) {
     return readWhileOpen(() =>
       invoke<{
         membership: string;
-        baseline?: number;
-        seenThrough: number | null;
-        hasNew: boolean;
         compactTab: "mentions" | "reactions";
       }>("reaction_activity", { rid, teamId, operation }),
     );
@@ -4522,17 +4512,8 @@ export async function openAccountRestConnection(
           : null;
       }, signal);
     },
-    readReactionActivity: (teamId: string, capture = false) =>
-      reactionActivity(teamId, { kind: capture ? "capture" : "read" }),
-    initializeReactionActivity: (
-      teamId: string,
-      snapshot: { captured: number; recovered: number; membership: string },
-    ) => reactionActivity(teamId, { kind: "initialize", ...snapshot }),
-    markReactionActivitySeen: (
-      teamId: string,
-      through: number,
-      membership: string,
-    ) => reactionActivity(teamId, { kind: "seen", membership, through }),
+    readReactionActivity: (teamId: string) =>
+      reactionActivity(teamId, { kind: "read" }),
     setCompactActivityTab: (
       teamId: string,
       tab: "mentions" | "reactions",
@@ -4776,7 +4757,6 @@ export async function openAccountRestConnection(
           settings.server,
         );
         const channels = new Map<string, string>();
-        const sharedTeams = new Map<string, string[]>();
         const visits = new Map<string, { at: number; unread: boolean }>();
         const threads = new Map<string, ThreadHistoryAddress>();
         for (const team of roster.teams) {
@@ -4789,13 +4769,7 @@ export async function openAccountRestConnection(
           if (!sidebar) throw Error("Missing signed sidebar");
           for (const c of sidebar.data.channels) {
             if (c.deleteAt) continue;
-            const first = channels.get(c.id);
-            if (first) {
-              const teams = sharedTeams.get(c.id) ?? [first];
-              teams.push(team.id);
-              sharedTeams.set(c.id, teams);
-              continue;
-            }
+            if (channels.has(c.id)) continue;
             channels.set(c.id, team.id);
             if (c.lastViewedAt !== null)
               visits.set(c.id, {
@@ -4823,7 +4797,7 @@ export async function openAccountRestConnection(
             before = page.nextBefore ?? undefined;
           } while (before);
         }
-        return { collapsed, channels, sharedTeams, threads, visits };
+        return { collapsed, channels, threads, visits };
       },
       isMember: async (teamId, channelId, signal) =>
         (await api.readOwnChannelMembership(teamId, channelId, signal)) ===
@@ -4882,20 +4856,6 @@ export async function openAccountRestConnection(
           limit: 1,
         });
         return page?.posts[0]?.id;
-      },
-      async captureActivity(teamId) {
-        const { baseline, membership } = await api.readReactionActivity(
-          teamId,
-          true,
-        );
-        return baseline === undefined
-          ? undefined
-          : { captured: baseline, recovered: 0, membership };
-      },
-      async initializeActivity(teamId, snapshot) {
-        const saved = await api.initializeReactionActivity(teamId, snapshot);
-        historyChanges.activityChanged();
-        return saved.membership === snapshot.membership;
       },
       probeReaction({ channelId, postId, action }, signal, onPeer) {
         return backgroundPage(signal, () =>

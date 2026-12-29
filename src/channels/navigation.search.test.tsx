@@ -1939,9 +1939,7 @@ test("a system permalink supersedes a pending compact Reactions visit", async ()
   const { account } = fixture();
   account.readReactionActivity.mockResolvedValue({
     membership: "0",
-    hasNew: false,
     compactTab: "reactions",
-    seenThrough: 50,
   });
   let finish!: () => void;
   account.readReceivedReactions.mockImplementationOnce(
