@@ -112,18 +112,16 @@ if check_binary "$tools/device" IOSSIMULATOR || check_binary "$app/Ummka" IOS; t
 fi
 
 # Check the same Rust features as the packaged library. Keep existing diagnostics
-# visible until the iOS session and file adapters start using those modules.
+# visible until the iOS file adapters start using those modules.
 IPHONEOS_DEPLOYMENT_TARGET=18.0 cargo clippy --locked --manifest-path src-tauri/Cargo.toml \
     --lib --features tauri/custom-protocol --target "$target" --message-format=json \
     -- -D clippy::all > "$tools/clippy.jsonl" || {
     jq -r 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered' "$tools/clippy.jsonl" >&2
     exit 1
 }
-# The entire schema is unreachable until the Keychain adapter opens history.
-# Schema constants change independently and are checked by the other platforms.
 jq -r 'select(.reason == "compiler-message" and .message.level == "warning") |
     .message | [.spans[0].file_name, .code.code, .message] | join(" ")' "$tools/clippy.jsonl" |
-    sed '/^src\/history\/schema.rs dead_code constant /d' | sort > "$tools/warnings"
+    sort > "$tools/warnings"
 diff -u scripts/ios-warnings.txt "$tools/warnings"
 
 xcrun --sdk iphonesimulator clang --analyze -target arm64-apple-ios18.0-simulator \

@@ -4,7 +4,13 @@ use std::fmt;
 
 #[cfg(target_os = "android")]
 pub mod android;
-#[cfg(any(test, target_os = "macos", target_os = "android", target_os = "linux"))]
+#[cfg(any(
+    test,
+    target_os = "macos",
+    target_os = "android",
+    target_os = "linux",
+    target_os = "ios"
+))]
 mod files;
 #[cfg(any(test, target_os = "ios"))]
 pub mod ios;
@@ -126,6 +132,11 @@ pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, Cred
     Ok(Box::new(mac_store(id)?))
 }
 
+#[cfg(target_os = "ios")]
+pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
+    Ok(Box::new(ios::Keychain::new(id)?))
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
     Ok(Box::new(android::AndroidCredentialStore::for_app()?))
@@ -136,7 +147,12 @@ pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, Cred
     Ok(Box::new(linux::LinuxCredentialStore::for_user(id)?))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "linux",
+    target_os = "ios"
+)))]
 pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
     Err(CredentialError::StorageUnavailable)
 }
@@ -335,8 +351,19 @@ impl LoginHistory {
     }
 }
 
+pub type AccessCheck = std::sync::Arc<dyn Fn() -> Result<(), CredentialError> + Send + Sync>;
+
 /// Native, per-account credential storage. Call these blocking operations off the UI thread.
 pub trait CredentialStore {
+    /// A fast blocking check for stores where access can expire while a session is open.
+    fn access_check(
+        &self,
+        _account: &Account,
+        _generation: Option<[u8; 16]>,
+    ) -> Option<AccessCheck> {
+        None
+    }
+
     /// Atomically refuse a different user at the same installation, or persist this login. Return the local history generation when bound.
     fn save(
         &self,
@@ -367,6 +394,24 @@ pub trait CredentialStore {
         account: &Account,
         expected: &SessionToken,
     ) -> Result<Removal, CredentialError>;
+    /// Stop dispatch when this login loses ownership. Stores that revoke
+    /// ownership before cleanup completes may retire the session earlier.
+    fn remove_session(
+        &self,
+        account: &Account,
+        expected: Option<&SessionToken>,
+        retire: &mut dyn FnMut(),
+    ) -> Result<Removal, CredentialError> {
+        let result = match expected {
+            Some(token) => self.remove_matching(account, token)?,
+            None => {
+                self.remove(account)?;
+                Removal::Removed
+            }
+        };
+        retire();
+        Ok(result)
+    }
     /// Whether a retired connection still has local data to sign out of on this device.
     fn has_retired_cleanup(
         &self,

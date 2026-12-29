@@ -113,6 +113,7 @@ pub(crate) struct AccountSession {
     representation_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     account: Account,
     history_generation: Option<[u8; 16]>,
+    access: Option<crate::credentials::AccessCheck>,
     token: RwLock<Option<SessionToken>>,
     end: CancellationToken,
 }
@@ -144,6 +145,19 @@ impl AccountSession {
         self.end.child_token()
     }
 
+    async fn check_access(&self) -> Result<(), TransportError> {
+        if let Some(check) = self.access.clone() {
+            tokio::select! {
+                biased;
+                _ = self.end.cancelled() => return Err(TransportError::SessionUnavailable),
+                result = tauri::async_runtime::spawn_blocking(move || check()) => {
+                    result.map_err(|_| CredentialError::StorageUnavailable)??;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn dispatch<T, F>(
         &self,
         send: impl FnOnce(SessionToken) -> F,
@@ -151,6 +165,7 @@ impl AccountSession {
     where
         F: Future<Output = Result<T, TransportError>>,
     {
+        self.check_access().await?;
         let guard = self.token.read().await;
         let token = guard.as_ref().ok_or(TransportError::SessionUnavailable)?;
         // Retirement cancels the exchange and waits for this read guard before returning.
@@ -163,7 +178,7 @@ impl AccountSession {
 }
 
 /// Native state for one application. Each installation serializes lifecycle changes and restoration.
-/// Requests on an active account use only that session's in-memory generation.
+/// Active requests keep the login generation and honor the platform access check.
 #[derive(Clone)]
 pub struct AccountSessions(Arc<SessionState>);
 
@@ -210,8 +225,9 @@ impl SessionState {
 }
 
 impl AccountSession {
-    fn new(account: Account, token: SessionToken) -> Arc<Self> {
+    fn new(account: Account, token: SessionToken, store: &dyn CredentialStore) -> Arc<Self> {
         Arc::new(Self {
+            access: store.access_check(&account, token.history_generation),
             account,
             profile_writes: Default::default(),
             emoji: Default::default(),
@@ -284,7 +300,7 @@ impl AccountSessions {
         self.change(account.installation().to_owned(), move |state| {
             let store = (state.open_store)()?;
             token.history_generation = store.persist(&account, &token, history)?;
-            let next = AccountSession::new(account.clone(), token);
+            let next = AccountSession::new(account.clone(), token, store.as_ref());
             state.replace(account, Some(next));
             Ok(())
         })
@@ -325,8 +341,8 @@ impl AccountSessions {
     pub async fn forget(&self, base: &str, user_id: &str) -> Result<(), TransportError> {
         let account = Account::new(base, user_id)?;
         self.change(account.installation().to_owned(), move |state| {
-            (state.open_store)()?.remove(&account)?;
-            state.replace(account, None);
+            (state.open_store)()?
+                .remove_session(&account, None, &mut || state.replace(account.clone(), None))?;
             Ok(())
         })
         .await
@@ -340,7 +356,9 @@ impl AccountSessions {
             return Ok(false);
         };
         self.change(session.account.installation().to_owned(), move |state| {
-            if state.active(&session.account).is_some() {
+            if let Some(active) = state.active(&session.account)
+                && active.history_generation != Some(generation)
+            {
                 return Ok(false);
             }
             Ok((state.open_store)()?.has_retired_cleanup(&session.account, generation)?)
@@ -354,24 +372,31 @@ impl AccountSessions {
     ) -> Result<Removal, TransportError> {
         self.change(session.account.installation().to_owned(), move |state| {
             let account = &session.account;
-            let active = state.active(account);
-            if active.is_none()
-                && let Some(generation) = session.history_generation
-            {
-                // A failed history open may already have cleared this connection's bearer token.
+            let Some(active) = state.active(account) else {
+                let Some(generation) = session.history_generation else {
+                    return Ok(Removal::Superseded);
+                };
                 return Ok((state.open_store)()?.remove_retired(account, generation)?);
-            }
-            if !active.is_some_and(|current| Arc::ptr_eq(&current, &session)) {
+            };
+            // A retry can follow a failed SQLite commit and a fresh in-memory
+            // restore of that exact login. A new sign-in rotates the generation.
+            if !Arc::ptr_eq(&active, &session)
+                && (session.history_generation.is_none()
+                    || session.history_generation != active.history_generation)
+            {
                 return Ok(Removal::Superseded);
             }
-            let result = {
-                let guard = session.token.blocking_read();
-                let token = guard.as_ref().ok_or(TransportError::SessionUnavailable)?;
-                (state.open_store)()?.remove_matching(account, token)?
-            };
-            // A different process may have replaced the durable entry. Retire only our stale copy.
-            state.replace(account.clone(), None);
-            Ok(result)
+            // Drop the read guard before the store can retire and drain the session.
+            let token = active
+                .token
+                .blocking_read()
+                .clone()
+                .ok_or(TransportError::SessionUnavailable)?;
+            Ok(
+                (state.open_store)()?.remove_session(account, Some(&token), &mut || {
+                    state.replace(account.clone(), None)
+                })?,
+            )
         })
         .await
     }
@@ -402,16 +427,21 @@ impl AccountSessions {
     ) -> Result<Arc<AccountSession>, TransportError> {
         let account = Account::new(base, user_id)?;
         if let Some(session) = self.0.active(&account) {
+            session.check_access().await?;
             return Ok(session);
         }
         self.change(account.installation().to_owned(), move |state| {
             if let Some(session) = state.active(&account) {
+                if let Some(check) = &session.access {
+                    check()?;
+                }
                 return Ok(session);
             }
-            let token = (state.open_store)()?
+            let store = (state.open_store)()?;
+            let token = store
                 .read(&account)?
                 .ok_or(TransportError::SessionUnavailable)?;
-            let session = AccountSession::new(account.clone(), token);
+            let session = AccountSession::new(account.clone(), token, store.as_ref());
             state.replace(account, Some(session.clone()));
             Ok(session)
         })

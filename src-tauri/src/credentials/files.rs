@@ -4,6 +4,7 @@ use crate::history::{HistoryDatabase, originals::OriginalLocations};
 use crate::sessions::Account;
 use std::path::Path;
 
+#[cfg(any(test, not(target_os = "ios")))]
 pub(super) fn prepare_login(
     root: &Path,
     cache: &Path,

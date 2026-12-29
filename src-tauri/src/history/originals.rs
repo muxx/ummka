@@ -38,6 +38,7 @@ impl OriginalLocations {
     }
 
     // Call only with the platform credential writer held, after retiring the previous HistoryOwner.
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(crate) fn retire(&self) -> io::Result<()> {
         remove_directory(&self.cache.join("pending"))?;
         remove_directory(&self.locks)
@@ -45,7 +46,7 @@ impl OriginalLocations {
 
     // The SQLite writer excludes new reservations throughout this scan. Drop removes the
     // partial before its lock. Preserve live transfers until the new generation commits.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(test, target_os = "linux", target_os = "ios"))]
     pub(crate) fn retire_abandoned(&self) -> io::Result<()> {
         for directory in [self.cache.join("pending"), self.locks.clone()] {
             let entries = match fs::read_dir(&directory) {
