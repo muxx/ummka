@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { isAndroid } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 
 // Keep the visible page and its opener while a retained channel awaits SQLite.
@@ -166,7 +166,7 @@ export function useChannelSelection(
     const isCurrent = captureChoice();
     const deferredSwitch =
       (keepCollection && drawerOpener) ||
-      (isAndroid && compact && outcome && channelId !== id)
+      (isMobile && compact && outcome && channelId !== id)
         ? {
             from: visibleMobilePage,
             choice: leaveSource

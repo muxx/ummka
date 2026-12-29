@@ -58,6 +58,17 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
     let Ok(stage) = std::env::var(STAGE) else {
         return;
     };
+    if stage == "password-method" {
+        // Read the same value as the channel header from the installed WebView.
+        // The driver knows which simulator it created, independently of UIKit.
+        view.eval_with_callback("[window.__UMMKA_IPAD__ === true]", |value| {
+            if let Ok([pad]) = serde_json::from_str::<[bool; 1]>(&value) {
+                report(if pad { "ipad" } else { "iphone" }, true);
+            }
+        })
+        .unwrap();
+        return;
+    }
     if !matches!(
         stage.as_str(),
         "browser" | "password" | "password-login" | "password-switch"

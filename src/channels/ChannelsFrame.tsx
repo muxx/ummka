@@ -17,6 +17,7 @@ import {
 } from "../appearance/android-screen-motion.ts";
 import {
   isAndroid,
+  isIPad,
   isMobile,
   targetPlatform,
   usesMacOSOverlay,
@@ -765,12 +766,18 @@ export function ChannelsFrame({
         </button>
       );
   const spelling = useDeviceSpelling();
+  const pad = isIPad();
+  const phone = isMobile && !pad;
+  // Keep the opener mounted under the drawer so dismissal restores focus.
+  const replaceList =
+    globalBack && ((phone && !drawerOpen) || conversationBack);
   return (
     <div
       ref={root}
       className="channels-frame"
       spellCheck={isMobile ? undefined : (spelling ?? undefined)}
       data-android={isAndroid || undefined}
+      data-ipad={pad || undefined}
       data-mobile={isMobile || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
@@ -811,7 +818,7 @@ export function ChannelsFrame({
               height="22"
             />
           )}
-          {isAndroid && (
+          {phone && (
             <button
               ref={bearRef}
               type="button"
@@ -1017,7 +1024,7 @@ export function ChannelsFrame({
                 data-inbox={inboxPlaceholder ? "" : undefined}
               >
                 {compact && visiblePage === "conversation" && globalBack}
-                {!(globalBack && (isMobile || conversationBack)) && (
+                {!replaceList && (
                   <button
                     type="button"
                     className="channels-mobile-back channels-icon-action"

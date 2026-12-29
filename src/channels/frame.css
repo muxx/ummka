@@ -673,6 +673,10 @@
   display: none;
 }
 @container (width <= 740px) {
+  /* Leave room for the iPad window controls when the sidebar is collapsed. */
+  .channels-frame[data-ipad] .channels-bar {
+    --bar-inset: max(84px, env(safe-area-inset-left));
+  }
   .channels-bar-brand:has(.channels-bear-menu) {
     position: relative;
   }
@@ -697,10 +701,24 @@
   .channels-bear-menu:active {
     background: rgb(255 255 255 / 20%);
   }
+  .channels-frame[data-mobile]:not([data-android]) .channels-bear-menu {
+    width: 44px;
+  }
+  .channels-frame[data-mobile]:not([data-android])
+    .channels-bar-brand:has(.channels-bear-menu) {
+    margin-inline-end: 9px;
+  }
   .channels-frame[data-android] .channels-panes {
     overflow-x: clip;
   }
   .channels-panes[data-drawer-open] > :not(.channels-sidebar) {
+    display: none;
+  }
+}
+
+/* The decorative mark must not crowd the search and mentions targets. */
+@container (width < 360px) {
+  .channels-frame[data-ipad] .channels-bar-brand {
     display: none;
   }
 }

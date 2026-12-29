@@ -19,7 +19,7 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import * as androidMotion from "../appearance/android-screen-motion.ts";
-import { isAndroid, isMobile } from "../build-platform.ts";
+import { isAndroid, isMobile, targetPlatform } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
 import { listInstallations } from "../mattermost/installation-registry.ts";
@@ -368,7 +368,80 @@ test.skipIf(!isAndroid)(
   },
 );
 
-test.skipIf(!isAndroid)(
+test.skipIf(targetPlatform !== "ios").each([false, true])(
+  "the channel list covers the draft without consuming a visit (iPad %s)",
+  async (pad) => {
+    const resize = resizeWorkspace(740);
+    if (pad) vi.stubGlobal("__UMMKA_IPAD__", true);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    fixture();
+    const list = { name: "Channels" };
+    const opener = await screen.findByRole("button", list);
+    const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    fireEvent.change(draft, { target: { value: "Not sent" } });
+    const keyboard = userEvent.setup();
+    opener.focus();
+    await keyboard.keyboard("{Enter}");
+    const close = screen.getByRole("button", { name: "Close channels" });
+    expect(document.activeElement).toBe(close);
+    await keyboard.keyboard("{Enter}");
+    expect(document.activeElement).toBe(opener);
+    expect(draft.value).toBe("Not sent");
+
+    const menu = { name: "Open channels" };
+    expect(Boolean(screen.queryByRole("button", menu))).toBe(!pad);
+    fireEvent.click(pad ? opener : screen.getByRole("button", menu));
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    const channel = within(await screen.findByRole("main", { name: "Design" }));
+    await channel.findByRole("button", { name: /^Back/ });
+    expect(Boolean(channel.queryByRole("button", list))).toBe(pad);
+    const open = screen.getByRole("button", pad ? list : menu);
+    fireEvent.click(open);
+    fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
+    expect(document.activeElement).toBe(open);
+    fireEvent.click(channel.getByRole("button", { name: /^Back/ }));
+    await screen.findByRole("main", { name: "Home" });
+    resize(741);
+    expect(screen.queryByRole("button", { name: "Close channels" })).toBeNull();
+  },
+);
+
+test.skipIf(!isMobile)(
+  "the drawer covers a reply without leaving its search result",
+  async () => {
+    resizeWorkspace(390);
+    fixture({ collapsed: true });
+    const results = await search();
+    fireEvent.click(
+      await results.findByRole("button", { name: "Search reply snippet" }),
+    );
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const draft = await within(thread).findByRole<HTMLTextAreaElement>(
+      "textbox",
+      {
+        name: "Reply in thread…",
+      },
+    );
+    fireEvent.change(draft, { target: { value: "Work in progress" } });
+    const bear = screen.getByRole("button", { name: "Open channels" });
+    fireEvent.click(bear);
+    const close = screen.getByRole("button", { name: "Close channels" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.click(close);
+    expect(document.activeElement).toBe(bear);
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("Work in progress");
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+    await screen.findByRole("button", { name: "Search reply snippet" });
+  },
+);
+
+test.skipIf(!isMobile)(
   "search submission reveals the results from the drawer and cancellation keeps the drawer open",
   async () => {
     fixture();

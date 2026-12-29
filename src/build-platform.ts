@@ -4,6 +4,9 @@ export const targetPlatform: string = import.meta.env.UMMKA_PLATFORM;
 export const isDesktop = ["darwin", "windows", "linux"].includes(
   targetPlatform,
 );
+export function isIPad() {
+  return targetPlatform === "ios" && "__UMMKA_IPAD__" in window;
+}
 export const isAndroid = targetPlatform === "android";
 export const isMobile = isAndroid || targetPlatform === "ios";
 export const hasDocumentPicker =
