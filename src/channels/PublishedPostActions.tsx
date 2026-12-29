@@ -382,6 +382,7 @@ function ActionDialog({
   const title = useId();
   const { message, cards, attachments } = post;
   const messageText = post.messageSource || message;
+  const hasCopyText = Boolean(messageText) && post.type !== "burn_on_read";
   const showExcerpt = Boolean(postTime);
   const preview = useMemo(
     () => (showExcerpt ? publishedPostPreview({ message, cards }) : undefined),
@@ -464,12 +465,12 @@ function ActionDialog({
   }, [anchor, deleteScrollTop, ownsRoute]);
   useLayoutEffect(() => {
     if (
-      !scope.allowed &&
+      (!scope.allowed || !hasCopyText) &&
       (document.activeElement === document.body ||
         document.activeElement === dialog.current)
     )
       (action.current ?? saveAction.current)?.focus({ preventScroll: true });
-  }, [scope.allowed]);
+  }, [scope.allowed, hasCopyText]);
   useLayoutEffect(() => {
     if (
       waitingForBookmark.current &&
@@ -721,7 +722,7 @@ function ActionDialog({
                 {text.markUnread}
               </button>
             )}
-          {scope.allowed && messageText && post.type !== "burn_on_read" && (
+          {scope.allowed && hasCopyText && (
             <button type="button" onClick={() => void copy("text")}>
               <CopyMark size={18} status="ready" />
               {text.copyText.label}

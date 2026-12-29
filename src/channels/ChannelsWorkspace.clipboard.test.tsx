@@ -27,6 +27,7 @@ import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { fixtureClipboard } from "./workspace-dom.test-utils.ts";
 import {
   general,
+  localRoot,
   reply,
   root,
   secondRoot,
@@ -160,6 +161,68 @@ test("offers copying a link for a publication without text", async () => {
   expect(menu.getByRole("button", { name: "Copy link" })).toBeTruthy();
   expect(menu.queryByRole("button", { name: "Copy text" })).toBeNull();
 });
+
+test.each([
+  ["Copy text", "Reply in thread"],
+  ["Copy link", "Copy link"],
+])(
+  "keeps menu focus when a live edit clears the caption with %s focused",
+  async (focused, fallback) => {
+    const file = "f".repeat(26);
+    const attachments = {
+      fileIds: [file],
+      files: [{ id: file, name: "Report.pdf" }],
+    };
+    const account = mount(true, true, {
+      contents: { message: root.message, attachments },
+    });
+    const origin = await rowActions(root.message);
+    const timeline = origin.closest(".timeline-scroll");
+    if (!timeline) throw Error("Missing channel timeline");
+    Object.defineProperty(timeline, "clientHeight", { value: 600 });
+    fireEvent.click(origin);
+    const dialog = screen.getByRole("dialog", { name: "Message actions" });
+    const menu = within(dialog);
+    menu.getByRole("button", { name: focused }).focus();
+    const edited = {
+      ...localRoot(),
+      attachments,
+      message: "",
+      editAt: 300,
+      updateAt: 300,
+    };
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing saved channel window");
+    account.readChannelWindow.mockImplementation(async (query) => {
+      const page = await read(query);
+      return (
+        page && {
+          ...page,
+          posts: page.posts.map((post) =>
+            post.id === edited.id ? edited : post,
+          ),
+        }
+      );
+    });
+    act(() =>
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [{ ...edited, kind: "save" }],
+      ),
+    );
+
+    await waitFor(() =>
+      expect(menu.queryByRole("button", { name: "Copy text" })).toBeNull(),
+    );
+    expect(screen.getByRole("dialog", { name: "Message actions" })).toBe(
+      dialog,
+    );
+    expect(document.activeElement).toBe(
+      menu.getByRole("button", { name: fallback }),
+    );
+  },
+);
 
 test.runIf(isAndroid).each([
   ["Copy link", "Couldn’t copy the link."],
