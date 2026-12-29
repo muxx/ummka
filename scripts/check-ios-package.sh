@@ -36,8 +36,29 @@ ditto src-tauri/icons/ios/AppIcon.appiconset "$project/Assets.xcassets/AppIcon.a
 xcrun --sdk iphonesimulator clang --analyze -target arm64-apple-ios18.0-simulator \
     -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text -Wall -Wextra -Werror "$project/main.m"
 
-npm run tauri -- ios build --ci --target aarch64-sim --no-sign -- --locked
 app="$project/build/arm64-sim/Ummka.app"
+npm run tauri -- ios build --ci --target aarch64-sim --no-sign -- --locked
+
+# The Tauri CLI rewrites its Xcode project and always builds into gen/apple.
+# Give the probe a separate source root even if it fails midway through linking.
+(
+    export CARGO_TARGET_DIR
+    CARGO_TARGET_DIR=$(cargo metadata --locked --format-version 1 --no-deps --manifest-path src-tauri/Cargo.toml | jq -er .target_directory)
+    mkdir -p "$tools/probe/$project"
+    ln -s "$PWD"/{node_modules,dist,contracts,scripts,vendor} "$tools/probe/"
+    cp package.json rust-toolchain.toml "$tools/probe/"
+    cp -R src-tauri/{Cargo.toml,Cargo.lock,build.rs,src,capabilities,linux,native,icons,*.json} "$tools/probe/src-tauri/"
+    cp -R "$project"/{*.m,*.yml,keychain-check.plist,Assets.xcassets} "$tools/probe/$project/"
+    cd "$tools/probe"
+    "$tools/xcodegen/bin/xcodegen" generate --spec "$project/keychain-check.yml"
+    npm run tauri -- ios build --ci --target aarch64-sim --no-sign --features ios-keychain-check \
+        --config '{"identifier":"io.github.muxx.ummka.dev.keychain","build":{"beforeBuildCommand":""}}' -- --locked
+    test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.github.muxx.ummka.dev.keychain
+    grep -aFq '<key>application-identifier</key>' "$app/Ummka"
+    grep -aFq '<string>io.github.muxx.ummka.dev.keychain</string>' "$app/Ummka"
+    grep -aFq UMMKA_IOS_KEYCHAIN_CHECK "$app/Ummka"
+    mv "$app" "$tools/Keychain.app"
+)
 
 check_manifest() {
     plutil -convert json -o - "$1" | jq -e --arg platform "$2" --arg version "$(node -p "require('./package.json').version")" '
@@ -63,6 +84,10 @@ check_bundle() {
     local bundle=$1 platform=$2 macho=$3 entry
     check_manifest "$bundle/Info.plist" "$platform" || { echo "Invalid $platform bundle metadata" >&2; exit 1; }
     check_binary "$bundle/Ummka" "$macho" || { echo "Expected an ARM64 $macho binary" >&2; exit 1; }
+    if grep -aFq UMMKA_IOS_KEYCHAIN_CHECK "$bundle/Ummka"; then
+        echo "Unexpected Keychain test entry point in $bundle" >&2
+        exit 1
+    fi
     test -s "$bundle/Assets.car"
     test ! -e "$bundle/embedded.mobileprovision"
     # Tauri embeds the web assets in the executable under their hashed paths.

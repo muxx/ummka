@@ -6,6 +6,8 @@ use std::fmt;
 pub mod android;
 #[cfg(any(test, target_os = "macos", target_os = "android", target_os = "linux"))]
 mod files;
+#[cfg(any(test, target_os = "ios"))]
+pub mod ios;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

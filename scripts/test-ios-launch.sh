@@ -14,6 +14,18 @@ if [[ $# == 2 ]]; then
                     {"identifier":"com.apple.CoreSimulator.SimDeviceType.iPad-A16"}]}]}' ;;
             "simctl create") echo "new-$4" ;;
             "simctl bootstatus"|"simctl install"|"simctl shutdown") [[ $3 == new-* ]] ;;
+            "simctl get_app_container")
+                mkdir -p "$PWD/$3/tmp"
+                echo "$PWD/$3" ;;
+            "simctl launch")
+                phase=$SIMCTL_CHILD_UMMKA_IOS_KEYCHAIN_CHECK
+                echo "$phase $3" >> events
+                if [[ $scenario == denied && $phase == restore ]]; then
+                    echo failed > "$3/tmp/keychain-$phase"
+                else
+                    echo passed > "$3/tmp/keychain-$phase"
+                fi ;;
+            "simctl terminate") echo "stop $3" >> events ;;
             "simctl io") echo "capture $3" >> events ;;
             "simctl delete") echo "delete $3" >> events ;;
             "xcresulttool get")
@@ -44,6 +56,7 @@ pad=new-com.apple.CoreSimulator.SimDeviceType.iPad-A16
 verify() {
     local status=0
     : >"$work/events"
+    rm -f "$work"/new-*/tmp/keychain-*
     bash "$0" "$1" "$work" >"$work/log" 2>&1 || status=$?
     if [[ $status != "$2" ]] || ! diff -u <(printf '%s\n' "${@:3}") "$work/events"; then
         cat "$work/log" >&2
@@ -51,7 +64,10 @@ verify() {
         exit 1
     fi
 }
-verify passed 0 "delete $phone" "delete $pad"
+phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "delete $phone")
+pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "delete $pad")
+verify passed 0 "${phone_ok[@]}" "${pad_ok[@]}"
+verify denied 1 "save $phone" "stop $phone" "restore $phone" "capture $phone" "delete $phone"
 verify empty 1 "capture $phone" "delete $phone"
 verify skipped 1 "capture $phone" "delete $phone"
-verify failed 65 "delete $phone" "capture $pad" "delete $pad"
+verify failed 65 "${phone_ok[@]}" "capture $pad" "delete $pad"

@@ -157,12 +157,14 @@ rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 make check-ios-package
 ```
 
-The package check verifies the XcodeGen 2.49.1 download and generates the project from `src-tauri/gen/apple/project.yml`. Edit this specification instead of the generated Xcode files. It builds the UI test runner and checks both outputs from the locked Tauri CLI without launching the app.
+The package check verifies the XcodeGen 2.49.1 download and generates the project from `src-tauri/gen/apple/project.yml`. Edit this specification instead of the generated Xcode files. It builds the UI test runner and checks the packages from the locked Tauri CLI without launching the app.
 
 - `src-tauri/gen/apple/build/arm64-sim/Ummka.app` runs in the simulator.
 - `src-tauri/gen/apple/build/ummka_iOS.xcarchive` contains an unsigned ARM64 app for physical devices. The check needs no Apple account or signing credentials and does not export an IPA.
 
-Use `make check-ios-package` for local validation. Run `make check-ios` on Codemagic. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form. On failure it tries to save the simulator screen under `artifacts/ios-launch/` before deleting the temporary device.
+Use `make check-ios-package` for local validation. Run `make check-ios` on Codemagic. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form.
+
+On each simulator the check also installs a separate ad hoc app with its own bundle identifier. One process saves synthetic logins to the iOS Keychain. A second process checks the owner, replacement, stale sign-out, deletion and isolation by profile and installation. The probe requires the simulator-only `ios-keychain-check` feature. The package check rejects the probe in the regular simulator app and device archive. On failure it tries to save the simulator screen under `artifacts/ios-launch/` before deleting the temporary device.
 
 **Android ARM64.** Install Temurin 17.0.21.1+2 and the Android SDK command-line tools. Set `ANDROID_HOME` to your SDK and `JAVA_HOME` to this JDK for the build. Install the SDK packages and the Rust target before building the APK.
 
