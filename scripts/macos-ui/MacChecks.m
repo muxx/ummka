@@ -13,7 +13,10 @@ static void drag(XCUICoordinate *start, CGFloat dx, CGFloat dy) {
 
 static void resize(XCUIElement *window, CGSize target) {
     CGSize size = window.frame.size;
-    drag(point(window, size.width - 1, size.height - 1), target.width - size.width, target.height - size.height);
+    // AppKit sometimes treats a diagonal corner drag as a single-edge resize.
+    drag(point(window, size.width - 1, size.height / 2), target.width - size.width, 0);
+    size = window.frame.size;
+    drag(point(window, size.width / 2, size.height - 1), 0, target.height - size.height);
 }
 
 static CGPoint cursor(void) {
@@ -215,7 +218,7 @@ static CGPoint cursor(void) {
         CGRect frame = window.frame;
         if ([action isEqualToString:@"compact"]) {
             XCTAssertGreaterThan(frame.size.width, 680);
-            drag(point(window, frame.size.width - 1, frame.size.height / 2), 680 - frame.size.width, 0);
+            resize(window, CGSizeMake(680, frame.size.height));
         }
         if ([action isEqualToString:@"park"]) [point(window, center.x - 24, center.y) hover];
         BOOL restore = [action isEqualToString:@"restore"];
