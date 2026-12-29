@@ -731,3 +731,49 @@ test.each(["online", "offline", "left", "unpublished"] as const)(
     expect(account.readPostDestination).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each(["removed", "missing", "storage"] as const)(
+  "a sidebar changes during the team write (%s)",
+  async (change) => {
+    const { account, back } = await follow(true);
+    const select = account.selectJoinedTeam.getMockImplementation();
+    const sidebar = await account.readTeamSidebar(winter);
+    if (!sidebar || !select) throw new Error("Missing team fixture");
+    account.selectJoinedTeam.mockImplementationOnce(async (team) => {
+      const accepted = await select(team);
+      if (change === "storage")
+        account.readTeamSidebar.mockRejectedValueOnce(Error("Read failed"));
+      else
+        account.readTeamSidebar.mockResolvedValueOnce(
+          change === "missing"
+            ? null
+            : {
+                ...sidebar,
+                selectedChannel: null,
+                data: {
+                  ...sidebar.data,
+                  channels: sidebar.data.channels.filter((c) => c.id !== home),
+                },
+              },
+        );
+      return accepted;
+    });
+    network(false);
+    fireEvent.click(back);
+    const lost = change === "removed";
+    await screen.findByText(lost ? "Message unavailable" : "Couldn’t go back");
+    expect(observedReadingHistory().hasPrevious()).toBe(!lost);
+    expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+    expect(account.replaceSidebarSelection).toHaveBeenCalledWith(
+      winter,
+      expect.any(String),
+      expect.anything(),
+      "restorePrevious",
+    );
+    expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+    if (!lost) {
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      await landed();
+    }
+  },
+);

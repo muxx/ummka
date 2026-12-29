@@ -79,6 +79,7 @@ import {
 } from "./use-account-display-timezone.ts";
 import {
   type MessageNavigation,
+  type MessageSelection,
   useMessageNavigation,
 } from "./use-message-navigation";
 import "./connect.css";
@@ -172,13 +173,11 @@ type Notice = Issue | Problem | null;
 type TeamChoiceRequest =
   | { kind: "workspace"; onAccepted: () => void }
   | { kind: "first"; onAccepted: () => void }
-  | {
+  | (MessageSelection & {
       kind: "message";
       signal: AbortSignal;
       onAccepted: () => void;
-      channelId: string | null;
-      fromTeam?: string;
-    };
+    });
 function issueOf(notice: Notice) {
   return typeof notice === "object" ? (notice?.issue ?? null) : notice;
 }
@@ -696,6 +695,7 @@ function AccountWindow({
           ? await current.selectSidebarChannel(team.id, message.channelId)
           : null;
         if (message?.channelId && !receipt) return false;
+        let written = false;
         let accepted = false;
         try {
           await prepareSavedAuthors(
@@ -704,35 +704,41 @@ function AccountWindow({
             signal ?? current.lifetime,
           );
           if (connection.current !== current || signal?.aborted) return false;
-          accepted =
+          written =
             selected?.selectedTeam === team.id ||
             (await (first
               ? atDirectoryStep("select", () =>
                   current.selectJoinedTeam(team.id),
                 )
               : current.selectJoinedTeam(team.id)));
-          if (connection.current !== current) return false;
-          if (signal?.aborted) {
-            // The SQLite write can finish after a saved transition has been left.
-            // Restore its prior selection before a newer queued action starts.
-            if (accepted && message?.fromTeam && message.fromTeam !== team.id) {
-              if (!(await current.selectJoinedTeam(message.fromTeam)))
-                await read(current);
-            }
+          if (connection.current !== current || signal?.aborted) return false;
+          if (written && message?.verify && !(await message.verify()))
             return false;
-          }
+          if (connection.current !== current || signal?.aborted) return false;
+          accepted = written;
         } finally {
-          if (
-            receipt &&
-            current === connection.current &&
-            (!accepted || signal?.aborted)
-          )
-            await current.replaceSidebarSelection(
-              team.id,
-              receipt.version,
-              receipt.previous,
-              "restorePrevious",
-            );
+          // A cancelled or rejected transition owns both writes until the
+          // queue advances. Roll them back even if verification threw.
+          if (!accepted && current === connection.current) {
+            try {
+              if (
+                written &&
+                message?.fromTeam &&
+                message.fromTeam !== team.id
+              ) {
+                if (!(await current.selectJoinedTeam(message.fromTeam)))
+                  await read(current);
+              }
+            } finally {
+              if (receipt && current === connection.current)
+                await current.replaceSidebarSelection(
+                  team.id,
+                  receipt.version,
+                  receipt.previous,
+                  "restorePrevious",
+                );
+            }
+          }
         }
         if (accepted) {
           // Resolve the previous navigation before the next queued write can run.

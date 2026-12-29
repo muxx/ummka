@@ -91,7 +91,8 @@ type SavedCollectionReturn = {
   place?: Omit<SavedCollectionOrigin, "teamId" | "teamName"> & { id: string };
   unavailableChannel?: string;
 };
-type Selection = {
+export type MessageSelection = {
+  verify?: () => Promise<boolean>;
   channelId: string | null;
   fromTeam?: string;
 };
@@ -267,7 +268,7 @@ export function useMessageNavigation(
     team: JoinedTeam,
     signal: AbortSignal,
     commit: () => void,
-    selection: Selection,
+    selection: MessageSelection,
   ) => Promise<boolean>,
 ) {
   const [position, setPosition] = useState<Position | null>(null);
@@ -1209,6 +1210,30 @@ export function useMessageNavigation(
           return;
         }
       }
+      // Selecting the sidebar and the team are separate writes. A newer
+      // sidebar can withdraw access between them without a history event.
+      let refused = false;
+      let acceptedSidebar = sidebar;
+      const verify =
+        channel && team.id !== fromTeam
+          ? async () => {
+              const access = await readVisitSidebar(
+                connection,
+                {
+                  teamId: team.id,
+                  channelId: origin.channelId,
+                  userId: channel.userId,
+                },
+                signal,
+              );
+              if (access.kind !== "ready") {
+                refused = access.kind === "unavailable";
+                return false;
+              }
+              acceptedSidebar = access.sidebar;
+              return true;
+            }
+          : undefined;
       if (
         !(await selectTeam(
           team,
@@ -1225,7 +1250,7 @@ export function useMessageNavigation(
                 post,
                 prepared,
               },
-              sidebar,
+              sidebar: acceptedSidebar,
               membership: "",
               readingReturn: {
                 origin,
@@ -1241,6 +1266,7 @@ export function useMessageNavigation(
           },
           {
             fromTeam,
+            verify,
             channelId: origin.inbox
               ? (sidebar.data.channels.find(
                   ({ id }) => id === origin.inbox?.channelId,
@@ -1250,6 +1276,7 @@ export function useMessageNavigation(
         )) &&
         !signal.aborted
       ) {
+        if (refused) return unavailable();
         if (channel && team.id !== fromTeam) {
           const access = await readReturnAccess(
             connection,
