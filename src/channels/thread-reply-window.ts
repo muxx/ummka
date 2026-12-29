@@ -1278,12 +1278,17 @@ export function openThreadReplyWindow(
         query.cursor?.id === focus.id
           ? { ...query, linkedCursor: true as const }
           : query;
+      // A retry above the gap needs its own projection. The reading
+      // anchor can be in the other interval, which stays mounted.
+      const retryingEarlier = direction === "up" && state.earlier?.resumeGap;
       const keepPlace =
         kind === "initial" &&
         openingAtUnread &&
         (retained || state.replies.length)
           ? "openingUnread"
-          : quietly || kind === "edge" || Boolean(savedEdge?.pendingTail);
+          : quietly ||
+            (kind === "edge" && !retryingEarlier) ||
+            Boolean(savedEdge?.pendingTail);
       const visible = await retryPostObservation(async () => {
         const revision = accessRevision;
         const last = state.replies.at(-1);

@@ -2430,6 +2430,12 @@ test.each(["remote", "local"] as const)(
     await Promise.all([opening, paging]);
     expect(reader.getSnapshot().up.status).toBe("error");
     expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
+    // The person can be reading the newer half when the retry completes.
+    reader.observeReadingPlace?.(() => ({
+      id: incoming[0].id,
+      top: 30,
+      atEnd: false,
+    }));
     await reader.retry("up");
     expect(reader.getSnapshot().replies).toEqual(incoming);
     expect(reader.getSnapshot().earlier?.replies).toEqual(rows.slice(0, 4));

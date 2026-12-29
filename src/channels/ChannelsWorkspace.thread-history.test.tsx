@@ -3458,10 +3458,8 @@ test("deleting the first saved reply keeps the root above the surviving replies"
 });
 
 test("a failed older check does not insert the root above a partial saved interval", async () => {
-  const { feed, older, newer, first, last, incoming } = await openSavedStart(
-    true,
-    true,
-  );
+  const { account, feed, older, newer, first, last, incoming } =
+    await openSavedStart(true, true);
   const pane = within(feed);
   expect(pane.queryByText(root.message)).toBeNull();
   await act(async () => older.resolve());
@@ -3471,6 +3469,10 @@ test("a failed older check does not insert the root above a partial saved interv
   expect(pane.getByText(first.message)).toBeTruthy();
   expect(pane.getByText(last.message)).toBeTruthy();
   expect(pane.getByRole("button", { name: /Try again/ })).toBeTruthy();
+  await act(async () => account.setOnline(false));
+  expect(pane.queryByText(root.message)).toBeNull();
+  expect(pane.getByText(first.message)).toBeTruthy();
+  expect(pane.getByText(incoming.message)).toBeTruthy();
 });
 
 test("a detached tail keeps keyboard focus on the older retry", async () => {
