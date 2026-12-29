@@ -48,22 +48,45 @@ async function follow(cross = false) {
   return { account, source, back };
 }
 async function landed() {
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("link", { name: "Second" }),
-    ),
-  );
-  expect(
-    document.activeElement
-      ?.closest("article")
-      ?.hasAttribute("data-post-arrival"),
-  ).toBe(true);
-  expect(observedReadingHistory().hasPrevious()).toBe(false);
-  expect(
-    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message #Home…" })
-      .value,
-  ).toBe("Original unfinished draft");
+  await waitFor(() => {
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message #Home…",
+      }).value,
+    ).toBe("Original unfinished draft");
+    const link = screen.getByRole("link", { name: "Second" });
+    expect(document.activeElement).toBe(link);
+    expect(link.closest("article")?.hasAttribute("data-post-arrival")).toBe(
+      true,
+    );
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+  });
 }
+test("a late cross-team draft leaves the original link focused", async () => {
+  const { account, back } = await follow(true);
+  const read = account.readDraft.getMockImplementation();
+  if (!read) throw new Error("Missing draft fixture");
+  const hold = deferred();
+  account.readDraft.mockImplementation(async (...args) => {
+    if (args[0].channelId === home && !args[0].rootId) await hold.promise;
+    return read(...args);
+  });
+  network(false);
+  try {
+    fireEvent.click(back);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("link", { name: "Second" }),
+      ),
+    );
+    expect(
+      screen.queryByRole("textbox", { name: "Message #Home…" }),
+    ).toBeNull();
+  } finally {
+    await act(async () => hold.resolve());
+  }
+  await landed();
+});
 test.each([
   ["offline", false],
   ["slow", false],
