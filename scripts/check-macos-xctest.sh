@@ -27,4 +27,4 @@ export TEST_RUNNER_CM_BUILD_ID="$CM_BUILD_ID" TEST_RUNNER_FIXTURE="$2"
 result="$scratch/$1.xcresult"
 xcodebuild test-without-building "${project[@]}" -only-testing:"MacChecks/MacChecks/test$1" -resultBundlePath "$result"
 xcrun xcresulttool get test-results summary --path "$result" | \
-    jq -e '.result == "Passed" and .totalTestCount == 1 and .passedTests == 1 and .skippedTests == 0'
+    .check-tools/jq -e '.result == "Passed" and .totalTestCount == 1 and .passedTests == 1 and .skippedTests == 0'
