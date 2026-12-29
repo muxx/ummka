@@ -206,8 +206,12 @@ export async function checkOwnDraftEvents(
     await owner.close();
     retirement = await heldResult;
   }
-  if (retirement !== "cancelled" || !interruptedSchedule)
+  if (!interruptedSchedule)
     throw Error("Retiring the login did not cancel its held schedule event");
+  if (retirement === "event_stream_failed")
+    throw Error("The draft stream failed while retiring the login");
+  if (retirement !== "cancelled")
+    throw Error("The draft stream did not report login cancellation");
 
   const peer = await openAccountRestConnection(
     `${origin}/draft-event-peer`,
