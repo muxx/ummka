@@ -426,6 +426,13 @@ async fn only_the_committed_login_can_sign_out_after_an_interrupted_renewal() {
             .has_retired_cleanup(&account, history.generation())
             .unwrap()
     );
+    items.read_only.store(true, Ordering::Relaxed);
+    assert_eq!(
+        sessions.forget_current(active.clone()).await,
+        Err(crate::rest::TransportError::CredentialStorageUnavailable)
+    );
+    items.read_only.store(false, Ordering::Relaxed);
+    assert!(sessions.has_retired_cleanup(active.clone()).await.unwrap());
     assert_eq!(sessions.forget_current(active).await, Ok(Removal::Removed));
     assert_eq!(
         history.read_draft(&channel, None),

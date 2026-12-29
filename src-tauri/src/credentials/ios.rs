@@ -185,16 +185,12 @@ impl Keychain {
         if login.user_id != account.user_id() {
             return Ok(RemovalState::Superseded);
         }
-        if let Some(generation) = expected {
-            if login.token.history_generation != Some(generation) {
-                // A staged renewal can outlive a rollback. Only the still-committed
-                // owner can discard that grant together with its own history.
-                if committed.is_none() {
-                    return Ok(RemovalState::Superseded);
-                }
-            } else if bearer.is_some_and(|token| token.secret() != login.token.secret()) {
-                return Ok(RemovalState::Superseded);
-            }
+        // A staged renewal can outlive a rollback. With no newer committed
+        // owner, the same user may also retry after SQLite revocation.
+        if expected == login.token.history_generation
+            && bearer.is_some_and(|token| token.secret() != login.token.secret())
+        {
+            return Ok(RemovalState::Superseded);
         }
         Ok(RemovalState::Stored)
     }
@@ -260,6 +256,8 @@ impl CredentialStore for Keychain {
                 previous = None;
             }
         }
+        #[cfg(target_os = "ios")]
+        security::exclude_from_backup(&self.root)?;
         let mut published = false;
         let result = HistoryDatabase::publish_login(
             &self.root,

@@ -170,3 +170,55 @@ pub(super) fn set_test_protection(key: &Key, device_only: bool) -> Result<(), Cr
     // Both dictionaries retain their contents for the call.
     success(unsafe { SecItemUpdate(search.as_concrete_TypeRef(), change.as_concrete_TypeRef()) })
 }
+
+// History must not migrate without its ThisDeviceOnly credential. Mark the
+// profile directory before SQLite creates the database and its sidecars.
+pub(super) fn exclude_from_backup(root: &std::path::Path) -> Result<(), CredentialError> {
+    use CredentialError::HistoryStorageUnavailable as Unavailable;
+    use core_foundation::{
+        array::CFArray,
+        url::{CFURL, CFURLCopyResourcePropertiesForKeys, CFURLSetResourcePropertyForKey},
+    };
+    // The binding requires mac_os_10_8_features. iOS exports this key since 5.1.
+    unsafe extern "C" {
+        static kCFURLIsExcludedFromBackupKey: CFStringRef;
+    }
+    std::fs::create_dir_all(root).map_err(|_| Unavailable)?;
+    let directory = || CFURL::from_path(root, true).ok_or(Unavailable);
+    let url = directory()?;
+    // The exported constant is a permanent CFString. All arguments remain
+    // alive for the synchronous calls. Errors are reported by return value.
+    let key = unsafe { CFString::wrap_under_get_rule(kCFURLIsExcludedFromBackupKey) };
+    let flag = CFBoolean::true_value();
+    let set = unsafe {
+        CFURLSetResourcePropertyForKey(
+            url.as_concrete_TypeRef(),
+            key.as_concrete_TypeRef(),
+            flag.as_CFTypeRef(),
+            ptr::null_mut(),
+        )
+    };
+    if set == 0 {
+        return Err(Unavailable);
+    }
+    // A successful set may ignore unsupported properties. Read from a fresh URL.
+    let keys = CFArray::from_CFTypes(std::slice::from_ref(&key));
+    let fresh = directory()?;
+    let raw = unsafe {
+        CFURLCopyResourcePropertiesForKeys(
+            fresh.as_concrete_TypeRef(),
+            keys.as_concrete_TypeRef(),
+            ptr::null_mut(),
+        )
+    };
+    if raw.is_null() {
+        return Err(Unavailable);
+    }
+    // Copy returns a retained dictionary, which owns the property value.
+    let values: CFDictionary = unsafe { CFDictionary::wrap_under_create_rule(raw) };
+    let value = values.find(key.as_CFTypeRef()).ok_or(Unavailable)?;
+    if unsafe { CFType::wrap_under_get_rule(*value) } != flag.as_CFType() {
+        return Err(Unavailable);
+    }
+    Ok(())
+}

@@ -39,7 +39,16 @@ async fn exercise(stage: &str) -> Result<(), CredentialError> {
     let next = SessionToken::new("fixture-two").unwrap();
     let channel = "c".repeat(26);
     if stage == "save" {
-        assert!(store.current_account_id(installation)?.is_none());
+        // The restored sandbox has neither the excluded profile nor its
+        // device-only key. Fresh activation must work through the app factory.
+        assert!(!store.root.exists());
+        assert!(
+            sessions
+                .current_account_id(installation)
+                .await
+                .unwrap()
+                .is_none()
+        );
         for (site, secret, draft) in [
             (installation, "fixture-one", "local"),
             (other.installation(), "fixture-two", "peer"),
