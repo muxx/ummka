@@ -340,6 +340,7 @@ fn main() {
                     "read_allowed",
                     "register_listener",
                     "remove_listener",
+                    "write_text",
                 ]),
             ),
     )

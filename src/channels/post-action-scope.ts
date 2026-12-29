@@ -11,6 +11,7 @@ import { isAndroid } from "../build-platform.ts";
 import {
   observeClipboardAllowed,
   readClipboardAllowed,
+  writeClipboardText,
 } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -127,7 +128,7 @@ export async function copyToClipboard(value: string, isCurrent: () => boolean) {
   const allowed = !isAndroid || (await readClipboardAllowed());
   if (!isCurrent()) return false;
   if (!allowed) throw Error("Clipboard restricted");
-  await navigator.clipboard.writeText(value);
+  await writeClipboardText(value);
   return true;
 }
 

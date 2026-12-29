@@ -1,12 +1,13 @@
 {
   "identifier": "android-clipboard-policy",
-  "description": "The local main WebView can observe the Android work profile's clipboard policy.",
+  "description": "The local main WebView can observe Android clipboard policy and write plain text.",
   "local": true,
   "webviews": ["main"],
   "platforms": ["android"],
   "permissions": [
     "clipboard-policy:allow-read-allowed",
     "clipboard-policy:allow-register-listener",
-    "clipboard-policy:allow-remove-listener"
+    "clipboard-policy:allow-remove-listener",
+    "clipboard-policy:allow-write-text"
   ]
 }

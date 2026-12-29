@@ -7,6 +7,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import {
   observeAndroidClipboardAllowed,
   readAndroidClipboardAllowed,
+  writeAndroidClipboardText,
 } from "./android-clipboard-policy.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -28,6 +29,16 @@ function setup() {
   return { changed, report, stop };
 }
 beforeEach(() => vi.resetAllMocks());
+
+test("submits plain text intact to the Android clipboard command", async () => {
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  const source = "**First paragraph**\n\nSecond paragraph  \n雪";
+  await writeAndroidClipboardText(source);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "plugin:clipboard-policy|write_text",
+    { text: source },
+  );
+});
 
 test("observes the real key, and a new restriction wins over a stale initial read", async () => {
   let finish!: (allowed: boolean) => void;

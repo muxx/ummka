@@ -19,9 +19,10 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
+import * as androidClipboardPolicy from "../device/android-clipboard-policy.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { fixtureClipboard } from "./workspace-dom.test-utils.ts";
@@ -152,6 +153,47 @@ test("copies the original Markdown including the blank line and the undisplayed 
   expect(write).toHaveBeenCalledExactlyOnceWith(source);
   expect(document.activeElement).toBe(origin);
 });
+
+test.runIf(isAndroid).each([true, false])(
+  "checks Android policy before copying without Async Clipboard (allowed: %s)",
+  async (allowed) => {
+    const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined,
+    });
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(navigator, "clipboard", previous);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    const write = vi
+      .spyOn(androidClipboardPolicy, "writeAndroidClipboardText")
+      .mockResolvedValue(undefined);
+    const source = "**First paragraph**\n\nSecond paragraph  \n雪";
+    mount(true, false, {
+      additionalPosts: [
+        {
+          ...secondRoot,
+          message: "Rendered variant",
+          messageSource: source,
+          rootId: null,
+        },
+      ],
+    });
+    vi.mocked(clipboardPolicy.readClipboardAllowed).mockResolvedValueOnce(
+      allowed,
+    );
+    const origin = await rowActions("Rendered variant");
+    fireEvent.click(origin);
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    await screen.findByText(
+      allowed ? "Text copied." : "Couldn’t copy the text.",
+    );
+    if (allowed) expect(write).toHaveBeenCalledExactlyOnceWith(source);
+    else expect(write).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(origin);
+  },
+);
 
 test("offers copying a link for a publication without text", async () => {
   mount(true, true, { contents: { message: "" } });

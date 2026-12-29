@@ -2,6 +2,10 @@ import { addPluginListener, invoke } from "@tauri-apps/api/core";
 
 const plugin = "clipboard-policy";
 
+export function writeAndroidClipboardText(text: string): Promise<void> {
+  return invoke<void>(`plugin:${plugin}|write_text`, { text });
+}
+
 /** Read the profile's current restriction before an explicit Android copy. */
 export async function readAndroidClipboardAllowed(): Promise<boolean> {
   try {

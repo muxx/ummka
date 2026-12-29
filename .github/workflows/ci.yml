@@ -468,13 +468,19 @@ jobs:
             'scripts/webview-check/paired-*.tsx' \
             scripts/webview-check/browser-app.tsx \
             scripts/webview-check/check.ts \
+            scripts/webview-check/clipboard-policy.ts \
             scripts/webview-check/pdf-reader.tsx \
             scripts/webview-check/published-post-actions.ts \
             scripts/webview-check/registry.ts \
             scripts/webview-check/thread-inbox-window.tsx \
             scripts/native-http/android-webview.ts \
             scripts/native-http/thread-inbox-window.ts \
-            scripts/native-http/thread-revisit.ts; then
+            scripts/native-http/thread-revisit.ts \
+            scripts/native-http/workspace.ts \
+            src/device/android-clipboard-policy.ts \
+            src/device/clipboard-policy.ts \
+            src-tauri/capabilities/android-clipboard-policy.json \
+            src-tauri/gen/android/app/src/main/java/muxx/ummka/ClipboardPolicyPlugin.kt; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
           elif [[ "${{ matrix.task }}" == check-android-package ]] && ! git diff --quiet HEAD^1 HEAD -- src-tauri/gen/android; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
