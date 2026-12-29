@@ -164,10 +164,10 @@ The package check verifies the XcodeGen 2.49.1 download and generates the projec
 
 Use `make check-ios-package` for local validation. Run `make check-ios` on Codemagic. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form.
 
-On each simulator the check also installs a separate ad hoc app with its own bundle identifier. XCTest first opens a system GitLab sign-in against loopback, checks the presenting window and cancels without entering credentials. It checks concurrent requests and late callbacks, then exercises a synthetic return and saves a draft. The driver requires a passing browser result before it starts three storage launches.
+On each simulator the check also installs a separate ad hoc app with its own bundle identifier. XCTest first opens a system GitLab sign-in against loopback, checks the presenting window and cancels without entering credentials. It checks concurrent requests and late callbacks. The driver requires a passing browser result before it starts three storage launches.
 
-1. `save` reopens the browser draft offline and saves two synthetic sessions and drafts.
-2. `restore` restores both offline, replaces a login, rejects stale sign-out, signs out of one server and interrupts cleanup in a separate profile.
+1. `save` starts with an empty profile, exercises a synthetic browser return and saves two synthetic sessions and drafts.
+2. `restore` reads both drafts offline in a fresh process, replaces a login, rejects stale sign-out, signs out of one server and interrupts cleanup in a separate profile.
 3. `cleanup` checks isolation, finishes cleanup and verifies Keychain protection.
 
 The probe requires the simulator-only `ios-session-check` feature. The package check rejects the probe in the regular simulator app and device archive. On failure it tries to save the simulator screen under `artifacts/ios-launch/` before deleting the temporary device.

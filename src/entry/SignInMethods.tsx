@@ -234,7 +234,9 @@ export function SignInMethods({
             provider ? `button[data-provider="${provider}"]` : "button",
           )
         : null;
-    (button ?? heading.current)?.focus({ preventScroll: isMobile && !button });
+    (button ?? heading.current)?.focus({
+      preventScroll: progress !== null || (isMobile && !button),
+    });
   }, [delivery, waiting, reset, superseded, progress, cancelled?.delivery]);
   useEffect(() => {
     function release() {

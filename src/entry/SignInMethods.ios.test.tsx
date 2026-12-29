@@ -92,11 +92,17 @@ test("iOS keeps the method focused across cancellation and ignores previous retu
       ?.textContent,
   ).toContain("canceled");
   expect(screen.getByText("Did the page show an error?")).toBeTruthy();
+  // At 200% text a partially visible provider must not move on either transition.
+  const focus = vi.spyOn(button, "focus");
   const second = attempt();
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  focus.mockClear();
   act(() => first.returned());
   expect(screen.getByRole("button", { name: "Cancel sign-in" })).toBeTruthy();
   screen.getByRole("button", { name: "Cancel sign-in" }).focus();
   act(() => second.returned());
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  focus.mockRestore();
   expect(document.activeElement).toBe(button);
   expect(screen.queryByRole("button", { name: "Cancel sign-in" })).toBeNull();
   expect(button.textContent).toContain("Finishing sign-in");
