@@ -1232,8 +1232,7 @@ export function openThreadReplyWindow(
           unread &&
           !readForwardPage &&
           request.direction === "down" &&
-          (kind === "initial" ||
-            (quietly && savedContext.up.status === "end")) &&
+          (kind === "initial" || quietly) &&
           last &&
           last.createAt <= unread.lastViewedAt
             ? pairedOpening(

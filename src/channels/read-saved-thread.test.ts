@@ -2093,13 +2093,16 @@ const openingOrders = [
 test.each(
   openingOrders.flatMap((order) => [
     { order, partial: false },
-    // The single retained refresh does not open a pair around unread.
-    ...(order === "retained" ? [] : [{ order, partial: true }]),
+    { order, partial: true },
   ]),
 )(
   "an unread opening keeps saved context ($order, partial=$partial)",
   async ({ order, partial }) => {
+    // On return the saved forward check can run alongside an older edge
+    // requested by the feed, without starting a new pair at the mark.
+    const pagingDuringRefresh = partial && order === "retained";
     const joinedByOlder =
+      pagingDuringRefresh ||
       order === "joined by older" ||
       order === "continued" ||
       order === "deleted center";
@@ -2123,7 +2126,9 @@ test.each(
       root,
       replies: saved,
       up: partial ? { kind: "remote" as const, cursor: saved[0] } : end,
-      down: { kind: "remote", cursor: saved[2] },
+      down: pagingDuringRefresh
+        ? { kind: "time" as const, fromCreateAt: saved[2].createAt }
+        : { kind: "remote" as const, cursor: saved[2] },
     } as const;
     const older = pendingResult<void>();
     const newer = pendingResult<void>();
@@ -2139,7 +2144,11 @@ test.each(
       readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
         async ({ direction, cursor }) => {
           if (direction === "down") await newer.promise;
-          else if (cursor) {
+          else if (pagingDuringRefresh) {
+            expect(cursor?.id).toBe(saved[0].id);
+            await older.promise;
+            connected = true;
+          } else if (cursor) {
             expect(cursor.id).toBe(incoming[0].id);
             await join.promise;
             if (order === "offline") throw new Error("Offline");
@@ -2166,7 +2175,9 @@ test.each(
             root: { ...root, rootId: "", messageSource: undefined },
             replies: (direction === "down"
               ? signed.slice(3)
-              : [...saved].reverse()
+              : pagingDuringRefresh
+                ? []
+                : [...saved].reverse()
             ).map((row) => ({
               ...row,
               rootId: root.id,
@@ -2228,6 +2239,7 @@ test.each(
       pendingUnread: true,
       newUnread: order !== "retained",
     });
+    const paging = pagingDuringRefresh ? reader.more("up") : undefined;
     if (order !== "retained") expect(reader.showingSavedStart()).toBe(!partial);
     if (order === "newer first" || joinedByOlder) {
       newer.resolve();
@@ -2279,7 +2291,7 @@ test.each(
       if (order === "cancelled") reader.close();
       join.resolve();
     }
-    await opening;
+    await Promise.all([opening, paging]);
     if (order === "cancelled") {
       expect(reader.getSnapshot().replies).toHaveLength(0);
     } else if (order === "offline") {
