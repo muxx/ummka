@@ -32,9 +32,16 @@ unzip -q .check-tools/xcodegen.zip -d "$tools"
 rm -rf "$project/Assets.xcassets/AppIcon.appiconset"
 mkdir -p "$project/Assets.xcassets"
 ditto src-tauri/icons/ios/AppIcon.appiconset "$project/Assets.xcassets/AppIcon.appiconset"
+# Keep the UIKit form and the WebView on the same bundled artwork.
+for name in aurora aurora-night lockup; do
+    set_dir="$project/Assets.xcassets/$name.imageset"
+    mkdir -p "$set_dir"
+    cp "src/entry/brand/$name.svg" "$set_dir/image.svg"
+    printf '%s\n' '{"images":[{"filename":"image.svg","idiom":"universal"}],"info":{"author":"xcode","version":1}}' >"$set_dir/Contents.json"
+done
 "$tools/xcodegen/bin/xcodegen" generate --spec "$project/project.yml"
 xcrun --sdk iphonesimulator clang --analyze -target arm64-apple-ios18.0-simulator \
-    -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text -Wall -Wextra -Werror "$project/main.m"
+    -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text -Wall -Wextra -Werror -fobjc-arc "$project/main.m" src-tauri/native/ios/PasswordView.m
 
 app="$project/build/arm64-sim/Ummka.app"
 npm run tauri -- ios build --ci --target aarch64-sim --no-sign -- --locked

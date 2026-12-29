@@ -79,4 +79,36 @@
     [alert.buttons[@"Cancel"] tap];
     XCTAssertTrue([alert waitForNonExistenceWithTimeout:15]);
 }
+
+- (void)testNativePassword {
+    self.continueAfterFailure = NO;
+    XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
+    app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password"};
+    [app launch];
+    XCUIElement *login = app.textFields[@"Почта или имя пользователя"];
+    XCUIElement *secret = app.secureTextFields[@"Пароль"];
+    XCUIElement *submit = app.buttons[@"Войти"];
+    XCTAssertTrue([login waitForExistenceWithTimeout:60]);
+    XCTAssertTrue(secret.exists);
+    XCTAssertFalse(submit.enabled);
+    XCTAttachment *image = [XCTAttachment attachmentWithScreenshot:app.screenshot];
+    image.name = @"PasswordEntry";
+    image.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:image];
+    [login tap];
+    [login typeText:@"boris"];
+    [secret tap];
+    [secret typeText:@"fixture"];
+    [app.buttons[@"Показать пароль"] tap];
+    XCTAssertTrue(app.textFields[@"Пароль"].exists);
+    [app.buttons[@"Скрыть пароль"] tap];
+    XCTAssertTrue(secret.exists);
+    XCTAssertTrue(submit.enabled);
+    [submit tap];
+    XCTAssertTrue([app.staticTexts[@"Проверьте логин и пароль."] waitForExistenceWithTimeout:10]);
+    XCTAssertEqualObjects(login.value, @"boris");
+    [app.buttons[@"Назад"] tap];
+    XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
+    [app terminate];
+}
 @end

@@ -261,6 +261,9 @@ browser(
 );
 
 const linux = test.skipIf(targetPlatform !== "linux");
+const nativePassword = test.skipIf(
+  targetPlatform !== "linux" && targetPlatform !== "ios",
+);
 const passwordProfile = {
   ...profile,
   passwordIdentifiers: ["email", "username"] as ("email" | "username")[],
@@ -314,8 +317,8 @@ linux("Linux focuses password sign-in on a mixed-method server", () => {
   ).toBeNull();
   expect(screen.queryByRole("button", { name: "GitLab" })).toBeNull();
 });
-linux(
-  "Linux password method starts one native form and opens its saved account",
+nativePassword(
+  "password method starts one native form and opens its saved account",
   async () => {
     document.documentElement.dataset.appearance = "dark";
     document.documentElement.dataset.appearancePreference = "dark";
@@ -371,8 +374,8 @@ linux(
   },
 );
 
-linux(
-  "Linux keeps the server's LDAP field name in the method and native form",
+nativePassword(
+  "keeps the server's LDAP field name in the method and native form",
   async () => {
     const present = vi
       .mocked(presentPasswordSignIn)
@@ -403,8 +406,8 @@ linux(
   },
 );
 
-linux(
-  "Linux passes an email-only installation profile to the native form",
+nativePassword(
+  "passes an email-only installation profile to the native form",
   async () => {
     const present = vi
       .mocked(presentPasswordSignIn)
@@ -461,8 +464,8 @@ linux(
   },
 );
 
-linux(
-  "Linux password Back restores the method and Cancel respects the entry context",
+nativePassword(
+  "password Back restores the method and Cancel respects the entry context",
   async () => {
     const present = vi.mocked(presentPasswordSignIn);
     const back = vi.fn(),
@@ -508,8 +511,8 @@ linux(
   },
 );
 
-linux(
-  "Linux password presentation closes if its owner left before reservation",
+nativePassword(
+  "password presentation closes if its owner left before reservation",
   async () => {
     const present = vi.mocked(presentPasswordSignIn);
     const dismiss = vi.mocked(dismissPasswordSignIn);

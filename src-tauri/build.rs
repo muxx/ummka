@@ -45,6 +45,16 @@ fn prepare_linux_entry_art() {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        cc::Build::new()
+            .file("native/ios/PasswordView.m")
+            .flag("-fobjc-arc")
+            .warnings_into_errors(true)
+            .compile("ummka_ios_password");
+        println!("cargo:rerun-if-changed=native/ios/PasswordView.m");
+        println!("cargo:rustc-link-lib=framework=UIKit");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         prepare_linux_entry_art();
     }
