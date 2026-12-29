@@ -1376,19 +1376,33 @@ export function createTimelineReader(
           clearPage("unavailable");
           return;
         }
-        if (handoff === "expired") prepared = undefined;
-        const result =
-          prepared ??
-          (await prepareFocusedConversation(
+        const post = target.post;
+        const readFocus = (allowNetwork: boolean) =>
+          prepareFocusedConversation(
             account,
-            target.post,
+            post,
             collapsedThreads,
             signal,
-            online,
+            allowNetwork,
             undefined,
             permittedPage,
-          ));
+          );
+        let result =
+          (handoff === "expired" ? undefined : prepared) ??
+          (await readFocus(online));
         prepared = undefined;
+
+        // A commit during the replacement read has no mounted page to patch.
+        // Repeat only the local projection, never the network request.
+        while (
+          handoff === "expired" &&
+          !signal.aborted &&
+          result.status === "ready" &&
+          snapshotRevision !== historyRevision
+        ) {
+          snapshotRevision = historyRevision;
+          result = await readFocus(false);
+        }
         if (signal.aborted) return;
         if (result.status === "ready") {
           const { page, anchorId, focusedReply } = result;

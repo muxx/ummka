@@ -327,3 +327,67 @@ test("channel link return rejects a deletion after selection before the timeline
     network(true);
   }
 });
+
+test.each(["neighbor removed", "source edited", "older history restricted"])(
+  "channel return re-reads saved changes after selection (%s)",
+  async (mode) => {
+    const { account, source, back } = await follow();
+    const read = account.readJoinedTeams.getMockImplementation();
+    if (!read) throw new Error("Missing team directory");
+    const neighbor = { ...source, id: "n".repeat(26), message: "Neighbor" };
+    account.readChannelWindow.mockResolvedValueOnce({
+      posts: [{ ...source }, neighbor],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    });
+    account.readJoinedTeams
+      .mockImplementationOnce(read)
+      .mockImplementationOnce((...args) => {
+        if (mode === "neighbor removed")
+          account.notifyChannelHistoryChanged(home, undefined, [
+            { kind: "remove", channelId: home, id: neighbor.id },
+          ]);
+        else if (mode === "older history restricted") {
+          const time = source.createAt - 1;
+          account.readChannelWindow.mockResolvedValue({
+            posts: [source],
+            older: { kind: "end" },
+            newer: { kind: "end" },
+            firstInaccessiblePostTime: time,
+          });
+          account.notifyChannelHistoryChanged(
+            home,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            [{ kind: "cutoff", time }],
+          );
+        } else {
+          source.message = "Corrected during return";
+          account.notifyChannelHistoryChanged(home, undefined, [
+            { ...source, kind: "save" },
+          ]);
+        }
+        return read(...args);
+      });
+    network(false);
+    try {
+      fireEvent.click(back);
+      if (mode !== "source edited") await landed();
+      else {
+        await screen.findByText(
+          "The link is gone because the message was edited",
+        );
+        expect(document.activeElement).toBe(
+          screen.getByText(source.message).closest("article"),
+        );
+      }
+      expect(screen.queryByText(neighbor.message)).toBeNull();
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+    } finally {
+      network(true);
+    }
+  },
+);

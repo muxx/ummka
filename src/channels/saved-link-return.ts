@@ -27,6 +27,7 @@ export function watchChannelReturn(
   invalidate: () => void,
 ) {
   let valid = true;
+  let stale = false;
   const changed = () => {
     valid = false;
     invalidate();
@@ -34,21 +35,25 @@ export function watchChannelReturn(
   let subscribed = true;
   const unsubscribe = connection.subscribeToChannelHistory(
     origin.channelId,
-    (_source, posts, _order, _time, _reaction, access) => {
+    (_source, posts, _order, _time, reaction, access) => {
       if (
-        access?.length ||
-        posts?.some((p) => p.kind === "remove" || p.id === origin.postId)
+        access?.some(
+          (a) => a.kind !== "cutoff" && a.postId === origin.postId,
+        ) ||
+        posts?.some((p) => p.kind === "remove" && p.id === origin.postId)
       )
         changed();
+      else if (!reaction) stale = true;
     },
     undefined,
     (change) => {
       if (
         change.kind === "left" ||
-        change.kind === "deleted" ||
-        (change.kind === "edited" && change.postId === origin.postId)
+        (change.kind === "deleted" && change.postId === origin.postId)
       )
         changed();
+      else if (change.kind === "deleted" || change.kind === "edited")
+        stale = true;
     },
   );
   function close() {
@@ -62,7 +67,7 @@ export function watchChannelReturn(
       const active = subscribed;
       close();
       if (!valid) return "invalid";
-      return active ? "ready" : "expired";
+      return active && !stale ? "ready" : "expired";
     },
   };
 }
