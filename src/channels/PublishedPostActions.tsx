@@ -469,7 +469,7 @@ function ActionDialog({
       (document.activeElement === document.body ||
         document.activeElement === dialog.current)
     )
-      (action.current ?? saveAction.current)?.focus({ preventScroll: true });
+      (action.current ?? saveAction.current)?.focus();
   }, [scope.allowed, hasCopyText]);
   useLayoutEffect(() => {
     if (

@@ -184,6 +184,8 @@ test.each([
     const dialog = screen.getByRole("dialog", { name: "Message actions" });
     const menu = within(dialog);
     menu.getByRole("button", { name: focused }).focus();
+    const nextAction = menu.getByRole("button", { name: fallback });
+    const focusNextAction = vi.spyOn(nextAction, "focus");
     const edited = {
       ...localRoot(),
       attachments,
@@ -218,9 +220,13 @@ test.each([
     expect(screen.getByRole("dialog", { name: "Message actions" })).toBe(
       dialog,
     );
-    expect(document.activeElement).toBe(
-      menu.getByRole("button", { name: fallback }),
-    );
+    expect(document.activeElement).toBe(nextAction);
+    if (focused === "Copy text") {
+      // Allow the browser to reveal the fallback in a scrolled menu.
+      expect(focusNextAction).toHaveBeenCalledWith();
+    } else {
+      expect(focusNextAction).not.toHaveBeenCalled();
+    }
   },
 );
 
