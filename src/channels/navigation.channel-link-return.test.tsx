@@ -732,51 +732,71 @@ test.each(["online", "offline", "left", "unpublished"] as const)(
   },
 );
 
-test.each(["removed", "missing", "storage"] as const)(
-  "a sidebar changes during the team write (%s)",
-  async (change) => {
-    const { account, back } = await follow(true);
-    const select = account.selectJoinedTeam.getMockImplementation();
-    const sidebar = await account.readTeamSidebar(winter);
-    if (!sidebar || !select) throw new Error("Missing team fixture");
-    account.selectJoinedTeam.mockImplementationOnce(async (team) => {
-      const accepted = await select(team);
-      if (change === "storage")
-        account.readTeamSidebar.mockRejectedValueOnce(Error("Read failed"));
-      else
-        account.readTeamSidebar.mockResolvedValueOnce(
-          change === "missing"
-            ? null
-            : {
-                ...sidebar,
-                selectedChannel: null,
-                data: {
-                  ...sidebar.data,
-                  channels: sidebar.data.channels.filter((c) => c.id !== home),
-                },
+test.each([
+  "removed",
+  "missing",
+  "storage",
+  "departed",
+  "deselected",
+  "directory error",
+] as const)("access changes during the team write (%s)", async (change) => {
+  const { account, back } = await follow(true);
+  const select = account.selectJoinedTeam.getMockImplementation();
+  const sidebar = await account.readTeamSidebar(winter);
+  if (!sidebar || !select) throw new Error("Missing team fixture");
+  account.selectJoinedTeam.mockImplementationOnce(async (team) => {
+    const accepted = await select(team);
+    if (change === "departed") {
+      const read = account.readJoinedTeams.getMockImplementation();
+      if (!read) throw Error("Missing team directory");
+      account.readJoinedTeams.mockImplementation(async () => {
+        const saved = await read();
+        if (!saved) return null;
+        return {
+          teams: saved.teams.filter((t) => t.id !== winter),
+          selectedTeam:
+            saved.selectedTeam === winter ? null : saved.selectedTeam,
+        };
+      });
+    } else if (change === "deselected") {
+      await select(summer);
+    } else if (change === "directory error") {
+      account.readJoinedTeams.mockRejectedValueOnce(Error("Read failed"));
+    } else if (change === "storage")
+      account.readTeamSidebar.mockRejectedValueOnce(Error("Read failed"));
+    else
+      account.readTeamSidebar.mockResolvedValueOnce(
+        change === "missing"
+          ? null
+          : {
+              ...sidebar,
+              selectedChannel: null,
+              data: {
+                ...sidebar.data,
+                channels: sidebar.data.channels.filter((c) => c.id !== home),
               },
-        );
-      return accepted;
-    });
-    network(false);
-    fireEvent.click(back);
-    const lost = change === "removed";
-    await screen.findByText(lost ? "Message unavailable" : "Couldn’t go back");
-    expect(observedReadingHistory().hasPrevious()).toBe(!lost);
-    expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
-    expect(account.replaceSidebarSelection).toHaveBeenCalledWith(
-      winter,
-      expect.any(String),
-      expect.anything(),
-      "restorePrevious",
-    );
-    expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
-    if (!lost) {
-      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-      await landed();
-    }
-  },
-);
+            },
+      );
+    return accepted;
+  });
+  network(false);
+  fireEvent.click(back);
+  const lost = change === "removed" || change === "departed";
+  await screen.findByText(lost ? "Message unavailable" : "Couldn’t go back");
+  expect(observedReadingHistory().hasPrevious()).toBe(!lost);
+  expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+  expect(account.replaceSidebarSelection).toHaveBeenCalledWith(
+    winter,
+    expect.any(String),
+    expect.anything(),
+    "restorePrevious",
+  );
+  expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+  if (!lost) {
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await landed();
+  }
+});
 
 test.each([true, false])(
   "a reconnect cannot publish an unverified team (accept %s)",
