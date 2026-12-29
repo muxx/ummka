@@ -56,13 +56,15 @@ export function useReactionActivity(account: Account, teamId: string) {
     return response.then(
       (value) => {
         if (revision === order.current) {
-          if (value)
+          if (value) {
+            retryRead.current = undefined;
             setSaved((previous) =>
               previous.membership === value.membership &&
               previous.compactTab === value.compactTab
                 ? previous
                 : value,
             );
+          }
           setReady(true);
         }
       },
@@ -95,13 +97,12 @@ export function useReactionActivity(account: Account, teamId: string) {
       } while (!closed && changed);
       reading = false;
     }
-    retryRead.current = () => {
-      if (!reading) void read();
-    };
+    retryRead.current = read;
     void read();
-    // A queued selection still needs a membership revision after a failed read.
+    // Once loaded, only catalog changes can invalidate the saved team tab.
     const stop = account.subscribeToReactionActivity((channelId) => {
-      if (!channelId || pendingTab.current) void read();
+      if (!channelId) void read();
+      else void retryRead.current?.();
     });
     return () => {
       retryRead.current = undefined;
@@ -121,7 +122,7 @@ export function useReactionActivity(account: Account, teamId: string) {
   function select(tab: ActivityTab) {
     if (!saved.membership) {
       pendingTab.current = tab;
-      retryRead.current?.();
+      if (ready) void retryRead.current?.();
       return;
     }
     setSaved((previous) => ({ ...previous, compactTab: tab }));

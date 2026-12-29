@@ -48,6 +48,21 @@ test("only the latest compact tab choice is written when the initial membership 
   expect(result.current.compactTab).toBe("reactions");
 });
 
+test("history updates recover the saved tab after a failed startup read without a selection", async () => {
+  const { account, result } = fixture(1);
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  account.readReactionActivity.mockResolvedValue({
+    membership: "0",
+    compactTab: "reactions",
+  });
+  const notify = account.subscribeToReactionActivity.mock.calls[0][0];
+  await act(async () => notify("channel"));
+  expect(result.current.compactTab).toBe("reactions");
+  expect(account.setCompactActivityTab).not.toHaveBeenCalled();
+  await act(async () => notify("channel"));
+  expect(account.readReactionActivity).toHaveBeenCalledTimes(2);
+});
+
 test("a failed preference read retries on selection and on history changes until saved", async () => {
   const { account, result } = fixture(2);
   await waitFor(() => expect(result.current.ready).toBe(true));
