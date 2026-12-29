@@ -42,6 +42,16 @@ export const macWebviewBundle =
 const launchServicesRegister =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
+// Spotlight may not have indexed the unlaunched release bundle yet.
+// Only kLSApplicationNotFoundErr is a successful no-op during cleanup.
+export function missingRegistration(error: unknown, app: string) {
+  const result = error as { code?: number; stderr?: string } | null;
+  return (
+    result?.code === 1 &&
+    result.stderr?.split("\n")[0] === `failed to scan ${app}: -10814`
+  );
+}
+
 async function registerFixtureHandler(
   dir: string,
   bundle: string,
@@ -53,7 +63,11 @@ async function registerFixtureHandler(
     .map((entry) => join(dir, entry));
   previous.push(await realpath(join(macWebviewBundle, "../Ummka.app")));
   for (const app of previous) {
-    await exec(launchServicesRegister, ["-u", app]);
+    try {
+      await exec(launchServicesRegister, ["-u", app]);
+    } catch (error) {
+      if (!missingRegistration(error, app)) throw error;
+    }
   }
   await exec(launchServicesRegister, ["-f", bundle]);
   const { stdout } = await exec("/usr/bin/osascript", [

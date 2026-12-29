@@ -14,7 +14,7 @@ import { watchWebviewSteps } from "./macos.ts";
 import { isHostedMac } from "./macos-environment.ts";
 
 import { fullscreenReceipt, waitForCompactFrame } from "./macos-fullscreen.ts";
-import { matchMacLinkTrace } from "./macos-links.ts";
+import { matchMacLinkTrace, missingRegistration } from "./macos-links.ts";
 import { checkWebviewFailure } from "./webview-receipt.ts";
 
 test("the fullscreen receipt waits for the compact preference and reports the last stale frame", async () => {
@@ -101,6 +101,22 @@ test("fullscreen reads the failure and waits for a complete terminal record", ()
   });
   assert.equal(fullscreenReceipt(prior + passed), false);
   assert.equal(fullscreenReceipt(`${prior}${passed}\n`), true);
+});
+
+test("only an absent LaunchServices registration can skip cleanup", () => {
+  const app = "/tmp/Window check.app";
+  const missing = {
+    code: 1,
+    stderr: `failed to scan ${app}: -10814\n from spotlight`,
+  };
+  assert.equal(missingRegistration(missing, app), true);
+  assert.equal(missingRegistration(missing, "/tmp/Another.app"), false);
+  assert.equal(missingRegistration({ ...missing, code: 2 }, app), false);
+  assert.equal(
+    missingRegistration({ code: 1, stderr: `failed to scan ${app}: -50` }, app),
+    false,
+  );
+  assert.equal(missingRegistration(new Error("spawn failed"), app), false);
 });
 
 test("interactive presentations require a disposable hosted Mac", () => {
