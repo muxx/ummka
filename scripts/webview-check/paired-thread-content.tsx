@@ -54,21 +54,25 @@ export async function checkPairedContent(width: number) {
           [width, JSON.stringify(scenario), up, down],
       );
   }
+  await renderPair({ kind: "lateScroll" }, "down");
 }
 
 type Opening =
-  | { kind: "notification" }
+  | { kind: "notification" | "lateScroll" }
   | { kind: "unread"; count: 3 | 14; overnight: boolean };
 
 // Scroll corrections can move a row and undo the shift without any DOM
 // mutation. Keep sampling across tasks, including the slow-page case.
-function watchFrames(capture: () => void) {
+function watchFrames(host: HTMLElement, capture: () => void) {
+  // A later animation callback can move the feed after our last sample.
+  // Read that offset in capture phase, before ThreadFeed restores its anchor.
+  host.addEventListener("scroll", capture, true);
   let sampled = 0;
   let ready: (() => void) | undefined;
   function sample() {
+    frame = requestAnimationFrame(sample);
     capture();
     if (++sampled === 2) ready?.();
-    frame = requestAnimationFrame(sample);
   }
   let frame = requestAnimationFrame(sample);
   return {
@@ -93,12 +97,44 @@ function watchFrames(capture: () => void) {
           resolve();
         };
       }),
-    stop: () => cancelAnimationFrame(frame),
+    stop() {
+      cancelAnimationFrame(frame);
+      host.removeEventListener("scroll", capture, true);
+    },
   };
 }
 
+async function checkLateScroll(host: HTMLElement) {
+  const feed = host.querySelector<HTMLElement>(".thread-feed");
+  const row = document.activeElement;
+  if (!feed || !row || !feed.contains(row))
+    throw Error("Missing focused reply");
+  const top = () =>
+    row.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+  const initial = top();
+  let shifted = false;
+  const frames = watchFrames(host, () => {
+    if (Math.abs(top() - initial - 16) <= 1) shifted = true;
+  });
+  // Register after the sampler. Only the production handler restores the row.
+  const change = requestAnimationFrame(() => {
+    feed.scrollTop -= 16;
+  });
+  try {
+    await frames.nextPair();
+    if (!shifted || Math.abs(top() - initial) > 1)
+      throw Error(
+        "Missed late scroll or failed to restore " + [shifted, initial, top()],
+      );
+    return initial;
+  } finally {
+    cancelAnimationFrame(change);
+    frames.stop();
+  }
+}
+
 async function renderPair(scenario: Opening, first: "up" | "down") {
-  const notification = scenario.kind === "notification";
+  const notification = scenario.kind !== "unread";
   const count = notification ? 60 : scenario.count;
   const overnight = !notification && scenario.overnight;
   function stamp(i: number) {
@@ -332,7 +368,7 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
     observer.observe(host, { childList: true, subtree: true });
     capture();
     if (!opening) throw Error("No opening");
-    frames = watchFrames(() => {
+    frames = watchFrames(host, () => {
       placed = true;
       capture();
     });
@@ -356,6 +392,12 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
       (notification && first === "down" && !gap())
     )
       throw Error("Missing first publication " + [first, count, confirmed]);
+    if (scenario.kind === "lateScroll") {
+      // Run the negative control on a separate mount with the gap still open.
+      frames.stop();
+      observer.disconnect();
+      return await checkLateScroll(host);
+    }
     if (count === 14 && !overnight) {
       // Hold the opposite edge past the one-second history caption delay.
       await new Promise<void>((resolve) => setTimeout(resolve, 1100));
