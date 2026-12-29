@@ -12,6 +12,7 @@ type Props = {
   onPresent?: () => void;
   document: PdfDocument;
   layout: PageLayout;
+  positioning?: boolean;
   viewport: { x: number; y: number; width: number; height: number };
   fail: (error: unknown) => void;
 };
@@ -221,6 +222,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
       const { layout, viewport } = props;
       next = null;
       if (
+        props.positioning ||
         layout.papers.some(
           (p) =>
             !p.size &&

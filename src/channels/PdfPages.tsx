@@ -77,6 +77,9 @@ export function PdfPages({
       ),
     [doc.pages, center, sizes, viewport.width, viewport.height, zoom],
   );
+  // A new page window can still have the previous window's scroll offset.
+  // Publish it to the painter in the same commit as the restored position.
+  const [positionedLayout, setPositionedLayout] = useState(layout);
   const visible = layout.papers.filter(
     (p) =>
       p.top + p.height >= viewport.y && p.top <= viewport.y + viewport.height,
@@ -180,8 +183,18 @@ export function PdfPages({
     if (nearStart || nearEnd) {
       restore.current = place;
       setCenter(place.page);
-    }
-  }, [layout, ready, readPosition, zoom, doc.pages, places, fileId, viewport]);
+    } else if (positionedLayout !== layout) setPositionedLayout(layout);
+  }, [
+    layout,
+    positionedLayout,
+    ready,
+    readPosition,
+    zoom,
+    doc.pages,
+    places,
+    fileId,
+    viewport,
+  ]);
   const onError = useEffectEvent(fail);
   useEffect(() => {
     if (!ready) return;
@@ -455,6 +468,7 @@ export function PdfPages({
             onPresent={onPresent}
             document={doc}
             layout={layout}
+            positioning={positionedLayout !== layout}
             viewport={viewport}
             fail={fail}
           />

@@ -1,5 +1,12 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { PdfPages } from "./PdfPages.tsx";
 import { PdfSurface } from "./PdfSurface.tsx";
 import { type PdfDocument, pageLayout } from "./pdf-layout.ts";
 
@@ -362,5 +369,53 @@ test("continuous scrolling prepares the next sheet before another slow sharp req
   expect(output.drawImage.mock.calls.length).toBeGreaterThan(1);
   ui.unmount();
   await act(async () => second.resolve(new Uint8ClampedArray(4)));
+  expect(fail).not.toHaveBeenCalled();
+});
+
+test("End never commits cached pages at the old offset while the last page is blocked", async () => {
+  const { doc, renderPageRegion, output, fail } = fixture();
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(320);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(180);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const size = (number: number) => ({ number, width: 16, height: 9 });
+  const target = heldTile();
+  renderPageRegion.mockImplementation(async (n) =>
+    n === 26 ? target.promise : new Uint8ClampedArray(4),
+  );
+  const ui = render(
+    <PdfPages
+      document={{
+        ...doc,
+        pages: 26,
+        readPageSize: async (n) => size(n),
+        readPage: async (n) => ({ ...size(n), text: "Page" }),
+      }}
+      fileId="plan"
+      name="plan.pdf"
+      language="en"
+      fail={fail}
+      places={new Map()}
+    />,
+  );
+  await act(async () => {});
+  expect(renderPageRegion.mock.calls.some(([n]) => n === 2)).toBe(true);
+  output.drawImage.mockClear();
+  output.clearRect.mockClear();
+  fireEvent.keyDown(ui.getByRole("document"), { key: "End" });
+  await act(async () => {});
+  try {
+    expect(renderPageRegion.mock.calls.at(-1)?.[0]).toBe(26);
+    expect(output.drawImage).not.toHaveBeenCalled();
+    expect(output.clearRect).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => target.resolve(new Uint8ClampedArray(4)));
+  }
+  expect(output.drawImage).toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
 });
