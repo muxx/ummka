@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { preventSelectionDuringTouch } from "../controls/touch-hold.ts";
 import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
 
 type Point = { x: number; y: number };
@@ -409,6 +410,7 @@ export function useSidebarDrag(
       };
       waiting = pending;
       if (motion === "touch") {
+        preventSelectionDuringTouch();
         pending.touch = window.setTimeout(() => {
           if (waiting !== pending) return;
           if (start(source, "pointer")) updatePointer(pending.last);

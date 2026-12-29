@@ -23,6 +23,7 @@ import { isMobile } from "../build-platform.ts";
 import { firesTouchEvents } from "../controls/button-activation.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
+import { preventSelectionDuringTouch } from "../controls/touch-hold.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
 import { teammateName } from "../mattermost/channel-profiles.ts";
@@ -667,6 +668,7 @@ function useBadgeTouch(
     anchor?: HTMLElement,
   ) {
     clearHoldTimer();
+    preventSelectionDuringTouch();
     touch.current = {
       x,
       y,

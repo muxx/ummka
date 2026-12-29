@@ -145,10 +145,26 @@ test("channel body opens its thread, while a touch hold opens actions exactly on
           { pointerType, pointerId: 1, isPrimary: true },
         ),
       );
+    const canSelect = () =>
+      body.dispatchEvent(
+        new Event("selectstart", { bubbles: true, cancelable: true }),
+      );
     pointer("pointerdown", 10);
+    expect(canSelect()).toBe(false);
     vi.advanceTimersByTime(200);
     expect(menu).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(document.body, {
+      pointerType: "touch",
+      isPrimary: false,
+    });
+    fireEvent.pointerUp(document.body, {
+      pointerType: "touch",
+      isPrimary: false,
+    });
+    fireEvent.touchEnd(document.body, { touches: [{ identifier: 1 }] });
+    expect(canSelect()).toBe(false);
     pointer("pointerup", 10);
+    expect(canSelect()).toBe(true);
     fireEvent.click(body, { detail: 1 });
     expect(thread).toHaveBeenCalledTimes(2);
     pointer("pointerdown", 10);
@@ -162,6 +178,7 @@ test("channel body opens its thread, while a touch hold opens actions exactly on
     if (!row) throw Error("Message row missing");
     // Browsers still dispatch a click when a drag ends back in the gutter.
     pointer("pointerdown", 10, "mouse", row);
+    expect(canSelect()).toBe(true);
     pointer("pointermove", 43, "mouse", row);
     pointer("pointerup", 10, "mouse", row);
     fireEvent.click(row, { detail: 1 });

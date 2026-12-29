@@ -1987,6 +1987,35 @@ try {
       () => point("dialog.collection-channel-sheet[open]"),
       "the compact Android channel title opens its modal sheet",
     );
+    const checkHold = async (source: string, text: string) => {
+      const target = await waitFor(() => point(source), source);
+      await touch("touchStart", [target]);
+      await waitFor(() => point(text), text);
+      // Desktop Chromium doesn't issue Android's selectstart under the finger.
+      const canSelect = () =>
+        evaluate((selector) => {
+          const label = document.querySelector(selector);
+          return label?.dispatchEvent(
+            new Event("selectstart", { bubbles: true, cancelable: true }),
+          );
+        }, text);
+      assert.equal(await canSelect(), false, text);
+      await touch("touchEnd", []);
+      await painted();
+      assert.ok(await point(text), `Releasing the hold keeps ${text} visible`);
+      assert.equal(await canSelect(), true, text);
+    };
+    await load("light", androidAddress.port);
+    await checkHold(neutral(channel), ".post-reaction-people[open] h2");
+    await load("light", androidAddress.port);
+    await checkHold(
+      `${channel} .published-post`,
+      ".post-actions-dialog[open] .post-actions-excerpt",
+    );
+    await tap(".post-actions-dialog[open] .post-reaction-palette");
+    const emoji =
+      '.composer-emoji-picker[open] [role="gridcell"][data-name="wave"]';
+    await checkHold(emoji, `${emoji}[aria-selected="true"]`);
     await viewport(900, 1000, true);
     await load("light", androidAddress.port);
     const source = tool(channel, ".timeline-post-actions");

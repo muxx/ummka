@@ -1725,6 +1725,22 @@ test.runIf(isMobile)(
   },
 );
 
+test("a sidebar touch hold releases text selection when scrolling cancels it", async () => {
+  start({ studioChannels: [home, design] });
+  const editor = await draft();
+  const area = screen.getByRole("region", { name: "Studio" });
+  const source = within(area).getByRole("button", { name: "Home" });
+  const touch = { pointerType: "touch", isPrimary: true, pointerId: 7 };
+  const canSelect = () =>
+    editor.dispatchEvent(
+      new Event("selectstart", { bubbles: true, cancelable: true }),
+    );
+  fireEvent.pointerDown(source, touch);
+  expect(canSelect()).toBe(false);
+  fireEvent.pointerCancel(source, touch);
+  expect(canSelect()).toBe(true);
+});
+
 test.each([
   ["Home", "Design", 160, 180, design],
   ["Design", "Home", 180, 160, null],
