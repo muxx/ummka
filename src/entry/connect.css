@@ -538,19 +538,6 @@
 }
 
 /* Reserve space for the hint when it wraps, including after a rotation. */
-.entry-link-method small[data-hint] {
-  display: grid;
-}
-.entry-link-method small[data-hint] > span,
-.entry-link-method small[data-hint]::before {
-  grid-area: 1 / 1;
-}
-.entry-link-method small[data-hint]::before {
-  visibility: hidden;
-  content: attr(data-hint);
-  font-weight: 400;
-}
-
 .entry-sheet-caption {
   display: grid;
   min-width: 0;
@@ -562,4 +549,17 @@
 }
 .entry-sheet-caption > [aria-hidden] {
   visibility: hidden;
+}
+
+.entry-link-method small[data-hint] {
+  display: grid;
+}
+.entry-link-method small[data-hint] > span,
+.entry-link-method small[data-hint]::before {
+  grid-area: 1 / 1;
+}
+.entry-link-method small[data-hint]::before {
+  visibility: hidden;
+  content: attr(data-hint);
+  font-weight: 400;
 }

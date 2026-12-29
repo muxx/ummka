@@ -2720,6 +2720,8 @@ test.skipIf(targetPlatform === "linux")(
         : linkedProvider(),
     );
 
+    const help = "Did the page show an error?";
+    expect(Boolean(form.queryByText(help))).toBe(targetPlatform === "ios");
     fireEvent.click(form.getByRole("button", { name: "Don’t open this link" }));
     await waitFor(() => expect(acks.map((entry) => entry.id)).toEqual(["1"]));
     const regularHeading = form.getByRole("heading", { name: "Sign in again" });
@@ -2733,6 +2735,7 @@ test.skipIf(targetPlatform === "linux")(
     expect(
       form.queryByText("The message will still open when you sign in."),
     ).toBeNull();
+    expect(form.queryByText(help)).toBeNull();
     expect(device.selected).toBe(base);
   },
 );
@@ -3287,11 +3290,11 @@ test("Add server submits through the existing address form without consuming the
     target: { value: third },
   });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await screen.findByText(
-    targetPlatform === "linux"
-      ? "Not yet available in Ummka for Linux"
-      : "Sign in with GitLab",
-  );
+  if (targetPlatform === "linux") {
+    await screen.findByText("Not yet available in Ummka for Linux");
+  } else {
+    await screen.findByRole("button", { name: "Sign in with GitLab" });
+  }
   expect(device.selected).toBe(third);
   expect(invoke).toHaveBeenCalledWith("connect_installation", {
     serverUrl: third,
@@ -4742,11 +4745,11 @@ test("a manual server choice wins an earlier native link selection and keeps the
     return result;
   });
   const { account } = boot();
-  await screen.findByText(
-    targetPlatform === "linux"
-      ? "Not yet available in Ummka for Linux"
-      : "Sign in with GitLab",
-  );
+  if (targetPlatform === "linux") {
+    await screen.findByText("Not yet available in Ummka for Linux");
+  } else {
+    await screen.findByRole("button", { name: "Sign in with GitLab" });
+  }
   act(() => enqueue("1", href(reply.id, nested)));
   await waitFor(() => expect(releaseSelection).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: "Another server" }));

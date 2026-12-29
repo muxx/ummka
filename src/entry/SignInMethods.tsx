@@ -189,6 +189,14 @@ export function SignInMethods({
     delivery?: string;
   }>();
   const delivery = link?.deliveryId;
+  const browserHelp = systemSheet &&
+    cancelled &&
+    cancelled.provider !== "password" && (
+      <details className="entry-sheet-help">
+        <summary>{text.sheetHelp}</summary>
+        {text.sheetHelpText}
+      </details>
+    );
   const previousDelivery = useRef(delivery);
   const coldOutcome = useRef(linkResult !== undefined);
   const providerDescription = useId();
@@ -667,14 +675,17 @@ export function SignInMethods({
           {link ? (
             <>
               {cancelled && cancelled.delivery === delivery && (
-                <p
-                  className="entry-link-status"
-                  role="status"
-                  id={`${providerDescription}-outcome`}
-                >
-                  <strong>{text.linkCancelledTitle}</strong>
-                  <span>{text.linkCancelled}</span>
-                </p>
+                <>
+                  <p
+                    className="entry-link-status"
+                    role="status"
+                    id={`${providerDescription}-outcome`}
+                  >
+                    <strong>{text.linkCancelledTitle}</strong>
+                    <span>{text.linkCancelled}</span>
+                  </p>
+                  {browserHelp}
+                </>
               )}
               <h1 className="entry-link-title" ref={heading} tabIndex={-1}>
                 {text.linkTitle}
@@ -696,12 +707,7 @@ export function SignInMethods({
                           providerNames[cancelled.provider],
                         )}
                   </span>
-                  {systemSheet && cancelled.provider !== "password" && (
-                    <details className="entry-sheet-help">
-                      <summary>{text.sheetHelp}</summary>
-                      {text.sheetHelpText}
-                    </details>
-                  )}
+                  {browserHelp}
                 </div>
               )}
               <h1 className="entry-ordinary-title" ref={heading} tabIndex={-1}>
