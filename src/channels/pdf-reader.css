@@ -57,6 +57,13 @@
   flex: 1;
   flex-direction: column;
 }
+.pdf-viewport {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
 .pdf-scroll {
   position: relative;
   overflow: auto;
@@ -67,7 +74,12 @@
   overflow-anchor: none;
   touch-action: pan-x pan-y;
 }
-:root[data-keyboard-navigation] .pdf-scroll:focus-visible {
+/* The document owns focus. Paint its ring above the opaque PDF pixels. */
+:root[data-keyboard-navigation] .pdf-viewport:focus-within::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   outline: 2px solid var(--keyboard-focus);
   outline-offset: -2px;
 }
@@ -79,7 +91,6 @@
 .pdf-paper {
   box-sizing: border-box;
   position: absolute;
-  background: #fff;
   box-shadow: 0 1px 3px rgb(6 24 57 / 22%);
 }
 .pdf-accessible {
