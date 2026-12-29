@@ -6,7 +6,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
-function fixture() {
+function fixture(failures = 0) {
   type Account = Parameters<typeof useReactionActivity>[0];
   const value = {
     membership: "0",
@@ -26,6 +26,8 @@ function fixture() {
         compactTab: tab,
       })),
   };
+  for (let i = 0; i < failures; i++)
+    account.readReactionActivity.mockRejectedValueOnce(new Error("storage"));
   const hook = renderHook(() => useReactionActivity(account, "team"));
   return { account, ...hook };
 }
@@ -44,6 +46,24 @@ test("only the latest compact tab choice is written when the initial membership 
     "0",
   );
   expect(result.current.compactTab).toBe("reactions");
+});
+
+test("a failed preference read retries on selection and on history changes until saved", async () => {
+  const { account, result } = fixture(2);
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  await act(async () => result.current.select("reactions"));
+  expect(account.readReactionActivity).toHaveBeenCalledTimes(2);
+  expect(account.setCompactActivityTab).not.toHaveBeenCalled();
+  const notify = account.subscribeToReactionActivity.mock.calls[0][0];
+  await act(async () => notify("channel"));
+  expect(account.setCompactActivityTab).toHaveBeenCalledExactlyOnceWith(
+    "team",
+    "reactions",
+    "0",
+  );
+  expect(result.current.compactTab).toBe("reactions");
+  await act(async () => notify("channel"));
+  expect(account.readReactionActivity).toHaveBeenCalledTimes(3);
 });
 
 test.each(["resolve", "reject"])(

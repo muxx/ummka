@@ -50,6 +50,7 @@ export function useReactionActivity(account: Account, teamId: string) {
   const [ready, setReady] = useState(false);
   const order = useRef(0);
   const pendingTab = useRef<ActivityTab | undefined>(undefined);
+  const retryRead = useRef<(() => void) | undefined>(undefined);
   const observe = useCallback((response: Promise<Activity>) => {
     const revision = ++order.current;
     return response.then(
@@ -94,12 +95,16 @@ export function useReactionActivity(account: Account, teamId: string) {
       } while (!closed && changed);
       reading = false;
     }
+    retryRead.current = () => {
+      if (!reading) void read();
+    };
     void read();
-    // Only catalog changes can invalidate the saved team tab.
+    // A queued selection still needs a membership revision after a failed read.
     const stop = account.subscribeToReactionActivity((channelId) => {
-      if (!channelId) void read();
+      if (!channelId || pendingTab.current) void read();
     });
     return () => {
+      retryRead.current = undefined;
       closed = true;
       ++order.current;
       stop();
@@ -116,6 +121,7 @@ export function useReactionActivity(account: Account, teamId: string) {
   function select(tab: ActivityTab) {
     if (!saved.membership) {
       pendingTab.current = tab;
+      retryRead.current?.();
       return;
     }
     setSaved((previous) => ({ ...previous, compactTab: tab }));
