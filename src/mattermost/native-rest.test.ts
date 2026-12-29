@@ -9871,7 +9871,7 @@ test("remote unfollows and flat channel views retire saved memberships before re
   ipc.mockImplementation(async (command, args) => {
     if (command === "open_rest_connection") return 27;
     if (command === "read_workspace_settings")
-      return { preferences: {}, server: { collapsedThreads: "disabled" } };
+      return { preferences: {}, server: { collapsedThreads: "always_on" } };
     if (command === "thread_inbox_history") {
       operations.push(args);
       return { kind: "applied" };

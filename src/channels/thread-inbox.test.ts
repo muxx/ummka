@@ -1820,7 +1820,9 @@ test("re-follow refreshes both pages and counts without restoring revoked conten
     totalUnreadThreads: 0,
   });
   await view.confirmUnfollow(a.id);
-  expect(view.getSnapshot().page.rows).toEqual([b]);
+  // The newer zero retires Unread. Followed keeps the revoked placeholder.
+  expect(view.getSnapshot().page.rows).toEqual([]);
+  expect(view.isRootUnavailable(b.id)).toBe(true);
   await view.show("followed");
   expect(view.getSnapshot().page.rows).toEqual([b]);
 
@@ -3027,6 +3029,12 @@ test.each([
       rows.resolve(page([visibleA]));
     }
     await opening;
+    expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual(
+      countFirst ? [a.id] : [],
+    );
+    expect(view.currentMembership(a.id)?.unreadReplies).toBe(
+      countFirst ? a.unreadReplies : undefined,
+    );
     if (countFirst && !zeroFirst)
       expect(inboxHistory.emptyUnread).not.toHaveBeenCalled();
     else
@@ -3081,4 +3089,16 @@ test("checking a lost receipt from a channel retires the disk mark before either
   expect(inboxHistory.clear).toHaveBeenCalledWith(null, b.id);
   expect(inboxHistory.restore).not.toHaveBeenCalled();
   view.close();
+});
+
+test("recovery retires the saved Unread page even when Followed already matches", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  const read = { ...visibleA, unreadReplies: 0, unreadMentions: 0 };
+  account.readFollowedThreads.mockResolvedValueOnce(page([read]));
+  disk.resolve([]);
+  await view.show("followed");
+  view.beginMembershipRead()(read, "opening");
+  expect(inboxHistory.clear).not.toHaveBeenCalled();
+  view.beginMembershipRead()(read, true);
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
 });

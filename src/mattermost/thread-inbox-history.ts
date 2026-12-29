@@ -79,10 +79,13 @@ export function threadInboxHistory(
     emptyUnread(teamId: string, keep: boolean) {
       if (!lifetime.aborted) write(teamId, { kind: "emptyUnread", keep });
     },
-    channelsRead(channels: string[], collapsed: () => Promise<boolean>) {
+    channelsRead(
+      channels: string[],
+      collapsed?: () => Promise<boolean | undefined>,
+    ) {
       if (!channels.length || lifetime.aborted) return;
       lastWrite = history.publishAfterCommit(async () => {
-        if (await collapsed().catch(() => false)) return;
+        if (collapsed && (await collapsed().catch(() => false))) return;
         await execute(null, { kind: "channelsRead", channels });
       });
     },

@@ -855,7 +855,7 @@ export function openThreadInbox(
   let unreadAccepted = 0;
   function refreshTotals() {
     return run("totals", async (signal) => {
-      const started = pageReadOrder;
+      const started = ++pageReadOrder;
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
       return () => {
@@ -871,17 +871,25 @@ export function openThreadInbox(
           counts.value?.totalUnreadThreads === 0 &&
           value.totalUnreadThreads > 0;
         confirmedCoverage.clear();
-        totalsOrder = ++pageReadOrder;
+        totalsOrder =
+          value.totalUnreadThreads === 0 ? started : ++pageReadOrder;
         counts = { status: "ready", value };
         const unread = pages.unread;
         // Retire only snapshots requested before this count, independently
         // of which response arrived first.
-        if (unreadAccepted <= started && noUnreads())
-          account.inboxHistory?.emptyUnread(teamId, unreadRequested > started);
-        if (unread.restored && noUnreads()) {
-          // A real zero is newer than the disk snapshot. It does not cancel
-          // an outstanding signed page, which may contain a newer reply.
-          pages.unread = { ...unread, rows: [] };
+        if (unreadAccepted <= started && noUnreads()) {
+          const newer = unreadRequested > started;
+          account.inboxHistory?.emptyUnread(teamId, newer);
+          if (!newer) {
+            pending.get("unread")?.cancel();
+            pending.delete("unread");
+            cursors.unread.clear();
+            requestedEarlier.delete("unread");
+            refreshNeeded.delete("unread");
+            const rows =
+              unread.rows?.filter((row) => retainedRead?.id === row.id) ?? [];
+            pages.unread = { status: "ready", rows, nextBefore: null };
+          } else if (unread.restored) pages.unread = { ...unread, rows: [] };
           pruneRoots();
         }
         if (
@@ -1285,13 +1293,14 @@ export function openThreadInbox(
       return withMembership(row, mark);
     });
   }
-  function observeRead(mark: Read) {
+  function observeRead(mark: Read, recovery = true) {
     const rows = tabs.flatMap(
       (filter) => pages[filter].rows?.find((row) => row.id === mark.id) ?? [],
     );
     const changed = rows.some((row) => !sameRead(row, mark));
-    // A channel can recover a lost receipt before either inbox tab opens.
-    if (changed || !rows.length) {
+    // A matching Followed row says nothing about an older saved Unread
+    // page. Reconcile both even when the channel opened before either tab.
+    if (recovery || changed) {
       if (mark.unreadReplies) account.inboxHistory?.clear(null);
       else account.inboxHistory?.clear(null, mark.id);
     }
@@ -1419,10 +1428,10 @@ export function openThreadInbox(
     },
     beginMembershipRead() {
       const order = ++pageReadOrder;
-      return (mark: Read, reconcile = false) => {
+      return (mark: Read, reconcile: boolean | "opening" = false) => {
         const winner = observeMembership(mark, order);
         if (winner === mark) {
-          if (reconcile) observeRead(mark);
+          if (reconcile) observeRead(mark, reconcile !== "opening");
           if (previewReads.some(({ id }) => id === mark.id))
             observedDuringPreview.set(mark.id, mark);
           updatePageRoots();
