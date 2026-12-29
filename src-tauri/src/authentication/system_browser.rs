@@ -11,12 +11,12 @@ use uuid::Uuid;
 mod android;
 #[cfg(all(feature = "webview-check", target_os = "android"))]
 pub(crate) mod android_check;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple;
 #[cfg(all(feature = "webview-check", target_os = "macos"))]
 pub(crate) mod checks;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum SystemSignInError {
@@ -44,8 +44,8 @@ impl<R: Runtime> Drop for Owner<R> {
 fn dismiss<R: Runtime>(_app: &AppHandle<R>, _id: Uuid) {
     #[cfg(target_os = "linux")]
     linux::dismiss(_app, _id);
-    #[cfg(target_os = "macos")]
-    macos::dismiss(_app, _id);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    apple::dismiss(_app, _id);
     #[cfg(target_os = "android")]
     android::dismiss(_app, _id);
 }
@@ -138,9 +138,12 @@ fn reserve<R: Runtime>(
     Ok((owner, receive))
 }
 
-#[cfg(all(
-    feature = "webview-check",
-    any(target_os = "android", target_os = "macos")
+#[cfg(any(
+    all(
+        feature = "webview-check",
+        any(target_os = "android", target_os = "macos")
+    ),
+    all(target_os = "ios", target_env = "sim", feature = "ios-session-check")
 ))]
 async fn begin<R: Runtime>(
     window: &WebviewWindow<R>,
@@ -152,8 +155,8 @@ async fn begin<R: Runtime>(
     Ok((owner, receive))
 }
 
-#[cfg(target_os = "macos")]
-use macos::open;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use apple::open;
 
 #[cfg(target_os = "android")]
 use android::open;
@@ -161,11 +164,51 @@ use android::open;
 #[cfg(target_os = "linux")]
 use linux::open;
 
-#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android",
+    target_os = "linux"
+)))]
 async fn open<R: Runtime>(
     _window: &WebviewWindow<R>,
     _id: Uuid,
     _url: reqwest::Url,
 ) -> Result<(), PresentationError> {
     Err(PresentationError::Unsupported)
+}
+
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+pub(crate) async fn check_ios<R: Runtime>(
+    window: WebviewWindow<R>,
+) -> Result<(), PresentationError> {
+    use crate::authentication::{NativeAuthentication, browser::BrowserProvider};
+    use tauri::Manager;
+    // The consent prompt is cancelled before a user or provider is needed.
+    let attempt = BrowserSignIn::new(
+        NativeAuthentication::new("https://127.0.0.1").unwrap(),
+        BrowserProvider::GitLab,
+    );
+    let url = attempt.browser_url();
+    let (owner, result) = begin(&window, url.clone(), |_| Ok(())).await?;
+    if !matches!(
+        begin(&window, url, |_| Ok(())).await,
+        Err(PresentationError::Busy)
+    ) {
+        return Err(PresentationError::Unavailable);
+    }
+    owner_closed(window.app_handle());
+    if !matches!(result.await, Ok(Err(PresentationError::Cancelled))) {
+        return Err(PresentationError::Unavailable);
+    }
+    let old = owner.id;
+    drop(owner);
+    // Wait for dismissal on the main queue, then ensure the next attempt
+    // remains reserved even when the previous browser completes late.
+    apple::check_dismissed(&window).await?;
+    let (next, _rx) = reserve(&window, |_| Ok(()))?;
+    if PRESENTATION.deliver(old, Ok("stale".into())) || PRESENTATION.waiting() != Some(next.id) {
+        return Err(PresentationError::Unavailable);
+    }
+    Ok(())
 }

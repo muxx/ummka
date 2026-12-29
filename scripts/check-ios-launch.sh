@@ -27,26 +27,26 @@ cleanup() {
     exit "$status"
 }
 
-check_keychain() {
+check_sessions() {
     local i device=$1 id=io.github.muxx.ummka.dev.keychain data phase receipt
     xcrun simctl install "$device" "$tools/Keychain.app"
     data=$(xcrun simctl get_app_container "$device" "$id" data)
     [[ -d "$data/tmp" ]] || return 1
-    for phase in save restore cleanup; do
-        receipt="$data/tmp/keychain-$phase"
+    for phase in save restore cleanup browser; do
+        receipt="$data/tmp/session-$phase"
         [[ ! -e "$receipt" ]] || return 1
-        SIMCTL_CHILD_UMMKA_IOS_KEYCHAIN_CHECK=$phase xcrun simctl launch "$device" "$id"
-        for ((i=0; i<120; ++i)); do
+        SIMCTL_CHILD_UMMKA_IOS_SESSION_CHECK=$phase xcrun simctl launch "$device" "$id"
+        for ((i=0; i<360; ++i)); do
             if [[ -f "$receipt" ]]; then break; fi
             sleep 0.25
         done
         if ! grep -Fxq passed "$receipt"; then
-            echo "Keychain $phase failed on $type" >&2
+            echo "Session check $phase failed on $type" >&2
             return 1
         fi
         xcrun simctl terminate "$device" "$id"
     done
-    echo "Verified Keychain and offline history across three launches on $type"
+    echo "Verified Keychain, offline history and system browser cancellation on $type"
 }
 
 check_device() (
@@ -67,7 +67,7 @@ check_device() (
         .result == "Passed" and .totalTestCount == 1 and .passedTests == 1 and .skippedTests == 0
     ' >/dev/null || { echo "Missing or unsuccessful launch test on $type" >&2; exit 1; }
     echo "Verified server address before and after relaunch on $type"
-    check_keychain "$device"
+    check_sessions "$device"
 )
 
 for type in "${types[@]}"; do

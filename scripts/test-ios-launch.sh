@@ -18,12 +18,12 @@ if [[ $# == 2 ]]; then
                 mkdir -p "$PWD/$3/tmp"
                 echo "$PWD/$3" ;;
             "simctl launch")
-                phase=$SIMCTL_CHILD_UMMKA_IOS_KEYCHAIN_CHECK
+                phase=$SIMCTL_CHILD_UMMKA_IOS_SESSION_CHECK
                 echo "$phase $3" >> events
-                if [[ $scenario == denied && $phase == restore ]]; then
-                    echo failed > "$3/tmp/keychain-$phase"
+                if [[ $scenario == denied && $phase == restore || $scenario == browser-error && $phase == browser ]]; then
+                    echo failed > "$3/tmp/session-$phase"
                 else
-                    echo passed > "$3/tmp/keychain-$phase"
+                    echo passed > "$3/tmp/session-$phase"
                 fi ;;
             "simctl terminate") echo "stop $3" >> events ;;
             "simctl io") echo "capture $3" >> events ;;
@@ -56,7 +56,7 @@ pad=new-com.apple.CoreSimulator.SimDeviceType.iPad-A16
 verify() {
     local status=0
     : >"$work/events"
-    rm -f "$work"/new-*/tmp/keychain-*
+    rm -f "$work"/new-*/tmp/session-*
     bash "$0" "$1" "$work" >"$work/log" 2>&1 || status=$?
     if [[ $status != "$2" ]] || ! diff -u <(printf '%s\n' "${@:3}") "$work/events"; then
         cat "$work/log" >&2
@@ -64,10 +64,11 @@ verify() {
         exit 1
     fi
 }
-phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "cleanup $phone" "stop $phone" "delete $phone")
-pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "cleanup $pad" "stop $pad" "delete $pad")
+phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "cleanup $phone" "stop $phone" "browser $phone" "stop $phone" "delete $phone")
+pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "cleanup $pad" "stop $pad" "browser $pad" "stop $pad" "delete $pad")
 verify passed 0 "${phone_ok[@]}" "${pad_ok[@]}"
 verify denied 1 "save $phone" "stop $phone" "restore $phone" "capture $phone" "delete $phone"
+verify browser-error 1 "${phone_ok[@]:0:7}" "capture $phone" "delete $phone"
 verify empty 1 "capture $phone" "delete $phone"
 verify skipped 1 "capture $phone" "delete $phone"
 verify failed 65 "${phone_ok[@]}" "capture $pad" "delete $pad"

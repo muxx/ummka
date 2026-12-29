@@ -17,6 +17,8 @@ pub mod device_document;
 mod external_post_link;
 pub mod history;
 mod installation_url;
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+mod ios_session_check;
 #[cfg(all(test, desktop))]
 mod ipc_test;
 #[cfg(any(target_os = "android", test))]
@@ -490,6 +492,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                     webview.state::<device_document::picker::file_drop::FileDrop>().clear();
                 }
             }
+            #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+            if load.event() == tauri::webview::PageLoadEvent::Finished && webview.label() == "main" {
+                ios_session_check::browser(webview);
+            }
             #[cfg(feature = "webview-check")]
             if load.event() == tauri::webview::PageLoadEvent::Finished {
                 #[cfg(target_os = "macos")]
@@ -513,8 +519,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-keychain-check"))]
-    credentials::ios::checks::start();
+    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+    ios_session_check::storage();
     #[cfg(target_os = "linux")]
     app_updates::linux::appimage::detect();
     let config = context();

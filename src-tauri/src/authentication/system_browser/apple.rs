@@ -5,12 +5,15 @@ use objc2::{
     AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained,
     runtime::ProtocolObject,
 };
-use objc2_app_kit::NSWindow;
+#[cfg(target_os = "macos")]
+use objc2_app_kit::NSWindow as AnchorWindow;
 use objc2_authentication_services::{
     ASWebAuthenticationPresentationContextProviding, ASWebAuthenticationSession,
     ASWebAuthenticationSessionErrorCode, ASWebAuthenticationSessionErrorDomain,
 };
 use objc2_foundation::{MainThreadMarker, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
+#[cfg(target_os = "ios")]
+use objc2_ui_kit::{UIView, UIWindow as AnchorWindow};
 use std::cell::RefCell;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 use tokio::sync::oneshot;
@@ -19,12 +22,12 @@ use uuid::Uuid;
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Retained<NSWindow>]
+    #[ivars = Retained<AnchorWindow>]
     struct UmmkaBrowserAnchor;
     unsafe impl NSObjectProtocol for UmmkaBrowserAnchor {}
     unsafe impl ASWebAuthenticationPresentationContextProviding for UmmkaBrowserAnchor {
         #[unsafe(method_id(presentationAnchorForWebAuthenticationSession:))]
-        fn presentation_anchor(&self, _session: &ASWebAuthenticationSession) -> Retained<NSWindow> {
+        fn presentation_anchor(&self, _session: &ASWebAuthenticationSession) -> Retained<AnchorWindow> {
             self.ivars().clone()
         }
     }
@@ -61,18 +64,54 @@ pub(super) async fn open<R: Runtime>(
 ) -> Result<(), PresentationError> {
     let (send, started) = oneshot::channel();
     let owner = window.clone();
+    #[cfg(target_os = "macos")]
     window
         .run_on_main_thread(move || {
-            let _ = send.send(start(&owner, id, &url));
+            let _ =
+                send.send(mac_anchor(&owner).and_then(|anchor| start(&owner, id, &url, anchor)));
+        })
+        .map_err(|_| PresentationError::Unavailable)?;
+    #[cfg(target_os = "ios")]
+    window
+        .with_webview(move |webview| {
+            let _ =
+                send.send(ios_anchor(webview).and_then(|anchor| start(&owner, id, &url, anchor)));
         })
         .map_err(|_| PresentationError::Unavailable)?;
     started.await.map_err(|_| PresentationError::Unavailable)?
+}
+
+#[cfg(target_os = "ios")]
+fn ios_anchor(
+    webview: tauri::webview::PlatformWebview,
+) -> Result<Retained<AnchorWindow>, PresentationError> {
+    MainThreadMarker::new().ok_or(PresentationError::Unavailable)?;
+    // Tauri lends this WKWebView (a UIView) for the duration of with_webview.
+    // Present from its own scene, including when another iPad window is active.
+    let view = unsafe { webview.inner().cast::<UIView>().as_ref() }
+        .ok_or(PresentationError::Unavailable)?;
+    view.window().ok_or(PresentationError::Unavailable)
+}
+
+#[cfg(target_os = "macos")]
+fn mac_anchor<R: Runtime>(
+    window: &WebviewWindow<R>,
+) -> Result<Retained<AnchorWindow>, PresentationError> {
+    MainThreadMarker::new().ok_or(PresentationError::Unavailable)?;
+    let raw = window
+        .ns_window()
+        .map_err(|_| PresentationError::Unavailable)?;
+    // Tauri returns the live NSWindow for this WebviewWindow. Keep it for the system dialog.
+    let retained = unsafe { Retained::retain(raw.cast::<AnchorWindow>()) }
+        .ok_or(PresentationError::Unavailable)?;
+    Ok(retained)
 }
 
 fn start<R: Runtime>(
     window: &WebviewWindow<R>,
     id: Uuid,
     url: &reqwest::Url,
+    anchor: Retained<AnchorWindow>,
 ) -> Result<(), PresentationError> {
     if PRESENTATION.waiting() != Some(id) {
         return Err(PresentationError::Cancelled);
@@ -80,7 +119,23 @@ fn start<R: Runtime>(
     if DISPLAYED.with(|slot| slot.borrow().is_some()) {
         return Err(PresentationError::Busy);
     }
-    let prepared = prepare(window, id, url)?;
+    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+    let expected = anchor.clone();
+    let prepared = prepare(window, id, url, anchor)?;
+    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+    {
+        let marker = MainThreadMarker::new().ok_or(PresentationError::Unavailable)?;
+        let provider = unsafe { prepared.session.presentationContextProvider(marker) }
+            .ok_or(PresentationError::Unavailable)?;
+        // objc2 only generates the protocol method on macOS. This is the
+        // UIKit selector implemented by UmmkaBrowserAnchor above.
+        let actual: Retained<AnchorWindow> = unsafe {
+            msg_send![&*provider, presentationAnchorForWebAuthenticationSession: &*prepared.session]
+        };
+        if Retained::as_ptr(&actual) != Retained::as_ptr(&expected) {
+            return Err(PresentationError::Unavailable);
+        }
+    }
     let session = prepared.session.clone();
     DISPLAYED.with(|slot| slot.replace(Some(prepared)));
     if unsafe { session.start() } {
@@ -95,14 +150,9 @@ fn prepare<R: Runtime>(
     window: &WebviewWindow<R>,
     id: Uuid,
     url: &reqwest::Url,
+    retained: Retained<AnchorWindow>,
 ) -> Result<Presented, PresentationError> {
     let marker = MainThreadMarker::new().ok_or(PresentationError::Unavailable)?;
-    let raw = window
-        .ns_window()
-        .map_err(|_| PresentationError::Unavailable)?;
-    // Tauri returns the live NSWindow for this WebviewWindow. Keep it for the system dialog.
-    let retained = unsafe { Retained::retain(raw.cast::<NSWindow>()) }
-        .ok_or(PresentationError::Unavailable)?;
     let allocated = marker.alloc::<UmmkaBrowserAnchor>().set_ivars(retained);
     let anchor: Retained<UmmkaBrowserAnchor> = unsafe { msg_send![super(allocated), init] };
     let destination = NSURL::URLWithString(&NSString::from_str(url.as_str()))
@@ -142,12 +192,25 @@ fn prepare<R: Runtime>(
         }
     });
     // This initializer is available on macOS 10.15, including releases predating the newer callback object.
+    #[cfg(target_os = "macos")]
     #[allow(deprecated)]
     let session = unsafe {
         ASWebAuthenticationSession::initWithURL_callbackURLScheme_completionHandler(
             ASWebAuthenticationSession::alloc(),
             &destination,
             Some(&scheme),
+            RcBlock::as_ptr(&completion),
+        )
+    };
+    #[cfg(target_os = "ios")]
+    let session = unsafe {
+        // iOS 18 supports the callback object. The shared parser validates the
+        // complete callback and server before the native session can be saved.
+        let callback = objc2_authentication_services::ASWebAuthenticationSessionCallback::callbackWithCustomScheme(&scheme);
+        ASWebAuthenticationSession::initWithURL_callback_completionHandler(
+            ASWebAuthenticationSession::alloc(),
+            &destination,
+            &callback,
             RcBlock::as_ptr(&completion),
         )
     };
@@ -160,13 +223,13 @@ fn prepare<R: Runtime>(
     })
 }
 
-#[cfg(feature = "webview-check")]
+#[cfg(all(target_os = "macos", feature = "webview-check"))]
 pub(super) fn check_anchor<R: Runtime>(
     window: &WebviewWindow<R>,
     url: &reqwest::Url,
 ) -> Result<(), PresentationError> {
     let marker = MainThreadMarker::new().ok_or(PresentationError::Unavailable)?;
-    let presented = prepare(window, Uuid::new_v4(), url)?;
+    let presented = prepare(window, Uuid::new_v4(), url, mac_anchor(window)?)?;
     // Read back the actual protocol provider from AuthenticationServices and ask it for its UI window.
     let provider = unsafe { presented.session.presentationContextProvider(marker) }
         .ok_or(PresentationError::Unavailable)?;
@@ -179,4 +242,20 @@ pub(super) fn check_anchor<R: Runtime>(
         return Err(PresentationError::Unavailable);
     }
     Ok(())
+}
+
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+pub(super) async fn check_dismissed<R: Runtime>(
+    window: &WebviewWindow<R>,
+) -> Result<(), PresentationError> {
+    let (send, receive) = oneshot::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = send.send(DISPLAYED.with(|slot| slot.borrow().is_none()));
+        })
+        .map_err(|_| PresentationError::Unavailable)?;
+    match receive.await {
+        Ok(true) => Ok(()),
+        _ => Err(PresentationError::Unavailable),
+    }
 }

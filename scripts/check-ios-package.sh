@@ -51,12 +51,12 @@ npm run tauri -- ios build --ci --target aarch64-sim --no-sign -- --locked
     cp -R "$project"/{*.m,*.yml,keychain-check.plist,Assets.xcassets} "$tools/probe/$project/"
     cd "$tools/probe"
     "$tools/xcodegen/bin/xcodegen" generate --spec "$project/keychain-check.yml"
-    npm run tauri -- ios build --ci --target aarch64-sim --no-sign --features ios-keychain-check \
+    npm run tauri -- ios build --ci --target aarch64-sim --no-sign --features ios-session-check \
         --config '{"identifier":"io.github.muxx.ummka.dev.keychain","build":{"beforeBuildCommand":""}}' -- --locked
     test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.github.muxx.ummka.dev.keychain
     grep -aFq '<key>application-identifier</key>' "$app/Ummka"
     grep -aFq '<string>io.github.muxx.ummka.dev.keychain</string>' "$app/Ummka"
-    grep -aFq UMMKA_IOS_KEYCHAIN_CHECK "$app/Ummka"
+    grep -aFq UMMKA_IOS_SESSION_CHECK "$app/Ummka"
     mv "$app" "$tools/Keychain.app"
 )
 
@@ -84,7 +84,7 @@ check_bundle() {
     local bundle=$1 platform=$2 macho=$3 entry
     check_manifest "$bundle/Info.plist" "$platform" || { echo "Invalid $platform bundle metadata" >&2; exit 1; }
     check_binary "$bundle/Ummka" "$macho" || { echo "Expected an ARM64 $macho binary" >&2; exit 1; }
-    if grep -aFq UMMKA_IOS_KEYCHAIN_CHECK "$bundle/Ummka"; then
+    if grep -aFq UMMKA_IOS_SESSION_CHECK "$bundle/Ummka"; then
         echo "Unexpected Keychain test entry point in $bundle" >&2
         exit 1
     fi

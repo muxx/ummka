@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-keychain-check"))]
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
 pub(crate) mod checks;
 #[cfg(target_os = "ios")]
 mod security;
