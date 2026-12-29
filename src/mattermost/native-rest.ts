@@ -1011,8 +1011,11 @@ export async function openAccountRestConnection(
   const followedThreads = accountFollowedThreads(
     config,
     readWhileOpen,
-    (receipt, teamId) => {
-      inboxHistory.clear(teamId);
+    (receipt, removed) => {
+      // A personal thread is shared by every team. A read or unfollow
+      // only affects pages with that root. New memberships and bulk
+      // receipts may change the first page even when the root was absent.
+      inboxHistory.clear(null, receipt?.threadId ?? removed);
       notifyLocalReads([], true, undefined, receipt);
     },
   );
@@ -2497,6 +2500,25 @@ export async function openAccountRestConnection(
         withAbortSignals([signal, accountLifetime.signal], (active) =>
           channelEvents.observeChannelEvents(
             async (notice, delivery) => {
+              if (
+                notice.kind === "followedThreadsChanged" &&
+                notice.change === "following"
+              ) {
+                inboxHistory.clear(
+                  null,
+                  notice.following ? undefined : notice.threadId,
+                );
+              } else if (
+                notice.kind === "ownReadChange" &&
+                notice.scope !== "channelViews"
+              ) {
+                inboxHistory.clear(
+                  null,
+                  notice.scope === "thread" && !notice.unreadReplies
+                    ? notice.threadId
+                    : undefined,
+                );
+              }
               if (isAndroid && notice.kind === "ownReadChange") {
                 void clearRemoteAndroidReads(
                   rid,
@@ -2893,7 +2915,7 @@ export async function openAccountRestConnection(
       );
     },
     readFollowedThreads: readCheckedThreadPage,
-    inboxHistory,
+    inboxHistory: { clear: inboxHistory.clear, restore: inboxHistory.restore },
     async publishFollowedThreads(
       ...args: Parameters<typeof readCheckedThreadPage>
     ) {
@@ -3375,7 +3397,7 @@ export async function openAccountRestConnection(
               collapsedThreads,
             ),
         });
-        inboxHistory.clear(teamId);
+        if (result) inboxHistory.clear(null);
         notifyLocalReads([channelId], true);
         return result;
       });
@@ -4496,7 +4518,10 @@ export async function openAccountRestConnection(
     },
     close() {
       retire("unknown_connection");
-      return connection.close();
+      const clearing = inboxHistory.drain();
+      return clearing
+        ? clearing.then(() => connection.close())
+        : connection.close();
     },
     readAttachmentImage(request: AttachmentImageRequest, signal?: AbortSignal) {
       return withAccountLifetime(

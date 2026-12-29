@@ -2307,7 +2307,7 @@ test("opening a saved inbox row offline shows its local replies without writing 
     async (_query, _signal, show) => show([inboxItem(source)]),
   );
   const account = mount(true, false, {
-    inboxHistory: { restore, clear: vi.fn(), begin: vi.fn() },
+    inboxHistory: { restore, clear: vi.fn() },
   });
   const source = unreadInbox(account);
   const savedReply = {
@@ -2334,5 +2334,28 @@ test("opening a saved inbox row offline shows its local replies without writing 
   fireEvent.click(row);
   expect(await screen.findByText("Saved offline reply")).toBeTruthy();
   expect(account.readThreadPage).not.toHaveBeenCalled();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
+test("losing transport during the first visit keeps the pending local inbox read", async () => {
+  const disk = deferred<void>();
+  const restore = vi.fn<Connection["inboxHistory"]["restore"]>(
+    async (_query, signal, show) => {
+      await disk.promise;
+      if (!signal.aborted) show([inboxItem(source)]);
+    },
+  );
+  const account = mount(true, true, {
+    inboxHistory: { restore, clear: vi.fn() },
+  });
+  const source = unreadInbox(account);
+  account.readFollowedThreads.mockImplementation(() => new Promise(() => {}));
+  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  await waitFor(() => expect(restore).toHaveBeenCalledOnce());
+  await act(async () => account.setOnline(false));
+  await act(async () => disk.resolve());
+  expect(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  ).toBeTruthy();
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });

@@ -9,6 +9,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 pub(super) const CLEAR: &str = "DELETE FROM history_thread_inbox WHERE owner=1 AND team_id=?1";
+// A personal thread can be listed under every team. Discard affected
+// snapshots and retire all outstanding reservations, including pages that
+// did not contain the thread when they were last published.
+const INVALIDATE: &str = "UPDATE history_thread_inbox SET pending=NULL,
+    rows_json=CASE WHEN ?1 IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM json_each(rows_json) WHERE json_extract(value,'$.id')=?1
+    ) THEN rows_json END WHERE owner=1";
 const BEGIN: &str = "INSERT INTO history_thread_inbox(team_id,unread,pending)
     SELECT team_id,?2,lower(hex(randomblob(16))) FROM joined_team WHERE team_id=?1
     ON CONFLICT(owner,team_id,unread) DO UPDATE SET pending=excluded.pending RETURNING pending";
@@ -36,7 +43,10 @@ pub(crate) enum Operation {
         token: String,
         rows: Vec<Membership>,
     },
-    Clear,
+    Clear {
+        #[serde(rename = "threadId")]
+        thread_id: Option<String>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -145,6 +155,19 @@ fn read_page(tx: &Transaction<'_>, team: &str, unread: bool) -> Result<ResultPag
 }
 
 impl AccountHistory {
+    pub(crate) fn invalidate_thread_inboxes(
+        &mut self,
+        thread_id: Option<&str>,
+    ) -> Result<ResultPage, HistoryError> {
+        if thread_id.is_some_and(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            tx.execute(INVALIDATE, [thread_id])?;
+            Ok(ResultPage::Applied)
+        })
+    }
+
     pub(crate) fn thread_inbox_history(
         &mut self,
         team: &str,
@@ -184,7 +207,8 @@ impl AccountHistory {
                         },
                     )
                 }
-                Operation::Clear => {
+                Operation::Clear { thread_id: Some(_) } => Err(HistoryError::InvalidDirectory),
+                Operation::Clear { thread_id: None } => {
                     tx.execute(CLEAR, [team])?;
                     Ok(ResultPage::Applied)
                 }

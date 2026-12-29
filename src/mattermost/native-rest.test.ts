@@ -3306,6 +3306,7 @@ test("opens a native account by installation and user ID", async () => {
     "getSavedPostUpperBound",
     "hasCachedOriginal",
     "imageSources",
+    "inboxHistory",
     "incomingTyping",
     "inviteTeamEmails",
     "inviteTeamGuests",
@@ -4570,6 +4571,7 @@ test("stores the exact signed unread counters and skips the POST after losing th
       memberOrder: "12",
       channel: { id: channelId, ...counts },
     });
+    ipc.mockResolvedValueOnce({ kind: "applied" });
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toEqual({ channelId, order: "12", counts });
@@ -4585,10 +4587,18 @@ test("stores the exact signed unread counters and skips the POST after losing th
       "begin_sidebar_load",
       expect.anything(),
     );
+    expect(ipc).toHaveBeenCalledWith("thread_inbox_history", {
+      rid: 7,
+      teamId: null,
+      operation: { kind: "clear" },
+    });
     ipc.mockResolvedValueOnce(null);
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toBeNull();
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "thread_inbox_history"),
+    ).toHaveLength(1);
     expect(write).toHaveBeenCalledTimes(1);
   } finally {
     write.mockRestore();
@@ -9804,3 +9814,61 @@ test.each(["missing", "changed", "valid"])(
     }
   },
 );
+
+test("a confirmed remote unfollow retires saved memberships before replacement pages can publish", async () => {
+  const receive = vi
+    .fn<
+      ReturnType<
+        typeof eventBridge.accountChannelEvents
+      >["observeChannelEvents"]
+    >()
+    .mockResolvedValue();
+  const bridge = vi
+    .spyOn(eventBridge, "accountChannelEvents")
+    .mockReturnValue({
+      observeChannelEvents: receive,
+      sendTyping: vi.fn(),
+      revokePersonal: vi.fn(),
+      hasPersonal: vi.fn(),
+    });
+  const operations: unknown[] = [];
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "open_rest_connection") return 27;
+    if (command === "thread_inbox_history") {
+      operations.push(args);
+      return { kind: "applied" };
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const threadId = "p".repeat(26);
+  const teamId = "t".repeat(26);
+  try {
+    await account.observeChannelEvents(async () => {
+      await account.inboxHistory.restore(
+        { teamId, unread: true },
+        account.lifetime,
+        vi.fn(),
+      );
+    }, account.lifetime);
+    const apply = receive.mock.calls[0][0];
+    await apply(
+      {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId,
+        following: false,
+      },
+      account.lifetime,
+    );
+    expect(operations).toEqual([
+      { rid: 27, teamId: null, operation: { kind: "clear", threadId } },
+      { rid: 27, teamId, operation: { kind: "read", unread: true } },
+    ]);
+  } finally {
+    bridge.mockRestore();
+    await account.close();
+  }
+});

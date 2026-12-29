@@ -755,6 +755,9 @@ export function openThreadInbox(
   function cancelReads() {
     for (const { controller } of restoring.values()) controller.abort();
     restoring.clear();
+    cancelTransport();
+  }
+  function cancelTransport() {
     for (const task of pending.values()) task.cancel();
     pending.clear();
   }
@@ -1651,8 +1654,8 @@ export function openThreadInbox(
     refreshReadState,
     disconnect() {
       if (closed) return;
-      // Local receipts can replace the request that owned the online signal.
-      cancelReads();
+      // Keep local reads alive across transport loss.
+      cancelTransport();
       for (const filter of tabs)
         if (pages[filter].rows) refreshNeeded.add(filter);
       publish();

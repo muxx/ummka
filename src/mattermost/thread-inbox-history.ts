@@ -29,23 +29,39 @@ export function threadInboxHistory(
   history: History,
   lifetime: AbortSignal,
 ) {
+  let lastClear: Promise<unknown> | undefined;
+  let revision = 0;
   function run(
-    teamId: string,
-    operation: object,
+    teamId: string | null,
+    operation: { kind: string; [key: string]: unknown },
     signal?: AbortSignal,
     show?: (items: Items) => void,
   ) {
+    const started = revision;
     return history.publishAfterCommit(async () => {
-      if (lifetime.aborted || signal?.aborted) return;
-      const result = await invoke<ResultPage>("thread_inbox_history", {
-        rid,
-        teamId,
-        operation,
-      }).catch(() => undefined);
-      if (lifetime.aborted || signal?.aborted) return;
+      // A confirmed change must reach disk even if the UI closes while
+      // the operation is waiting behind a previous publication.
+      if (operation.kind !== "clear" && (lifetime.aborted || signal?.aborted))
+        return;
+      let result: ResultPage;
+      try {
+        result = await invoke<ResultPage>("thread_inbox_history", {
+          rid,
+          teamId,
+          operation,
+        });
+      } catch {
+        return;
+      }
+      if (lifetime.aborted || signal?.aborted || revision !== started) return;
       if (result?.kind === "saved" && result.items.length) show?.(result.items);
       return result;
     });
+  }
+  function clear(teamId: string | null, threadId?: string) {
+    if (lifetime.aborted) return;
+    revision++;
+    lastClear = run(teamId, { kind: "clear", ...(threadId && { threadId }) });
   }
   return {
     async restore(
@@ -55,9 +71,8 @@ export function threadInboxHistory(
     ) {
       await run(teamId, { kind: "read", unread }, signal, show);
     },
-    clear(teamId: string) {
-      void run(teamId, { kind: "clear" });
-    },
+    clear,
+    drain: () => lastClear,
     begin(
       { teamId, unread, before, perPage = 25 }: Query,
       signal?: AbortSignal,

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   Configuration,
+  JSONApiResponse,
   PostFromJSON,
   PostsApi,
   ResponseError,
@@ -530,7 +531,7 @@ test("only a confirmed local unfollow refreshes the account's unread totals", as
     "confirm",
   );
   expect(changed).toHaveBeenCalledOnce();
-  expect(changed).toHaveBeenCalledWith(undefined, team);
+  expect(changed).toHaveBeenCalledWith(undefined, post.id);
 });
 
 test("only a checked first page saves inbox order and revisions, without preview content", async () => {
@@ -634,3 +635,37 @@ test.each(["saved", "missing", "failed", "interrupted", "closed"])(
     await (closing ?? account.close());
   },
 );
+
+test("closing the account drains a confirmed read queued behind a snapshot", async () => {
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const order: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "open_rest_connection") return 471;
+    if (cmd === "close_rest_connection") order.push("closed");
+    if (cmd === "thread_inbox_history") {
+      const { operation } = args as { operation: { kind: string } };
+      order.push(operation.kind);
+      if (operation.kind === "read") await hold;
+      return { kind: "applied" };
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/sub",
+    user,
+  );
+  vi.spyOn(
+    ThreadsApi.prototype,
+    "updateThreadsReadForUserRaw",
+  ).mockResolvedValue(new JSONApiResponse(Response.json({ status: "OK" })));
+  const read = account.inboxHistory.restore(query, account.lifetime, vi.fn());
+  await vi.waitFor(() => expect(order).toEqual(["read"]));
+  await account.markTeamThreadsRead(team);
+  const closing = account.close();
+  expect(order).toEqual(["read"]);
+  release();
+  await Promise.all([read, closing]);
+  expect(order).toEqual(["read", "clear", "closed"]);
+});

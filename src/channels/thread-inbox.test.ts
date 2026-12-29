@@ -2898,7 +2898,13 @@ test.each(["empty", "signed", "denied", "closed", "disconnected"])(
     disk.resolve([visibleA]);
     await inboxHistory.restore.mock.results[0].value;
     expect(view.getSnapshot().page.rows).toEqual(
-      outcome === "empty" ? [] : outcome === "signed" ? [b] : null,
+      outcome === "empty"
+        ? []
+        : outcome === "signed"
+          ? [b]
+          : outcome === "disconnected"
+            ? [visibleA]
+            : null,
     );
     if (outcome === "denied")
       expect(inboxHistory.clear).toHaveBeenCalledWith(teamId);
