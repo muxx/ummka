@@ -356,7 +356,11 @@ pub type AccessCheck = std::sync::Arc<dyn Fn() -> Result<(), CredentialError> + 
 /// Native, per-account credential storage. Call these blocking operations off the UI thread.
 pub trait CredentialStore {
     /// A fast blocking check for stores where access can expire while a session is open.
-    fn access_check(&self) -> Option<AccessCheck> {
+    fn access_check(
+        &self,
+        _account: &Account,
+        _generation: Option<[u8; 16]>,
+    ) -> Option<AccessCheck> {
         None
     }
 

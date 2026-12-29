@@ -91,7 +91,6 @@ pub(super) struct Keychain {
     items: Arc<dyn Items + Send>,
     root: PathBuf,
     cache: PathBuf,
-    access: super::AccessCheck,
 }
 
 fn writer() -> Result<std::sync::MutexGuard<'static, ()>, CredentialError> {
@@ -132,19 +131,8 @@ impl Keychain {
                 fresh
             }
         };
-        // Probe the non-secret device marker with the same protection class as
-        // the bearer. No SQLite work or writer lock on the request path.
-        let vault = items.clone();
-        let access = Arc::new(move || {
-            if vault.load(&key)?.as_deref() == Some(scope.as_bytes().as_slice()) {
-                Ok(())
-            } else {
-                Err(CredentialError::SessionUnavailable)
-            }
-        });
         let scope = scope.to_string();
         Ok(Self {
-            access,
             profile: profile.to_owned(),
             items,
             root: home.join("Library/Application Support").join(&scope),
@@ -262,8 +250,30 @@ enum RemovalState {
 }
 
 impl CredentialStore for Keychain {
-    fn access_check(&self) -> Option<super::AccessCheck> {
-        Some(self.access.clone())
+    fn access_check(
+        &self,
+        account: &Account,
+        generation: Option<[u8; 16]>,
+    ) -> Option<super::AccessCheck> {
+        // Only observe. A request must never create a database or finish cleanup.
+        let items = self.items.clone();
+        let root = self.root.clone();
+        let account = account.clone();
+        let profile = self.profile.clone();
+        Some(Arc::new(move || {
+            let key = Key::new(&profile, account.installation())?;
+            let bytes = items
+                .load(&key)?
+                .ok_or(CredentialError::SessionUnavailable)?;
+            let login = Login::decode(&bytes)?;
+            if login.user_id != account.user_id()
+                || login.token.history_generation != generation
+                || HistoryDatabase::stored_generation(&root, &account)? != generation
+            {
+                return Err(CredentialError::SessionUnavailable);
+            }
+            Ok(())
+        }))
     }
 
     fn persist(

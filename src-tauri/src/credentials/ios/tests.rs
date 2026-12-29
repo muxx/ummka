@@ -421,6 +421,17 @@ async fn only_the_committed_login_can_sign_out_after_an_interrupted_renewal() {
     let mut history = sessions.open_history(active.clone()).await.unwrap();
     let channel = "c".repeat(26);
     history.save_draft(&channel, None, None, "draft").unwrap();
+    let saved = store.root.with_extension("hidden");
+    std::fs::rename(&store.root, &saved).unwrap();
+    assert!(
+        active
+            .dispatch::<(), _>(|_| async { panic!("missing database") })
+            .await
+            .is_err()
+    );
+    assert!(sessions.restore(SITE, id).await.is_err());
+    assert!(!store.root.exists());
+    std::fs::rename(saved, &store.root).unwrap();
     let key = Key::new(&store.profile, SITE).unwrap();
     let mut staged = SessionToken::new("renewal").unwrap();
     staged.history_generation = Some(history.generation());
@@ -434,6 +445,14 @@ async fn only_the_committed_login_can_sign_out_after_an_interrupted_renewal() {
     items
         .store(&key, &Login::encode(&account, &staged, [7; 16]), true)
         .unwrap();
+    assert!(
+        active
+            .dispatch::<(), _>(|_| async { panic!("staged renewal") })
+            .await
+            .is_err()
+    );
+    assert!(sessions.restore(SITE, id).await.is_err());
+    assert!(sessions.has_retired_cleanup(active.clone()).await.unwrap());
     assert!(store.read(&account).unwrap().is_none());
     assert_eq!(
         store.remove_matching(&account, &staged),

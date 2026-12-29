@@ -227,8 +227,8 @@ impl SessionState {
 impl AccountSession {
     fn new(account: Account, token: SessionToken, store: &dyn CredentialStore) -> Arc<Self> {
         Arc::new(Self {
+            access: store.access_check(&account, token.history_generation),
             account,
-            access: store.access_check(),
             profile_writes: Default::default(),
             emoji: Default::default(),
             representation_transfers: Mutex::default(),
@@ -357,7 +357,7 @@ impl AccountSessions {
         };
         self.change(session.account.installation().to_owned(), move |state| {
             if let Some(active) = state.active(&session.account)
-                && (Arc::ptr_eq(&active, &session) || active.history_generation != Some(generation))
+                && active.history_generation != Some(generation)
             {
                 return Ok(false);
             }
