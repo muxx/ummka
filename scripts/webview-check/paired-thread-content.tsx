@@ -36,39 +36,147 @@ function gate() {
   return { wait, release };
 }
 
+type Position = [left: number, top: number];
+
+function moved([x, y]: Position, [left, top]: Position) {
+  return Math.abs(x - left) > 1 || Math.abs(y - top) > 1;
+}
+
 // WebKitGTK has no signed HTTP test runner. Replay the two publications
 // using the real panel, including day groups, loaders and receipt divider.
 export async function checkPairedContent(width: number) {
   if (window.innerWidth !== width)
     throw Error("Wrong thread viewport " + [window.innerWidth, width]);
-  for (const count of [3, 14]) {
-    for (const overnight of [false, true]) {
-      const up = await renderPair(count, "up", overnight);
-      const down = await renderPair(count, "down", overnight);
-      if (Math.abs(up - down) > 1)
-        throw Error(
-          "Page order changed reply position " + [width, count, up, down],
+  const openings: Opening[] = [{ kind: "notification" }];
+  for (const count of [3, 14] as const)
+    for (const overnight of [false, true])
+      openings.push({ kind: "unread", count, overnight });
+  for (const scenario of openings) {
+    const up = await renderPair(scenario, "up");
+    const down = await renderPair(scenario, "down");
+    if (moved(up, down))
+      throw Error(
+        "Page order changed reply position " +
+          [width, JSON.stringify(scenario), up, down],
+      );
+  }
+  await renderPair({ kind: "lateScroll" }, "down");
+}
+
+type Opening =
+  | { kind: "notification" | "lateScroll" }
+  | { kind: "unread"; count: 3 | 14; overnight: boolean };
+
+// Scroll corrections can move a row and undo the shift without any DOM
+// mutation. Keep sampling across tasks, including the slow-page case.
+function watchFrames(
+  host: HTMLElement,
+  capture: (source: "frame" | "scroll") => void,
+) {
+  // A later animation callback can move the feed after our last sample.
+  // Read that offset in capture phase, before ThreadFeed restores its anchor.
+  const scroll = () => capture("scroll");
+  host.addEventListener("scroll", scroll, true);
+  let sampled = 0;
+  let ready: (() => void) | undefined;
+  function sample() {
+    frame = requestAnimationFrame(sample);
+    capture("frame");
+    // Resolve at the start of the next frame, after both full frames
+    // and the scroll events queued by the second frame's later callbacks.
+    if (++sampled === 3) ready?.();
+  }
+  let frame = requestAnimationFrame(sample);
+  return {
+    // Let the browser paint between measurements before releasing another
+    // page. A suspended WebView must not silently pass a frame check.
+    nextPair: () =>
+      new Promise<void>((resolve, reject) => {
+        sampled = 0;
+        const timer = setTimeout(
+          () =>
+            reject(
+              Error(
+                "No thread frames: " +
+                  [window.innerWidth, document.visibilityState, sampled],
+              ),
+            ),
+          5000,
         );
-    }
+        ready = () => {
+          clearTimeout(timer);
+          ready = undefined;
+          resolve();
+        };
+      }),
+    stop() {
+      cancelAnimationFrame(frame);
+      host.removeEventListener("scroll", scroll, true);
+    },
+  };
+}
+
+async function checkLateScroll(host: HTMLElement, stage: "gap" | "final") {
+  const feed = host.querySelector<HTMLElement>(".thread-feed");
+  const row = document.activeElement;
+  if (!feed || !row || !feed.contains(row))
+    throw Error("Missing focused reply");
+  const top = () => row.getBoundingClientRect().top;
+  const initial = row.getBoundingClientRect();
+  let shifted = false;
+  const frames = watchFrames(host, () => {
+    if (Math.abs(top() - initial.top - 16) <= 1) shifted = true;
+  });
+  // While the gap is open the production scroll handler restores the row.
+  // Once both pages arrive, move after sample two and undo it a frame later.
+  let change = requestAnimationFrame(() => {
+    if (stage === "gap") feed.scrollTop -= 16;
+    else
+      change = requestAnimationFrame(() => {
+        const offset = feed.scrollTop;
+        feed.scrollTop -= 16;
+        change = requestAnimationFrame(() => {
+          feed.scrollTop = offset;
+        });
+      });
+  });
+  try {
+    await frames.nextPair();
+    if (!shifted) throw Error("Missed late scroll at " + stage);
+    if (stage === "final") await frames.nextPair();
+    if (Math.abs(top() - initial.top) > 1)
+      throw Error(
+        "Failed to restore after late scroll " + [stage, initial.top, top()],
+      );
+    return [initial.left, initial.top] satisfies Position;
+  } finally {
+    cancelAnimationFrame(change);
+    frames.stop();
   }
 }
 
-async function renderPair(
-  count: number,
-  first: "up" | "down",
-  overnight: boolean,
-) {
+async function renderPair(scenario: Opening, first: "up" | "down") {
+  const notification = scenario.kind !== "unread";
+  const count = notification ? 60 : scenario.count;
+  const overnight = !notification && scenario.overnight;
   function stamp(i: number) {
     return start + 100 + i + (overnight && i >= count ? 86400000 : 0);
   }
-  const replies = Array.from({ length: count === 3 ? 5 : 15 }, (_, i) => ({
-    ...parent,
-    rootId: parent.id,
-    id: String(i + 1).padStart(26, "0"),
-    createAt: stamp(i),
-    updateAt: stamp(i),
-    message: "Saved reply " + (i + 1),
-  }));
+  const replies = Array.from(
+    { length: count === 3 ? 5 : count + 1 },
+    (_, i) => ({
+      ...parent,
+      rootId: parent.id,
+      id: String(i + 1).padStart(26, "0"),
+      createAt: stamp(i),
+      updateAt: stamp(i),
+      userId: notification && i % 2 ? userId : parent.userId,
+      message:
+        notification && i === count
+          ? "Last reply from a notification"
+          : "Saved reply " + (i + 1),
+    }),
+  );
   const boundary = { userId, lastViewedAt: replies[count - 1].createAt };
   const scope = { channelId, rootId: parent.id, collapsedThreads: true };
   const gateUp = gate(),
@@ -87,6 +195,15 @@ async function renderPair(
   } satisfies Partial<WorkspaceConnection>;
   const account: Partial<WorkspaceConnection> = methods;
   const saved = replies.slice(0, count);
+  const target = notification ? replies[count] : undefined;
+  const later = target ? [] : replies.slice(count);
+  const seed = {
+    root: parent,
+    replies: saved,
+    up: { status: "end" as const },
+    down: { status: "end" as const },
+    savedAuthorsPrepared: true,
+  };
   const completed: string[] = [];
   const reader = openThreadReplyWindow(
     {
@@ -104,40 +221,86 @@ async function renderPair(
             originalId: "",
             messageSource: undefined,
           },
-          replies: (direction === "up"
-            ? [...saved].reverse()
-            : replies.slice(count)
-          ).map((row) => ({
-            ...row,
-            deleteAt: 0,
-            props: {},
-            originalId: "",
-            messageSource: undefined,
-          })),
+          replies: (direction === "up" ? [...saved].reverse() : later).map(
+            (row) => ({
+              ...row,
+              deleteAt: 0,
+              props: {},
+              originalId: "",
+              messageSource: undefined,
+            }),
+          ),
           next: null,
         };
       },
     },
     scope,
-    boundary,
+    target ?? boundary,
     parent,
-    {
-      root: parent,
-      replies: saved,
-      up: { status: "end" },
-      down: { status: "end" },
-      savedAuthorsPrepared: true,
-    },
+    target ? undefined : seed,
   );
+  // A point lookup confirms the linked reply but not the missing neighbour.
+  if (target) reader.showEarlier({ ...seed, replies: saved.slice(0, -1) });
   const host = document.createElement("section");
   host.style.cssText =
     "position:fixed;left:0;top:0;width:100%;height:340px;z-index:11";
   document.body.append(host);
   const root = createRoot(host);
   const loader = ".reading-pane-loading, .page-edge__progress";
-  const check = () => {
+  // PostCentering focuses synchronously and places the row in its first frame.
+  let placed = false;
+  const check = (): Position | undefined => {
     const feed = host.querySelector<HTMLElement>(".thread-feed");
-    if (!feed || host.querySelector(loader)) throw Error("Lost saved feed");
+    if (!feed) throw Error("Lost saved feed");
+    if (target) {
+      const row = feed.querySelector<HTMLElement>(
+        `article[data-post-id="${target.id}"]`,
+      );
+      if (!row || document.activeElement !== row)
+        throw Error("Lost notification focus");
+      if (!placed) return;
+      const box = feed.getBoundingClientRect();
+      const rect = row.getBoundingClientRect();
+      // checkVisibility is unavailable on older supported WebViews.
+      for (
+        let node: HTMLElement | null = row;
+        node;
+        node = node.parentElement
+      ) {
+        const style = getComputedStyle(node);
+        if (style.visibility !== "visible" || Number(style.opacity) === 0)
+          throw Error("Hidden notification reply at " + node.className);
+      }
+      if (
+        !rect.width ||
+        !rect.height ||
+        rect.left < Math.max(box.left, 0) - 1 ||
+        rect.right > Math.min(box.right, window.innerWidth) + 1 ||
+        rect.top < Math.max(box.top, 0) ||
+        rect.bottom > Math.min(box.bottom, window.innerHeight) + 1
+      )
+        throw Error(
+          "Notification outside feed " +
+            [
+              rect.left,
+              rect.top,
+              rect.right,
+              rect.bottom,
+              box.width,
+              box.height,
+            ],
+        );
+      // Ancestor clipping leaves the row and feed rectangles unchanged.
+      const center = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      if (!row.contains(center))
+        throw Error("Notification covered by " + center?.tagName);
+      // A moving feed can keep the row's relative offset unchanged.
+      return [rect.left, rect.top];
+    }
+    if (host.querySelector(loader)) throw Error("Lost saved feed");
     const rows = feed.querySelectorAll<HTMLElement>(
       ".thread-reply article[data-post-id]",
     );
@@ -169,8 +332,8 @@ async function renderPair(
         throw Error("Wrong date group " + i);
     });
     if (!marker) return;
-    const target = rows[count];
-    if (!target || marker.nextElementSibling !== target)
+    const unread = rows[count];
+    if (!unread || marker.nextElementSibling !== unread)
       throw Error("Wrong target");
     const box = feed.getBoundingClientRect();
     const divider = marker.getBoundingClientRect();
@@ -182,25 +345,33 @@ async function renderPair(
       divider.bottom > box.bottom
     )
       throw Error("Hidden unread divider");
-    const top = target.getBoundingClientRect().top - box.top;
-    if (top < 0 || top >= box.height)
-      throw Error("Unread outside " + top + "/" + box.height);
-    return top;
+    const { left, top } = unread.getBoundingClientRect();
+    if (top < box.top || top >= box.bottom)
+      throw Error("Unread outside " + [top, box.top, box.bottom]);
+    return [left, top];
   };
   let opening: Promise<unknown> | undefined;
   const original = reader.open;
   reader.open = (...args) => (opening = original(...args));
   let failure: unknown;
-  let confirmed: number | undefined;
+  let confirmed: Position | undefined;
   const capture = () => {
     try {
-      const top = check();
-      if (
-        confirmed !== undefined &&
-        (top === undefined || Math.abs(top - confirmed) > 1)
-      )
-        throw Error("Lost unread position " + [count, first, confirmed, top]);
-      if (top !== undefined) confirmed ??= top;
+      const position = check();
+      if (confirmed && (!position || moved(confirmed, position)))
+        throw Error(
+          "Lost reply position " +
+            [
+              scenario.kind,
+              window.innerWidth,
+              count,
+              first,
+              completed.join("/"),
+              confirmed,
+              position,
+            ],
+        );
+      confirmed ??= position;
     } catch (error) {
       failure ??= error;
     }
@@ -215,6 +386,7 @@ async function renderPair(
           failure ??= Error("Transient history loader");
     capture();
   });
+  let frames: ReturnType<typeof watchFrames> | undefined;
   try {
     flushSync(() =>
       root.render(
@@ -222,7 +394,7 @@ async function renderPair(
           reader={reader}
           connection={account as WorkspaceConnection}
           userId={userId}
-          post={parent}
+          post={target ?? parent}
           collapsedThreads
           teamId={"t".repeat(26)}
           controlsHost={null}
@@ -235,8 +407,8 @@ async function renderPair(
           renderComposer={() => null}
           checkingOpeningMark={false}
           waitingForMark={false}
-          newOpeningUnread
-          openingBoundary={boundary.lastViewedAt}
+          newOpeningUnread={!notification}
+          openingBoundary={notification ? undefined : boundary.lastViewedAt}
           lastViewedAt={boundary.lastViewedAt}
           feedRef={{ current: null }}
           focusRef={{ current: undefined }}
@@ -244,33 +416,56 @@ async function renderPair(
         />,
       ),
     );
-    observer.observe(host, { childList: true, subtree: true });
+    // A class, inline style or text change can move existing rows and
+    // settle before the next frame sample without scrolling the feed.
+    observer.observe(host, {
+      childList: true,
+      attributes: true,
+      characterData: true,
+      subtree: true,
+    });
     capture();
     if (!opening) throw Error("No opening");
-    // React updates from the external store commit before the next task.
-    // A covered test window may suspend requestAnimationFrame indefinitely.
-    const settle = () =>
-      new Promise<void>((resolve) => {
-        // A background WebView can also throttle zero-delay timers.
-        const { port1, port2 } = new MessageChannel();
-        port1.onmessage = () => {
-          port1.close();
-          port2.close();
-          resolve();
-        };
-        port2.postMessage(null);
-      });
+    frames = watchFrames(host, (source) => {
+      if (source === "frame") placed = true;
+      capture();
+    });
+    if (scenario.kind === "lateScroll") {
+      // A real scroll event can precede the first placement frame.
+      const feed = host.querySelector<HTMLElement>(".thread-feed");
+      if (!feed) throw Error("Missing feed before placement");
+      feed.scrollTop = 1;
+    }
+    const gap = () => host.querySelector('[data-thread-edge="up"]');
+    await frames.nextPair();
+    if (failure) throw failure;
+    if (
+      target &&
+      (!gap() || !host.querySelector(`article[data-post-id="${saved[0].id}"]`))
+    )
+      throw Error("Missing saved notification context");
     (first === "up" ? gateUp : gateDown).release();
-    await settle();
+    await frames.nextPair();
     capture();
     if (completed.length !== 1 || completed[0] !== first)
       throw Error("Wrong first page " + completed);
     if (failure) throw failure;
     if (
       reader.getSnapshot()[first].status !== "end" ||
-      (confirmed !== undefined) !== (first === "down")
+      (confirmed !== undefined) !== (notification || first === "down") ||
+      (notification && first === "down" && !gap())
     )
       throw Error("Missing first publication " + [first, count, confirmed]);
+    if (scenario.kind === "lateScroll") {
+      // Run both negative controls on a separate mount.
+      frames.stop();
+      observer.disconnect();
+      await checkLateScroll(host, "gap");
+      gateUp.release();
+      await opening;
+      if (gap()) throw Error("Missing final notification publication");
+      return await checkLateScroll(host, "final");
+    }
     if (count === 14 && !overnight) {
       // Hold the opposite edge past the one-second history caption delay.
       await new Promise<void>((resolve) => setTimeout(resolve, 1100));
@@ -280,7 +475,7 @@ async function renderPair(
     gateUp.release();
     gateDown.release();
     await opening;
-    await settle();
+    await frames.nextPair();
     capture();
     if (failure) throw failure;
     const { up, down } = reader.getSnapshot();
@@ -289,6 +484,11 @@ async function renderPair(
       down.status !== "end" ||
       confirmed === undefined ||
       completed.join() !== (first === "up" ? "up,down" : "down,up") ||
+      (target &&
+        (gap() ||
+          !host.querySelector(
+            `article[data-post-id="${saved[count - 1].id}"]`,
+          ))) ||
       !reader.hasCheckedOpening()
     )
       throw Error("Missing paired content " + [confirmed, completed]);
@@ -296,6 +496,7 @@ async function renderPair(
   } finally {
     gateUp.release();
     gateDown.release();
+    frames?.stop();
     observer.disconnect();
     root.unmount();
     host.remove();
