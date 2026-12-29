@@ -409,7 +409,14 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
         />,
       ),
     );
-    observer.observe(host, { childList: true, subtree: true });
+    // A class, inline style or text change can move existing rows and
+    // settle before the next frame sample without scrolling the feed.
+    observer.observe(host, {
+      childList: true,
+      attributes: true,
+      characterData: true,
+      subtree: true,
+    });
     capture();
     if (!opening) throw Error("No opening");
     frames = watchFrames(host, (source) => {
