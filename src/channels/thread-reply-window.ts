@@ -1811,6 +1811,11 @@ export function openThreadReplyWindow(
     // A speculative link can belong to a different discussion. A hidden
     // body cannot be used locally, but signed routing can recheck it.
     const probing = target && "lookup" in target && target.lookup === "link";
+    // A changed window cannot be published, but unrelated changes need
+    // not block a fresh lookup of an otherwise accessible destination.
+    const staleWindow = () =>
+      rejectedJump() ||
+      (target && "lookup" in target ? ("missing" as const) : false);
     if (target) {
       const denial = rejectedJump();
       if (denial || awaitingBody.has(target.id))
@@ -1854,10 +1859,10 @@ export function openThreadReplyWindow(
             else stop(local.reason === "deleted" ? "deleted" : "forbidden");
           }
           if (probing) return "missing" as const;
-          if (revision !== accessRevision) return rejectedJump();
+          if (revision !== accessRevision) return staleWindow();
           return target ? ("unavailable" as const) : false;
         }
-        if (revision !== accessRevision) return rejectedJump();
+        if (revision !== accessRevision) return staleWindow();
         // Latest compares saved windows across gaps. The current slice
         // can already contain the newest accessible reply.
         const current = state.replies.at(-1);
@@ -1889,7 +1894,7 @@ export function openThreadReplyWindow(
         }
         await preparePageAuthors(seed.root, seed.replies, signal);
         signal.throwIfAborted();
-        if (revision !== accessRevision) return rejectedJump();
+        if (revision !== accessRevision) return staleWindow();
       } else {
         // Inbox and saved history can both lag by several pages. Only a
         // cursorless request reaches the newest page in one jump.

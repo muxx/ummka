@@ -1813,7 +1813,18 @@ test.each(["denied", "retry", "deleted", "restricted", "other deletion"])(
         held.resolve();
       });
     }
-    if (mode === "retry" || mode === "other deletion")
+    if (mode === "other deletion") {
+      await waitForPublishedReceipt(earlier.id);
+      expect(
+        account.readPostDestination.mock.calls.some(
+          ([id]) => id === earlier.id,
+        ),
+      ).toBe(true);
+      expect(account.readPostAnchor).toHaveBeenCalledOnce();
+      expect(field.isConnected).toBe(true);
+      return;
+    }
+    if (mode === "retry")
       await screen.findByRole("button", { name: "Try again" });
     else {
       await screen.findByText("This message is unavailable.");
@@ -2346,33 +2357,59 @@ test("a refused root stays hidden while the destination is rechecked", async () 
   expect(screen.queryByRole("link", { name: "Root" })).toBeNull();
 });
 
-test("a signed reply opens after the original reader refused its root", async () => {
-  const { account, link, earlier, around } =
-    await openSavedIntervals("refused root");
-  account.readChannelWindow.mockResolvedValue({
-    posts: [root],
-    newer: { kind: "end" },
-    older: { kind: "end" },
-    firstInaccessiblePostTime: 0,
-  });
-  account.readThreadPage.mockResolvedValue({
-    kind: "page",
-    root: {
-      ...root,
-      rootId: "",
-      messageSource: undefined,
-      deleteAt: 0,
-      isFollowing: true,
-    },
-    replies: [{ ...earlier, messageSource: undefined, deleteAt: 0 }],
-    next: null,
-  });
-  fireEvent.click(link);
-  await waitForPublishedReceipt(earlier.id);
-  expect(around.filter((id) => id === earlier.id).length).toBeGreaterThan(1);
-  expect(account.readPostDestination).toHaveBeenCalledTimes(1);
-  expect(account.readPostAnchor).toHaveBeenCalled();
-});
+test.each([false, true])(
+  "a signed reply opens after the original reader refused its root (restored during lookup %s)",
+  async (restored) => {
+    const { account, link, earlier, around } =
+      await openSavedIntervals("refused root");
+    account.readChannelWindow.mockResolvedValue({
+      posts: [root],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    });
+    account.readThreadPage.mockResolvedValue({
+      kind: "page",
+      root: {
+        ...root,
+        rootId: "",
+        messageSource: undefined,
+        deleteAt: 0,
+        isFollowing: true,
+      },
+      replies: [{ ...earlier, messageSource: undefined, deleteAt: 0 }],
+      next: null,
+    });
+    const started = deferred();
+    const held = deferred();
+    if (restored) {
+      account.readPostAnchor.mockImplementationOnce(async (postId) => {
+        started.resolve();
+        await held.promise;
+        return { postId, channelId: design, rootId: root.id, post: earlier };
+      });
+    }
+    fireEvent.click(link);
+    if (restored) {
+      await started.promise;
+      await act(async () =>
+        account.notifyChannelHistoryChanged(design, undefined, [
+          { ...root, kind: "save", rootId: null, messageSource: null },
+        ]),
+      );
+      await screen.findByRole("textbox", { name: "Reply in thread…" });
+      await act(async () => held.resolve());
+    }
+    await waitForPublishedReceipt(earlier.id);
+    if (restored)
+      expect(
+        screen.getByRole("tab", { name: "Followed threads" }),
+      ).toBeTruthy();
+    expect(around.filter((id) => id === earlier.id).length).toBeGreaterThan(1);
+    expect(account.readPostDestination).toHaveBeenCalledTimes(1);
+    expect(account.readPostAnchor).toHaveBeenCalled();
+  },
+);
 
 test.each(["online", "delayed", "offline", "disconnect on return"] as const)(
   "returning to a saved reply outside the active slice works %s",
@@ -2419,6 +2456,7 @@ test.each([
   "reconnect on miss",
   "denied",
   "deleted during return",
+  "other deletion",
   "interrupted",
   "live refusal",
   "root",
@@ -2453,10 +2491,14 @@ test.each([
     if (mode === "disconnect on hit" || mode === "disconnect on miss")
       changeNetwork(false);
     if (mode === "reconnect on miss") changeNetwork(true);
-    if (mode === "deleted during return")
+    if (mode === "deleted during return" || mode === "other deletion")
       await act(async () =>
         account.notifyChannelHistoryChanged(design, undefined, [
-          { kind: "remove", channelId: design, id: source.id },
+          {
+            kind: "remove",
+            channelId: design,
+            id: mode === "other deletion" ? "x".repeat(26) : source.id,
+          },
         ]),
       );
     if (mode === "live refusal") await act(async () => refuseRoot(account));
@@ -2508,10 +2550,18 @@ test.each([
     }
     expect(observedReadingHistory().hasPrevious()).toBe(false);
     expect(account.readPostDestination).toHaveBeenCalledTimes(
-      mode === "miss" || mode === "reconnect on miss" ? 1 : 0,
+      mode === "miss" ||
+        mode === "reconnect on miss" ||
+        mode === "other deletion"
+        ? 1
+        : 0,
     );
     expect(account.readPostAnchor).toHaveBeenCalledTimes(
-      mode === "miss" || mode === "reconnect on miss" ? 1 : 0,
+      mode === "miss" ||
+        mode === "reconnect on miss" ||
+        mode === "other deletion"
+        ? 1
+        : 0,
     );
     expect(account.readThreadPage.mock.calls.length).toBe(pages);
     expect(field.isConnected).toBe(true);
