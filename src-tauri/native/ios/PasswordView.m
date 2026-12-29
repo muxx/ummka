@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-typedef void (^PasswordAction)(NSString *, NSString *);
+typedef void (^PasswordAction)(NSString *, NSString *, NSString *);
 
 @interface UmmkaPasswordView : UIViewController <UITextFieldDelegate>
 @property(nonatomic, copy) NSString *attempt, *site, *server, *identifier;
@@ -10,7 +10,11 @@ typedef void (^PasswordAction)(NSString *, NSString *);
 @property(nonatomic, strong) UIStackView *card;
 @property(nonatomic, strong) UIImageView *sky, *brand;
 @property(nonatomic, strong) UIButton *back, *eye, *submit;
-@property(nonatomic, strong) UILabel *error, *missingLogin;
+@property(nonatomic, strong) UILabel *error, *missingLogin, *codeError, *lead, *hint;
+@property(nonatomic, strong) NSArray<UIView *> *credentials, *challenge;
+@property(nonatomic, strong) UIStackView *row;
+@property(nonatomic, strong) UITextField *code;
+@property(nonatomic) BOOL confirming;
 @property(nonatomic, strong) UITextField *login, *password;
 @end
 
@@ -175,6 +179,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
     self.card.layer.cornerRadius = 20;
     [self.scroll addSubview:self.card];
     [self addServerHeader];
+    NSUInteger start = self.card.arrangedSubviews.count;
     UILabel *title = [self label:self.russian ? @"Вход по паролю" : @"Sign in with password"
                          style:UIFontTextStyleTitle3];
     title.accessibilityTraits |= UIAccessibilityTraitHeader;
@@ -191,6 +196,31 @@ bool UmmkaPasswordKeyboardCheck(void) {
     self.password.rightViewMode = UITextFieldViewModeAlways;
     [self hidePassword];
 
+    self.credentials = [self.card.arrangedSubviews subarrayWithRange:
+        NSMakeRange(start, self.card.arrangedSubviews.count - start)];
+    start = self.card.arrangedSubviews.count;
+    [self label:self.russian ? @"Код подтверждения" : @"Verification code"
+        style:UIFontTextStyleTitle3].accessibilityTraits |= UIAccessibilityTraitHeader;
+    self.lead = [self label:@"" style:UIFontTextStyleSubheadline];
+    self.lead.textColor = UIColor.secondaryLabelColor;
+    [self.card setCustomSpacing:16 afterView:self.lead];
+    self.code = [self field:self.russian ? @"Код из приложения" : @"Authenticator code" type:UITextContentTypeOneTimeCode];
+    self.code.keyboardType = UIKeyboardTypeASCIICapableNumberPad;
+    self.code.returnKeyType = UIReturnKeyGo;
+    self.row = [[UIStackView alloc] initWithArrangedSubviews:@[self.code]];
+    self.row.spacing = 12;
+    [self.code setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
+    [self.card addArrangedSubview:self.row];
+    self.codeError = [self errorLabel];
+    self.hint = [self label:self.russian ? @"Можно вставить код целиком. Пробелы и дефисы уберём."
+                                        : @"Paste the full code. Spaces and hyphens are ignored."
+                     style:UIFontTextStyleFootnote];
+    self.hint.textColor = UIColor.secondaryLabelColor;
+    [self.card setCustomSpacing:16 afterView:self.hint];
+    self.challenge = [self.card.arrangedSubviews subarrayWithRange:
+        NSMakeRange(start, self.card.arrangedSubviews.count - start)];
+    for (UIView *item in self.challenge) item.hidden = YES;
+
     self.submit = [UIButton buttonWithType:UIButtonTypeSystem];
     self.submit.configuration = UIButtonConfiguration.filledButtonConfiguration;
     self.submit.tintColor = [UIColor colorWithRed:0.12 green:0.42 blue:0.40 alpha:1];
@@ -201,13 +231,15 @@ bool UmmkaPasswordKeyboardCheck(void) {
     [self edited];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resignActive:)
         name:UIApplicationWillResignActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(becameActive:)
+        name:UIApplicationDidBecomeActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardChanged:)
         name:UIKeyboardWillChangeFrameNotification object:nil];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if (self.view.safeAreaLayoutGuide.layoutFrame.size.width >= 520 && !self.busy && !self.password.isFirstResponder) {
+    if (!self.confirming && self.view.safeAreaLayoutGuide.layoutFrame.size.width >= 520 && !self.busy && !self.password.isFirstResponder) {
         [self.login becomeFirstResponder];
     }
 }
@@ -219,6 +251,11 @@ bool UmmkaPasswordKeyboardCheck(void) {
 
 - (void)resignActive:(NSNotification *)notification {
     [self hidePassword];
+    self.code.secureTextEntry = YES;
+}
+
+- (void)becameActive:(NSNotification *)notification {
+    self.code.secureTextEntry = NO;
 }
 
 - (void)keyboardChanged:(NSNotification *)notification {
@@ -248,6 +285,10 @@ bool UmmkaPasswordKeyboardCheck(void) {
     self.card.layoutMargins = UIEdgeInsetsMake(18, inset, sheet ? 30 + self.view.safeAreaInsets.bottom : 26, inset);
     self.card.layer.maskedCorners = sheet ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner :
         kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+    BOOL inlineButton = self.confirming && height < 240 && w >= 340 &&
+        !UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    if (inlineButton && self.submit.superview != self.row) [self.row addArrangedSubview:self.submit];
+    if (!inlineButton && self.submit.superview != self.card) [self.card addArrangedSubview:self.submit];
     CGFloat h = ceil([self.card systemLayoutSizeFittingSize:CGSizeMake(w, 0)
           withHorizontalFittingPriority:UILayoutPriorityRequired
           verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height);
@@ -263,11 +304,12 @@ bool UmmkaPasswordKeyboardCheck(void) {
         : CGRectMake(0, sheet ? (y - logo) / 2 : y - gap, width, logo);
     self.scroll.contentSize = CGSizeMake(width, y + h + (sheet ? 0 : 12));
     [self.card layoutIfNeeded];
-    for (UITextField *field in @[self.login, self.password]) {
+    for (UITextField *field in @[self.login, self.password, self.code]) {
         field.layer.borderColor = (field.isFirstResponder ? self.submit.tintColor : UIColor.secondaryLabelColor).CGColor;
         if (!field.isFirstResponder) continue;
         CGRect rect = [field convertRect:field.bounds toView:self.scroll];
         UILabel *problem = field == self.login ? self.missingLogin : self.error;
+        if (self.confirming) problem = self.codeError;
         if (!problem.hidden) {
             CGRect error = [problem convertRect:problem.bounds toView:self.scroll];
             CGRect both = CGRectUnion(rect, error);
@@ -288,6 +330,15 @@ bool UmmkaPasswordKeyboardCheck(void) {
 
 - (BOOL)hasLogin {
     return [self.login.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
+}
+- (BOOL)textField:(UITextField *)field shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)text {
+    if (self.busy) return NO;
+    if (field != self.code) return YES;
+    NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"0123456789 -"].invertedSet;
+    if ([text rangeOfCharacterFromSet:invalid].location != NSNotFound || text.length > 16) return NO;
+    NSString *digits = [[text stringByReplacingOccurrencesOfString:@" " withString:@""]
+        stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    return field.text.length - range.length + digits.length <= 6;
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
@@ -329,8 +380,19 @@ bool UmmkaPasswordKeyboardCheck(void) {
 
 - (void)edited {
     self.error.hidden = self.missingLogin.hidden = YES;
-    self.submit.enabled = !self.busy && self.password.text.length && [self hasLogin];
-    NSString *title = self.busy ? (self.russian ? @"Входим…" : @"Signing in…") : (self.russian ? @"Войти" : @"Sign in");
+    self.codeError.hidden = YES;
+    NSString *title;
+    if (self.confirming) {
+        NSString *digits = [[self.code.text stringByReplacingOccurrencesOfString:@" " withString:@""]
+            stringByReplacingOccurrencesOfString:@"-" withString:@""];
+        if (![digits isEqual:self.code.text]) self.code.text = digits;
+        NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet;
+        self.submit.enabled = !self.busy && digits.length == 6 && [digits rangeOfCharacterFromSet:invalid].location == NSNotFound;
+        title = self.busy ? (self.russian ? @"Проверяем…" : @"Checking…") : (self.russian ? @"Подтвердить" : @"Confirm");
+    } else {
+        self.submit.enabled = !self.busy && self.password.text.length && [self hasLogin];
+        title = self.busy ? (self.russian ? @"Входим…" : @"Signing in…") : (self.russian ? @"Войти" : @"Sign in");
+    }
     [self.submit setTitle:title forState:UIControlStateNormal];
     [self.view setNeedsLayout];
 }
@@ -345,7 +407,8 @@ bool UmmkaPasswordKeyboardCheck(void) {
     if (!self.action || self.busy || !self.submit.enabled) return;
     [self hidePassword];
     self.busy = YES;
-    self.action(self.login.text, self.password.text);
+    if (self.confirming) self.action(nil, nil, self.code.text);
+    else self.action(self.login.text, self.password.text, nil);
 }
 
 - (NSArray<UIKeyCommand *> *)keyCommands {
@@ -363,12 +426,17 @@ bool UmmkaPasswordKeyboardCheck(void) {
 
 - (void)goBack {
     if (self.busy || !self.action) return;
-    [self close];
+    if (self.confirming) {
+        self.busy = YES;
+        self.action(nil, nil, nil);
+    } else {
+        [self close];
+    }
 }
 
 - (void)close {
-    self.login.text = self.password.text = @"";
-    if (self.action) self.action(nil, nil);
+    self.login.text = self.password.text = self.code.text = @"";
+    if (self.action) self.action(nil, nil, nil);
     self.action = nil;
 }
 @end
@@ -400,16 +468,29 @@ bool UmmkaOpenPassword(UIView *view, NSString *attempt, NSString *server, NSStri
     return false;
 }
 
-void UmmkaPasswordError(NSString *attempt, NSString *message, bool select) {
+void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rejected) {
     UmmkaPasswordView *page = active;
     if (![page.attempt isEqual:attempt]) return;
+    if (page.confirming != code) {
+        page.confirming = code;
+        page.password.text = page.code.text = @"";
+        for (UIView *item in page.credentials) item.hidden = code;
+        for (UIView *item in page.challenge) item.hidden = !code;
+        page.lead.text = code ? [NSString stringWithFormat:
+            page.russian ? @"Сервер просит код из приложения-аутентификатора для %@." : @"Enter the authenticator code for %@.",
+            [page.login.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]] : @"";
+    }
+    if (code && rejected) page.code.text = @"";
     page.busy = NO;
-    page.error.text = message;
-    page.error.hidden = NO;
-    [page.password becomeFirstResponder];
-    if (select) [page.password selectAll:nil];
+    UILabel *problem = code ? page.codeError : page.error;
+    problem.text = message;
+    problem.hidden = !message.length;
     [page.view setNeedsLayout];
-    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
+    [page.view layoutIfNeeded];
+    UITextField *field = code ? page.code : page.password;
+    [field becomeFirstResponder];
+    if (!code && rejected) [field selectAll:nil];
+    if (message.length) UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
 }
 
 void UmmkaClosePassword(NSString *attempt) {

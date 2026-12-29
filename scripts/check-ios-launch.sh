@@ -74,11 +74,11 @@ check_device() (
     data=$(xcrun simctl get_app_container "$device" io.github.muxx.ummka.dev.keychain data)
     grep -Fxq passed "$data/tmp/session-password" || return 1
     grep -Fxq passed "$data/tmp/session-password-login" || return 1
-    echo "Verified native password entry, rejection, Back and sign-in on $type"
+    echo "Verified native password, one-time code, retry, Back and sign-in on $type"
     xcrun xcresulttool export attachments --path "$result" --output-path "$tools/$type-images"
     mkdir -p artifacts/ios-launch
     local image name
-    for name in PasswordEntry DarkPassword; do
+    for name in PasswordEntry DarkPassword CodeEntry DarkCode; do
         image=$(jq -er --arg name "$name" 'first(.[].attachments[] | select(.suggestedHumanReadableName | startswith($name))
             | .exportedFileName)' "$tools/$type-images/manifest.json")
         cp "$tools/$type-images/$image" "artifacts/ios-launch/$type-$name.png"

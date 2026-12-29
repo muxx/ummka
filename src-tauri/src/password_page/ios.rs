@@ -5,7 +5,7 @@ use super::{
 };
 use crate::authentication::{
     AuthError, Revocation, SignInError,
-    form::{PasswordFormError, PasswordResult},
+    form::{PasswordFormError, PasswordResult, PasswordStage},
 };
 use block2::RcBlock;
 use objc2_foundation::{MainThreadMarker, NSString};
@@ -29,7 +29,7 @@ unsafe extern "C" {
         appearance: i32,
         submit: *const c_void,
     ) -> bool;
-    fn UmmkaPasswordError(id: &NSString, message: &NSString, select: bool);
+    fn UmmkaPasswordStep(id: &NSString, code: bool, message: &NSString, rejected: bool);
     fn UmmkaClosePassword(id: &NSString);
 }
 
@@ -50,6 +50,7 @@ impl<R: Runtime> Drop for Page<R> {
 enum Action {
     Back,
     Submit(String, String),
+    Code(String),
 }
 
 fn open<R: Runtime>(
@@ -63,16 +64,20 @@ fn open<R: Runtime>(
             if MainThreadMarker::new().is_none() || PAGES.waiting() != Some(id) {
                 return;
             }
-            let action = RcBlock::new(move |login: *mut NSString, password: *mut NSString| {
-                // UIKit lends these strings only during the call. A nil pair means Back.
-                let value = match unsafe { (login.as_ref(), password.as_ref()) } {
-                    (Some(login), Some(password)) => {
-                        Action::Submit(login.to_string(), password.to_string())
-                    }
-                    _ => Action::Back,
-                };
-                let _ = sender.try_send(value);
-            });
+            let action = RcBlock::new(
+                move |login: *mut NSString, password: *mut NSString, code: *mut NSString| {
+                    // UIKit lends these strings only during the call. All nil means Back.
+                    let value = match unsafe { (login.as_ref(), password.as_ref(), code.as_ref()) }
+                    {
+                        (Some(login), Some(password), None) => {
+                            Action::Submit(login.to_string(), password.to_string())
+                        }
+                        (None, None, Some(token)) => Action::Code(token.to_string()),
+                        _ => Action::Back,
+                    };
+                    let _ = sender.try_send(value);
+                },
+            );
             let style = match options.appearance {
                 Appearance::System => 0,
                 Appearance::Light => 1,
@@ -96,6 +101,22 @@ fn open<R: Runtime>(
         .map_err(|_| OpenError::Unavailable)
 }
 
+impl<R: Runtime> Page<R> {
+    fn show(&self, code: bool, message: &'static str, rejected: bool) -> Result<(), OpenError> {
+        let id = self.owner.0;
+        self.window
+            .run_on_main_thread(move || unsafe {
+                UmmkaPasswordStep(
+                    &NSString::from_str(&id.to_string()),
+                    code,
+                    &NSString::from_str(message),
+                    rejected,
+                );
+            })
+            .map_err(|_| OpenError::Unavailable)
+    }
+}
+
 pub(super) async fn run<R: Runtime>(
     window: WebviewWindow<R>,
     owner: Reservation,
@@ -116,30 +137,42 @@ pub(super) async fn run<R: Runtime>(
     let outcome = loop {
         let action = tokio::select! {
             biased;
-            _ = &mut dismissed => Action::Back,
+            _ = &mut dismissed => {
+                form.cancel();
+                break Outcome::Back;
+            },
             item = actions.recv() => item.ok_or(OpenError::Unavailable)?,
         };
-        let Action::Submit(login, password) = action else {
-            form.cancel();
-            break Outcome::Back;
+        // Finish any exchange even if the owner reloads during persistence.
+        let result = match action {
+            Action::Submit(login, password) => {
+                form.submit_password(&login, password, ldap_only).await
+            }
+            Action::Code(token) => form.submit_code(&token).await,
+            Action::Back if form.back() => {
+                page.show(false, "", false)?;
+                continue;
+            }
+            Action::Back => {
+                form.cancel();
+                break Outcome::Back;
+            }
         };
-        // Do not drop a pending exchange on a page reload. The native
-        // account must finish saving or revoke the issued session.
-        let result = form.submit_password(&login, password, ldap_only).await;
-        let (en, ru, select) = match result {
+        let (en, ru, rejected) = match result {
             Ok(PasswordResult::SignedIn(account)) => {
                 break Outcome::SignedIn {
                     user_id: account.user_id().to_owned(),
                 };
             }
-            Ok(PasswordResult::SecondFactorRequired) => {
-                form.back();
-                (
-                    "This account needs a code. Code entry is not available yet.",
-                    "Для входа нужен код. Ввод кода пока недоступен.",
-                    false,
-                )
+            Ok(PasswordResult::SecondFactorRequired) => ("", "", false),
+            Err(PasswordFormError::InvalidCode) => {
+                ("Enter six digits.", "Введите шесть цифр.", false)
             }
+            Err(PasswordFormError::RejectedCode) => (
+                "Incorrect code. Enter a new code from your authenticator.",
+                "Неверный код. Введите новый из приложения.",
+                true,
+            ),
             Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
                 error,
             )))) if error.status_code == 401
@@ -211,6 +244,13 @@ pub(super) async fn run<R: Runtime>(
                     false,
                 )
             }
+            Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
+                error,
+            )))) if error.status_code >= 500 || error.status_code == 429 => (
+                "The server is busy. Try again.",
+                "Сервер занят. Попробуйте ещё раз.",
+                false,
+            ),
             Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Transport(
                 _,
             )))) => (
@@ -241,15 +281,11 @@ pub(super) async fn run<R: Runtime>(
             Language::En => en,
             Language::Ru => ru,
         };
-        page.window
-            .run_on_main_thread(move || unsafe {
-                UmmkaPasswordError(
-                    &NSString::from_str(&id.to_string()),
-                    &NSString::from_str(message),
-                    select,
-                );
-            })
-            .map_err(|_| OpenError::Unavailable)?;
+        page.show(
+            form.stage() == PasswordStage::SecondFactor,
+            message,
+            rejected,
+        )?;
     };
     Ok(PresentationResult {
         outcome,
@@ -288,13 +324,6 @@ pub(crate) async fn check<R: Runtime>(
                 .body(format!(r#"{{"id":"api.user.check_user_login_attempts.too_many{suffix}.app_error","status_code":401}}"#))
                 .unwrap().into();
         }
-        if body["password"] == "challenge" {
-            return response
-                .status(401)
-                .body(r#"{"id":"mfa.validate_token.authenticate.app_error","status_code":401}"#)
-                .unwrap()
-                .into();
-        }
         if body["password"] == "alternate" {
             return response
                 .status(401)
@@ -315,6 +344,18 @@ pub(crate) async fn check<R: Runtime>(
                 .unwrap().into();
         }
         assert!(body["password"] == " valid ");
+        match body["token"].as_str() {
+            None | Some("123456") => {
+                return response
+                    .status(401)
+                    .body(r#"{"id":"mfa.validate_token.authenticate.app_error","status_code":401}"#)
+                    .unwrap()
+                    .into();
+            }
+            Some("456789") => return response.status(503).body("{}").unwrap().into(),
+            Some("246810") => (),
+            _ => panic!("unexpected code in simulator fixture"),
+        }
         response
             .header("Token", "fixture-password-token")
             .body(format!(r#"{{"id":"{}"}}"#, "b".repeat(26)))
