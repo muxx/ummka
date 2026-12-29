@@ -273,7 +273,7 @@ export function useMessageNavigation(
   const [modal, setModal] = useState<Modal | null>(null);
   const current = useRef<{
     controller: AbortController;
-    kind: "open" | "return" | "reading";
+    kind: "open" | "return" | "reading" | "saved-reply";
   } | null>(null);
   const counter = useRef(0);
   const beginRequest = () => ++counter.current;
@@ -406,6 +406,7 @@ export function useMessageNavigation(
     if (
       online ||
       !current.current ||
+      current.current.kind === "saved-reply" ||
       modal?.kind === "access" ||
       modal?.kind === "waiting"
     )
@@ -445,7 +446,8 @@ export function useMessageNavigation(
     const resolve = typeof input === "function" ? input : undefined;
     let source = typeof input === "function" ? undefined : input;
     if (!source?.result) stopBrowser();
-    if (!online) {
+    // A permalink may have waited for a local window since this render.
+    if (!navigator.onLine) {
       system?.request.stop("paused", "offline");
       return;
     }
@@ -771,8 +773,8 @@ export function useMessageNavigation(
         (target.post.rootId ?? target.post.id) === link.rootId
       ) {
         setModal(null);
-        await link.open(system.request, target.post);
-        return;
+        if (await link.open(system.request, target.post)) return;
+        signal.throwIfAborted();
       }
       const acceptedSource = source;
       // Keep the conversation if later navigation drops the local row navigator.
@@ -887,23 +889,40 @@ export function useMessageNavigation(
     feed?.beginLink();
     const snapshot = local?.reader.getSnapshot();
     const mounted =
-      snapshot?.root && !snapshot.unavailable
+      local && feed && snapshot?.root && !snapshot.unavailable
         ? {
             root: snapshot.root,
+            async restoreSaved(id: string, signal: AbortSignal) {
+              const result = await local.reader.jumpToPost(
+                { id, lookup: "return" },
+                signal,
+                feed.holdLinkEnd,
+              );
+              if (result !== "missing" || signal.aborted) return result;
+              // Connectivity can change during the SQLite read. Only a
+              // miss needs a network task that the offline effect cancels.
+              if (!navigator.onLine) return "offline" as const;
+              if (current.current?.controller === task)
+                current.current.kind = "reading";
+              return result;
+            },
             post:
               snapshot.root.id === previous?.postId
                 ? snapshot.root
                 : snapshot.replies.find((row) => row.id === previous?.postId),
           }
         : undefined;
-    if (previous && !online && !mounted?.post) {
+    if (previous && !online && !mounted) {
       setReadingNotice("offline");
       return;
     }
     const requestId = beginRequest();
     const fromTeam = directory.selectedTeam;
     const task = new AbortController();
-    current.current = { controller: task, kind: "reading" };
+    current.current = {
+      controller: task,
+      kind: mounted && !mounted.post ? "saved-reply" : "reading",
+    };
     setReadingNotice("busy");
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
     let presented = false;
@@ -992,14 +1011,19 @@ export function useMessageNavigation(
         }
       }
       const result = await publishedReading.prepareReturn(
-        local
-          ? AbortSignal.any([task.signal, local.reader.signal])
-          : task.signal,
+        task.signal,
         mounted,
+        local?.reader.signal,
       );
       if (task.signal.aborted) return;
+      if (result.kind === "restored") {
+        if (!result.signal.aborted && result.commit())
+          feed?.restoreLink(result.origin, result.signal, setReadingNotice);
+        return;
+      }
       if (result.kind !== "ready") {
-        if (result.kind === "unavailable") setReadingNotice("unavailable");
+        if (result.kind === "offline") setReadingNotice("offline");
+        else if (result.kind === "unavailable") setReadingNotice("unavailable");
         else if (result.kind === "failed") {
           if (result.reason === "unauthorized") sessionIssue(result.reason);
           else setReadingNotice("failed");
@@ -1015,18 +1039,20 @@ export function useMessageNavigation(
       if (local && mounted && feed) {
         if (!mounted.post || (post.id === origin.rootId && !feed.hasRoot())) {
           const loaded = await local.reader.jumpToPost(
-            post,
+            navigator.onLine ? post : { id: post.id, lookup: "return" },
             signal,
             feed.holdLinkEnd,
           );
-          if (signal.aborted) return;
           if (loaded === "unavailable") return unavailable();
-          if (!loaded) {
-            setReadingNotice("failed");
+          if (signal.aborted) return;
+          if (loaded !== true) {
+            setReadingNotice(
+              loaded === "missing" && !navigator.onLine ? "offline" : "failed",
+            );
             return;
           }
         }
-        if (!commit()) return;
+        if (signal.aborted || !commit()) return;
         feed.restoreLink(origin, signal, setReadingNotice);
         return;
       }

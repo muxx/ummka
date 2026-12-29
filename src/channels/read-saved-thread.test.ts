@@ -2075,7 +2075,7 @@ test.each(["ready", "denied", "cancelled", "failed", "superseded"])(
   },
 );
 
-test.each([
+const openingOrders = [
   "older first",
   "cancelled",
   "offline",
@@ -2088,14 +2088,33 @@ test.each([
   "withdrawn",
   "connected",
   "retained",
-] as const)(
-  "a short unread opening never substitutes a detached tail for the saved start (%s)",
-  async (order) => {
+] as const;
+
+test.each([
+  ...openingOrders.flatMap((order) => [
+    { order, partial: false },
+    { order, partial: true },
+  ]),
+  { order: "retained failure" as const, partial: true },
+])(
+  "an unread opening keeps saved context ($order, partial=$partial)",
+  async ({ order, partial }) => {
+    // On return the saved forward check can run alongside an older edge
+    // requested by the feed, without starting a new pair at the mark.
+    const retained = order === "retained" || order === "retained failure";
+    const pagingDuringRefresh = partial && retained;
     const joinedByOlder =
+      pagingDuringRefresh ||
       order === "joined by older" ||
       order === "continued" ||
       order === "deleted center";
-    const signed = numberedReplies(order === "continued" ? 63 : 5);
+    const signed = numberedReplies(
+      order === "continued"
+        ? 63
+        : partial && order === "joined by older"
+          ? 4
+          : 5,
+    );
     const rows = order === "deleted center" ? signed.slice(0, 4) : signed;
     const saved = rows.slice(0, 3);
     const incoming = rows.slice(3);
@@ -2108,8 +2127,10 @@ test.each([
       kind: "ready",
       root,
       replies: saved,
-      up: end,
-      down: { kind: "remote", cursor: saved[2] },
+      up: partial ? { kind: "remote" as const, cursor: saved[0] } : end,
+      down: pagingDuringRefresh
+        ? { kind: "time" as const, fromCreateAt: saved[2].createAt }
+        : { kind: "remote" as const, cursor: saved[2] },
     } as const;
     const older = pendingResult<void>();
     const newer = pendingResult<void>();
@@ -2125,7 +2146,15 @@ test.each([
       readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
         async ({ direction, cursor }) => {
           if (direction === "down") await newer.promise;
-          else if (cursor) {
+          else if (pagingDuringRefresh) {
+            expect(cursor?.id).toBe(saved[0].id);
+            await older.promise;
+            if (order === "retained failure" && !failed) {
+              failed = true;
+              throw new Error("Offline");
+            }
+            connected = true;
+          } else if (cursor) {
             expect(cursor.id).toBe(incoming[0].id);
             await join.promise;
             if (order === "offline") throw new Error("Offline");
@@ -2152,7 +2181,9 @@ test.each([
             root: { ...root, rootId: "", messageSource: undefined },
             replies: (direction === "down"
               ? signed.slice(3)
-              : [...saved].reverse()
+              : pagingDuringRefresh
+                ? []
+                : [...saved].reverse()
             ).map((row) => ({
               ...row,
               rootId: root.id,
@@ -2199,6 +2230,12 @@ test.each([
       root,
       savedThreadSeed(account, { ...scope, teamId: "t".repeat(26) }, prefix),
     );
+    if (order === "retained failure")
+      reader.observeReadingPlace?.(() => ({
+        id: saved[1].id,
+        top: 30,
+        atEnd: false,
+      }));
     const frames: string[] = [];
     function capture() {
       const state = reader.getSnapshot();
@@ -2212,9 +2249,10 @@ test.each([
     reader.subscribe(capture);
     const opening = reader.open(mark, {
       pendingUnread: true,
-      newUnread: order !== "retained",
+      newUnread: !retained,
     });
-    if (order !== "retained") expect(reader.showingSavedStart()).toBe(true);
+    const paging = pagingDuringRefresh ? reader.more("up") : undefined;
+    if (!retained) expect(reader.showingSavedStart()).toBe(!partial);
     if (order === "newer first" || joinedByOlder) {
       newer.resolve();
       await vi.waitFor(() =>
@@ -2227,7 +2265,7 @@ test.each([
       await vi.waitFor(() =>
         expect(reader.getSnapshot().up.status).toBe("error"),
       );
-      expect(reader.showingSavedStart()).toBe(true);
+      expect(reader.showingSavedStart()).toBe(!partial);
       expect(reader.getSnapshot().replies).toEqual(saved);
     }
     if (order === "older first")
@@ -2241,14 +2279,15 @@ test.each([
         expect(account.readThreadWindow).toHaveBeenCalled(),
       );
       expect(new Set(frames)).toEqual(new Set(["123"]));
-      expect(reader.showingSavedStart()).toBe(true);
+      expect(reader.showingSavedStart()).toBe(!partial);
       join.resolve();
       await retry;
-    } else if (order === "older failed") {
+    } else if (order === "older failed" || order === "retained failure") {
       await opening;
       expect(reader.getSnapshot().up.status).toBe("error");
       expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
-      expect(reader.hasCheckedOpening()).toBe(false);
+      expect(reader.getSnapshot().replies).toEqual(incoming);
+      if (!retained) expect(reader.hasCheckedOpening()).toBe(false);
       connected = true;
       await reader.retry("up");
       expect(reader.getSnapshot().earlier).toBeUndefined();
@@ -2265,7 +2304,7 @@ test.each([
       if (order === "cancelled") reader.close();
       join.resolve();
     }
-    await opening;
+    await Promise.all([opening, paging]);
     if (order === "cancelled") {
       expect(reader.getSnapshot().replies).toHaveLength(0);
     } else if (order === "offline") {
@@ -2282,16 +2321,261 @@ test.each([
       expect(new Set(frames)).toEqual(
         new Set(["123", rows.map((row) => row.id.at(-1)).join("")]),
       );
+      if (partial) expect(reader.getSnapshot().up.status).toBe("ready");
       if (order === "continued")
         expect(reader.getSnapshot().down.status).toBe("ready");
       expect(reader.getUnreadPosition()).toEqual({
         kind: "found",
         postId: incoming[0].id,
       });
+      const pairOnly = order === "connected" || retained || joinedByOlder;
       expect(account.readThreadPage).toHaveBeenCalledTimes(
-        order === "connected" || order === "retained" || joinedByOlder ? 2 : 3,
+        pairOnly && order !== "retained failure" ? 2 : 3,
       );
     }
     reader.close();
   },
 );
+
+test.each(
+  (["remote", "local"] as const).flatMap((kind) =>
+    (["never", "before", "during"] as const).map((remove) => ({
+      kind,
+      remove,
+    })),
+  ),
+)(
+  "a $kind retry preserves a separate unread interval (deletion: $remove)",
+  async ({ kind, remove }) => {
+    const rows = numberedReplies(kind === "local" ? 64 : 6);
+    const saved = rows.slice(1, 4);
+    const incoming = rows.slice(4);
+    const end = { kind: "end" } as const;
+    const prefix = {
+      kind: "ready",
+      root,
+      replies: saved,
+      up: { kind, cursor: saved[0] },
+      down: { kind: "time", fromCreateAt: saved[2].createAt },
+    } as const;
+    const older = pendingResult<void>();
+    const projected = pendingResult<void>();
+    let failed = false;
+    let joined = false;
+    const page = (posts: typeof rows) => ({
+      kind: "page" as const,
+      root: { ...root, rootId: "", messageSource: undefined },
+      replies: posts.map((row) => ({
+        ...row,
+        rootId: root.id,
+        messageSource: undefined,
+      })),
+      next: null,
+    });
+    const started = pendingResult<void>();
+    const finish = pendingResult<void>();
+    async function checkOlder() {
+      if (failed) {
+        started.resolve();
+        if (remove === "during") await finish.promise;
+        return;
+      }
+      await older.promise;
+      failed = true;
+      throw new Error("Offline");
+    }
+    const account = {
+      lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+      prepareOpeningPosts: vi.fn(),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async ({ direction, cursor, fromCreateAt }) => {
+          if (direction === "down") return page(incoming);
+          if (cursor) {
+            expect(cursor.id).toBe(saved[0].id);
+            await checkOlder();
+            return page([rows[0]]);
+          }
+          expect(fromCreateAt).toBe(saved[2].createAt + 1);
+          joined = true;
+          return page([...saved].reverse());
+        },
+      ),
+      readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+        async ({ position }) => {
+          if (joined) return { ...prefix, up: end, down: end, replies: rows };
+          if (position.kind === "before") {
+            await checkOlder();
+            return { ...prefix, up: end, replies: [rows[0]] };
+          }
+          if (
+            (position.kind === "around" && position.postId === rows[0].id) ||
+            (position.kind === "aroundCursor" &&
+              position.cursor.id === saved[0].id)
+          )
+            return { ...prefix, up: end, replies: rows.slice(0, 4) };
+          projected.resolve();
+          return {
+            ...prefix,
+            up: { kind: "time", fromCreateAt: saved[2].createAt + 1 },
+            down: end,
+            replies: incoming,
+          };
+        },
+      ),
+    };
+    const teamId = "t".repeat(26);
+    const mark = { lastViewedAt: saved[2].createAt, userId: "z".repeat(26) };
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(account, teamId),
+      scope,
+      mark,
+      root,
+      savedThreadSeed(account, { ...scope, teamId }, prefix),
+    );
+    const frames = new Set<string>();
+    reader.subscribe(() => {
+      const state = reader.getSnapshot();
+      frames.add(
+        [...(state.earlier?.replies ?? []), ...state.replies]
+          .map((r) => r.id.at(-1))
+          .join(""),
+      );
+    });
+    const opening = reader.open(mark, {
+      pendingUnread: true,
+      newUnread: false,
+    });
+    const paging = reader.more("up");
+    await projected.promise;
+    older.resolve();
+    await Promise.all([opening, paging]);
+    expect(reader.getSnapshot().up.status).toBe("error");
+    expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
+    // The person can be reading the newer half when the retry completes.
+    reader.observeReadingPlace?.(() => ({
+      id: incoming[0].id,
+      top: 30,
+      atEnd: false,
+    }));
+    if (remove !== "never") {
+      const retry = remove === "during" ? reader.retry("up") : undefined;
+      if (retry) await started.promise;
+      reader.confirmBodies(
+        saved.map(({ id, channelId }) => ({
+          kind: "remove" as const,
+          id,
+          channelId,
+        })),
+      );
+      expect(reader.getSnapshot().earlier).toBeUndefined();
+      expect(reader.getSnapshot().replies).toEqual(incoming);
+      if (retry) {
+        finish.resolve();
+        await retry;
+        expect(reader.getSnapshot().replies).toEqual(incoming);
+        await reader.more("up");
+      } else {
+        await reader.retry("up");
+      }
+      expect(joined).toBe(true);
+      expect(reader.getSnapshot().replies).toEqual([rows[0], ...incoming]);
+      reader.close();
+      return;
+    }
+    // A normal swap would evict visible rows from the full newer window.
+    const capacity = vi.fn(() => 0);
+    await reader.retry("up", capacity);
+    expect(capacity).not.toHaveBeenCalled();
+    expect(reader.getSnapshot().replies).toEqual(incoming);
+    expect(reader.getSnapshot().earlier?.replies).toEqual(rows.slice(0, 4));
+    expect(reader.getSnapshot().up.status).toBe("ready");
+    await reader.more("up");
+    expect(reader.getSnapshot().earlier).toBeUndefined();
+    expect(reader.getSnapshot().replies).toEqual(rows);
+    const tail = incoming.map((row) => row.id.at(-1)).join("");
+    expect(frames).toEqual(new Set(["234", "234" + tail, "1234" + tail]));
+    reader.close();
+  },
+);
+
+test("an anchor above the gap cannot replace the unread interval on retry", async () => {
+  const rows = numberedReplies(65);
+  const saved = rows.slice(0, 3);
+  const middle = rows.slice(3, 63);
+  const incoming = rows.slice(63);
+  const mark = { lastViewedAt: middle[59].createAt, userId: "z".repeat(26) };
+  const prefix = {
+    kind: "ready",
+    root,
+    replies: saved,
+    up: { kind: "remote", cursor: saved[0] },
+    down: { kind: "remote", cursor: saved[2] },
+  } as const;
+  let retried = false;
+  let attempts = 0;
+  const account = {
+    lifetime: new AbortController().signal,
+    completeThreadHistory: vi.fn(async () => {}),
+    readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+    prepareOpeningPosts: vi.fn(),
+    readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+      async ({ direction }) => {
+        if (direction === "up") {
+          if (!attempts++) throw new Error("Offline");
+          retried = true;
+        }
+        return {
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: (direction === "up" ? [...middle].reverse() : incoming).map(
+            (row) => ({ ...row, rootId: root.id, messageSource: undefined }),
+          ),
+          next:
+            direction === "up"
+              ? { id: middle[0].id, createAt: middle[0].createAt }
+              : null,
+        };
+      },
+    ),
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) => {
+        if (
+          position.kind === "around" &&
+          saved.some((row) => row.id === position.postId)
+        )
+          return prefix;
+        return {
+          ...prefix,
+          replies: retried ? rows.slice(3) : incoming,
+          up: retried
+            ? { kind: "remote", cursor: middle[0] }
+            : { kind: "time", fromCreateAt: mark.lastViewedAt + 1 },
+          down: { kind: "end" },
+        };
+      },
+    ),
+  };
+  const teamId = "t".repeat(26);
+  const reader = openThreadReplyWindow(
+    threadHistoryAccount(account, teamId),
+    scope,
+    mark,
+    root,
+    savedThreadSeed(account, { ...scope, teamId }, prefix),
+  );
+  await reader.open(mark, { pendingUnread: true, newUnread: true });
+  expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
+  expect(reader.getSnapshot().replies).toEqual(incoming);
+  reader.observeReadingPlace?.(() => ({
+    id: saved[1].id,
+    top: 30,
+    atEnd: false,
+  }));
+  await reader.retry("up");
+  expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
+  expect(reader.getSnapshot().replies).toEqual(rows.slice(3));
+  expect(reader.getSnapshot().up.status).toBe("ready");
+  reader.close();
+});

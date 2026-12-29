@@ -52,8 +52,14 @@ import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
   type HistoryPageFailure,
   historyPageFailure,
+  mayKeepCache,
   workspaceFailure,
 } from "./workspace-data.ts";
+
+// A bare ID can select a saved window but cannot authorize a server read.
+export type ThreadJumpTarget =
+  | LocalPost
+  | { id: string; lookup: "link" | "return" };
 
 type NativeAccount = Awaited<ReturnType<typeof openAccountRestConnection>>;
 type NativeThreadPage = Awaited<ReturnType<NativeAccount["readThreadPage"]>>;
@@ -127,7 +133,11 @@ interface ReplyWindow {
   };
   // A disjoint local interval is display-only. Never use it for paging,
   // projecting the signed window or confirming what has been read.
-  earlier?: StoredThreadSeed;
+  earlier?: StoredThreadSeed & {
+    // An older edge retry still owns the original cursor. Resume the
+    // newer interval at this gap if that retry does not connect them.
+    resumeGap?: RetainedEdge;
+  };
   supersededEnd?: { membershipAt: number; replyId?: string };
   isFollowing?: boolean;
   followingCheck?: "unknown" | "refresh-failed";
@@ -326,6 +336,10 @@ export function openThreadReplyWindow(
   const { channelId, rootId, collapsedThreads } = scope;
   const parked = saved && "up" in saved ? saved : undefined;
   const retained = parked;
+  // A saved window can provide context around unread even when older
+  // replies are still pageable. Only showingSavedEdge certifies the start.
+  const savedContext =
+    retained?.up.status === "restricted" ? undefined : retained;
   const restored = saved && "awaitingBody" in saved ? saved : undefined;
   const hasRestoredBodies = Boolean(restored);
   let unread = start && "lastViewedAt" in start ? { ...start } : undefined;
@@ -437,6 +451,7 @@ export function openThreadReplyWindow(
   const lifetime = new AbortController();
   const listeners = new Set<() => void>();
   let pageReads = new AbortController();
+  let olderRetry: AbortController | undefined;
   let opened: Promise<void> | undefined;
   let readReplies = false;
   let readForwardPage = false;
@@ -562,12 +577,23 @@ export function openThreadReplyWindow(
   // An earlier fragment above a gap has its own independent window.
   const observe = account.observeReadingPlace;
   const observeReadingPlace: Account["observeReadingPlace"] =
-    !observe || !focus || storedTarget
+    !observe || storedTarget
       ? observe
       : (read) =>
           observe(() => {
             const place = read();
-            if (!place?.id || place.atEnd) return place;
+            if (!place || place.atEnd) return place;
+            if (!focus) {
+              // Restore the visible fragment in the pane, but never project
+              // a signed page into a separate display-only interval.
+              if (state.earlier) {
+                const anchor = place.id ?? place.nextId ?? place.previousId;
+                if (state.earlier.replies.some((row) => row.id === anchor))
+                  return;
+              }
+              return place;
+            }
+            if (!place.id) return place;
             return {
               ...place,
               visibleFrom: state.replies.find((row) => row.id === place.id),
@@ -591,6 +617,25 @@ export function openThreadReplyWindow(
     if (next.earlier) {
       const first = next.replies[0];
       const last = next.earlier.replies.at(-1);
+      const gap = next.earlier.resumeGap;
+      if (
+        gap &&
+        first &&
+        !last &&
+        !next.unavailable &&
+        (next.up.status === "error" || next.up.status === "loading")
+      ) {
+        // The last saved row disappeared. Its retry cannot own the
+        // surviving unread interval or replace it when the response arrives.
+        olderRetry?.abort();
+        olderRetry = undefined;
+        delete requests.up;
+        setLocalEdge("up", gap);
+        pendingLocal.delete("up");
+        cursors.up = gap.cursor;
+        if (next.up.status === "error") failedReads.up = { kind: "edge" };
+        else next = { ...next, up: { status: gap.status } };
+      }
       if (
         !first ||
         !last ||
@@ -617,6 +662,7 @@ export function openThreadReplyWindow(
     return value;
   }
   function finish(direction: Direction, next = state) {
+    if (direction === "up") olderRetry = undefined;
     delete requests[direction];
     pendingLocal.delete(direction);
     // A superseded response leaves the check retryable.
@@ -955,11 +1001,61 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
+  function finishEarlierRetry(up: RetainedEdge, rows: readonly LocalPost[]) {
+    const earlier = state.earlier;
+    const first = state.replies[0];
+    const last = rows.at(-1);
+    if (
+      !earlier?.resumeGap ||
+      !first ||
+      (last && compareReplies(last, first) >= 0)
+    )
+      return;
+    // The retry paged above the saved rows. Its result belongs to that
+    // interval only. The next upper read must check the intervening gap.
+    const { resumeGap, ...saved } = earlier;
+    const byId = new Map(
+      saved.replies.filter(canShow).map((row) => [row.id, row]),
+    );
+    for (const row of rows)
+      byId.set(
+        row.id,
+        withCommittedEdits(
+          mergePostObservation(byId.get(row.id), row, "refresh"),
+        ),
+      );
+    setLocalEdge("up", resumeGap);
+    cursors.up = resumeGap.cursor;
+    return {
+      earlier: {
+        ...saved,
+        up,
+        replies: [...byId.values()].sort(compareReplies),
+      },
+      replies: state.replies,
+      up: { status: resumeGap.status },
+      down: state.down,
+    };
+  }
+  // The pane can keep the reading anchor above a retry. The forward
+  // projection must then stay on the incoming side of the gap.
+  function keepOlderInterval(kind?: ReadKind) {
+    const { up } = state;
+    return (
+      (up.status === "error" &&
+        (failedReads.up?.kind === "initial" ||
+          (kind === "retained" &&
+            !!unread &&
+            failedReads.up?.kind === "edge"))) ||
+      (up.status === "loading" && !!up.retrying)
+    );
+  }
   function storedView(
     seed: StoredThreadSeed,
     source: Direction | "live" | "jump",
     observed: LocalPost,
     projected: readonly LocalPost[],
+    kind?: ReadKind,
   ) {
     const other = source === "up" ? "down" : "up";
     const opposite = state[other];
@@ -969,11 +1065,6 @@ export function openThreadReplyWindow(
       source !== "jump" &&
       ((opposite.status === "loading" && !pendingLocal.has(other)) ||
         (opposite.status === "error" && source !== "live"));
-    for (const side of ["up", "down"] as const) {
-      if (side === other && preserve) continue;
-      setLocalEdge(side, seed[side]);
-      cursors[side] = seed[side].cursor;
-    }
     const byId = new Map(projected.map((row) => [row.id, row]));
     const replies = seed.replies.filter(canShow).map((row) => {
       seen.add(row.id);
@@ -981,6 +1072,18 @@ export function openThreadReplyWindow(
         mergePostObservation(row, byId.get(row.id) ?? row, "refresh"),
       );
     });
+    const root = withCommittedEdits(
+      mergePostObservation(seed.root, observed, "refresh"),
+    );
+    if (source === "up") {
+      const split = finishEarlierRetry(seed.up, replies);
+      if (split) return { root, ...split };
+    }
+    for (const side of ["up", "down"] as const) {
+      if (side === other && preserve) continue;
+      setLocalEdge(side, seed[side]);
+      cursors[side] = seed[side].cursor;
+    }
     // Signed paging excludes its anchor. A confirmed permalink remains visible
     // while the first adjacent pages establish its local window.
     if (
@@ -992,23 +1095,24 @@ export function openThreadReplyWindow(
       replies.push(withCommittedEdits(byId.get(focus.id) ?? focus));
       replies.sort(compareReplies);
     }
-    // If the older check failed, keep the readable start above the retry.
+    // If the older check failed, keep the readable context above the retry.
     // publish() retires this display-only interval on overlap or access loss.
-    const keepStart =
+    const keepContext =
       source === "down" &&
       !focus &&
-      retained?.up.status === "end" &&
-      ((opposite.status === "error" && failedReads.up?.kind === "initial") ||
-        (opposite.status === "loading" && opposite.retrying)) &&
+      savedContext &&
+      keepOlderInterval(kind) &&
       seed.up.status === "ready" &&
       !state.earlier;
     return {
-      ...(keepStart && {
-        earlier: { ...retained, replies: state.replies.filter(canShow) },
+      ...(keepContext && {
+        earlier: {
+          ...savedContext,
+          replies: state.replies.filter(canShow),
+          ...(kind === "retained" && { resumeGap: seed.up }),
+        },
       }),
-      root: withCommittedEdits(
-        mergePostObservation(seed.root, observed, "refresh"),
-      ),
+      root,
       replies,
       up: { status: seed.up.status },
       down: { status: seed.down.status },
@@ -1100,13 +1204,6 @@ export function openThreadReplyWindow(
             selected = select();
           }
           if (discardLocal()) return;
-          // A fast reversal while SQLite or the author lookup was pending can
-          // put the reader in the half that this swap would remove.
-          const capacity = windowCapacity?.() ?? localThreadWindowLimit;
-          if (!capacity) {
-            finish(direction, { ...state, [direction]: { status: "ready" } });
-            return;
-          }
           const visibleRows = selected.rows.map((row) => {
             const post = prepared.get(row.id);
             if (!post) throw new TypeError("Missing selected reply.");
@@ -1116,6 +1213,20 @@ export function openThreadReplyWindow(
           const next: ThreadWindowEdge =
             selected.blocked < 0 ? part[direction] : { kind: "restricted" };
           const edge = localEdge(next, savedEdge.local);
+          if (direction === "up") {
+            const split = finishEarlierRetry(edge, visibleRows);
+            if (split) {
+              finish(direction, { ...state, ...split });
+              return;
+            }
+          }
+          // A fast reversal while SQLite or the author lookup was pending can
+          // put the reader in the half that this swap would remove.
+          const capacity = windowCapacity?.() ?? localThreadWindowLimit;
+          if (!capacity) {
+            finish(direction, { ...state, [direction]: { status: "ready" } });
+            return;
+          }
           setLocalEdge(direction, edge);
           cursors[direction] = edge.cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
@@ -1207,17 +1318,22 @@ export function openThreadReplyWindow(
         query.cursor?.id === focus.id
           ? { ...query, linkedCursor: true as const }
           : query;
+      // A retry above the gap needs its own projection. The reading
+      // anchor can be in the other interval, which stays mounted.
+      const retryingEarlier = direction === "up" && state.earlier?.resumeGap;
       const keepPlace =
         kind === "initial" &&
         openingAtUnread &&
         (retained || state.replies.length)
           ? "openingUnread"
-          : quietly || kind === "edge" || Boolean(savedEdge?.pendingTail);
+          : quietly ||
+            (kind === "edge" && !retryingEarlier) ||
+            Boolean(savedEdge?.pendingTail);
       const visible = await retryPostObservation(async () => {
         const revision = accessRevision;
         const last = state.replies.at(-1);
         const selection =
-          retained?.up.status === "end" &&
+          savedContext &&
           !focus &&
           unread &&
           !readForwardPage &&
@@ -1227,7 +1343,11 @@ export function openThreadReplyWindow(
           last.createAt <= unread.lastViewedAt
             ? pairedOpening(
                 cursorFor(last),
-                () => ({ pending: requests.up, replies: state.replies }),
+                () => ({
+                  pending: requests.up,
+                  replies: state.replies,
+                  keepOlder: keepOlderInterval(kind),
+                }),
                 signal,
               )
             : undefined;
@@ -1332,7 +1452,13 @@ export function openThreadReplyWindow(
           status: pendingLinkedTail || visible.page.next ? "ready" : "end",
         },
         ...(visible.page.stored &&
-          storedView(visible.page.stored, direction, observedRoot, replies)),
+          storedView(
+            visible.page.stored,
+            direction,
+            observedRoot,
+            replies,
+            kind,
+          )),
       };
       // A newer reply observation can outlive an empty page that was already
       // in flight. Check again with a request dispatched after that observation.
@@ -1412,7 +1538,11 @@ export function openThreadReplyWindow(
         ? failedReads[direction]
         : undefined;
     if (failed) delete failedReads[direction];
-    const { signal } = pageReads;
+    let { signal } = pageReads;
+    if (direction === "up" && failed?.kind === "edge") {
+      olderRetry = new AbortController();
+      signal = AbortSignal.any([signal, olderRetry.signal]);
+    }
     const pending = trackRead(
       Promise.resolve().then(() =>
         read(
@@ -1766,6 +1896,7 @@ export function openThreadReplyWindow(
     servedEdges.clear();
     ahead.cancel();
     pageReads.abort();
+    olderRetry = undefined;
     pageReads = new AbortController();
     for (const side of ["up", "down"] as const) {
       delete requests[side];
@@ -1779,7 +1910,7 @@ export function openThreadReplyWindow(
   async function jump(
     attempt: AbortSignal,
     destination:
-      | { target: LocalPost; beforePublish?: (lastId?: string) => void }
+      | { target: ThreadJumpTarget; beforePublish?: (lastId?: string) => void }
       | { online: boolean; readMembershipAt?: () => number | undefined },
   ) {
     const target = "target" in destination ? destination.target : undefined;
@@ -1789,6 +1920,7 @@ export function openThreadReplyWindow(
         : undefined;
     if (
       target &&
+      !("lookup" in target) &&
       (target.channelId !== channelId ||
         (target.rootId ?? target.id) !== rootId)
     )
@@ -1796,10 +1928,27 @@ export function openThreadReplyWindow(
     // A changed access revision invalidates the window. Only a confirmed
     // restriction or deletion of this target rules out retrying the link.
     const rejectedJump = () =>
-      target && (deleted.has(target.id) || restricted(target))
+      target &&
+      (deleted.has(target.id) ||
+        ("lookup" in target ? withheld.has(target.id) : restricted(target)))
         ? ("unavailable" as const)
         : false;
-    if (target && !canShow(target)) return rejectedJump();
+    // A speculative link can belong to a different discussion. A hidden
+    // body cannot be used locally, but signed routing can recheck it.
+    const probing = target && "lookup" in target && target.lookup === "link";
+    // A changed window cannot be published, but unrelated changes need
+    // not block a fresh lookup of an otherwise accessible destination.
+    const staleWindow = () =>
+      rejectedJump() ||
+      (target && "lookup" in target ? ("missing" as const) : false);
+    if (target) {
+      const denial = rejectedJump();
+      if (denial) return probing ? ("missing" as const) : denial;
+      // Restoring the root does not authorize previously visible replies.
+      // Both navigation directions can request a fresh signed body.
+      if (awaitingBody.has(target.id))
+        return "lookup" in target ? ("missing" as const) : false;
+    }
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
     const stamp = ++observation;
@@ -1809,14 +1958,39 @@ export function openThreadReplyWindow(
       let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
       if ("target" in destination || !destination.online) {
         const revision = accessRevision;
-        const local = await account.readJumpWindow?.(scope, signal, target);
+        const local = await account
+          .readJumpWindow?.(scope, signal, target)
+          .catch((error: unknown) => {
+            // A failed probe says nothing about a link to another channel.
+            // Keep the normal routing path available unless access was denied.
+            if (
+              !target ||
+              !("lookup" in target) ||
+              error instanceof PostObservationSuperseded ||
+              !mayKeepCache(workspaceFailure(error, "storage"))
+            )
+              throw error;
+            return { kind: "missing" as const };
+          });
         signal.throwIfAborted();
-        if (revision !== accessRevision) return rejectedJump();
+        // A miss publishes nothing. A refusal can describe the source
+        // channel or root before SQLite has even checked the linked ID.
+        if (local?.kind === "missing" && target && "lookup" in target)
+          return probing
+            ? ("missing" as const)
+            : rejectedJump() || ("missing" as const);
         if (local?.kind === "unavailable") {
-          if (local.reason !== "reply")
-            stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          if (revision === accessRevision && local.reason !== "reply") {
+            // A hidden root body can be verified again in either direction.
+            // Channel and team restrictions still revoke access.
+            if (local.reason === "root") stop("archived");
+            else stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          }
+          if (probing) return "missing" as const;
+          if (revision !== accessRevision) return staleWindow();
           return target ? ("unavailable" as const) : false;
         }
+        if (revision !== accessRevision) return staleWindow();
         // Latest compares saved windows across gaps. The current slice
         // can already contain the newest accessible reply.
         const current = state.replies.at(-1);
@@ -1848,7 +2022,7 @@ export function openThreadReplyWindow(
         }
         await preparePageAuthors(seed.root, seed.replies, signal);
         signal.throwIfAborted();
-        if (revision !== accessRevision) return rejectedJump();
+        if (revision !== accessRevision) return staleWindow();
       } else {
         // Inbox and saved history can both lag by several pages. Only a
         // cursorless request reaches the newest page in one jump.
@@ -2329,11 +2503,22 @@ export function openThreadReplyWindow(
       trackRead(jump(attempt, { online, readMembershipAt })).then(
         (result) => result === true,
       ),
-    jumpToPost: (
-      target: LocalPost,
+    async jumpToPost(
+      target: ThreadJumpTarget,
       attempt: AbortSignal,
       beforePublish?: (lastId?: string) => void,
-    ) => trackRead(jump(attempt, { target, beforePublish })),
+    ) {
+      const result = await trackRead(jump(attempt, { target, beforePublish }));
+      // A live refusal can stop the reader while SQLite is still running.
+      // Report it just like a saved refusal. The caller owns cancellation
+      // of the link request or history step, independently of this reader.
+      const reason = state.unavailable;
+      if (reason && reason !== "unauthorized" && reason !== "session")
+        return "lookup" in target && target.lookup === "link"
+          ? ("missing" as const)
+          : ("unavailable" as const);
+      return result;
+    },
     retryRefresh,
     cancelQueuedCheck,
     verifyEnd() {

@@ -17,6 +17,7 @@ import {
 import type { pairedOpening } from "./thread-opening-selection.ts";
 import { compareReplies, linkedReplyFallback } from "./thread-page-policy.ts";
 import {
+  type ThreadJumpTarget,
   type ThreadPage,
   type ThreadViewPageRequest,
   threadHistorySeed,
@@ -343,7 +344,7 @@ export function threadHistoryAccount(
     async readJumpWindow(
       address: Omit<ThreadAddress, "teamId">,
       signal: AbortSignal,
-      target?: LocalPost,
+      target?: ThreadJumpTarget,
     ) {
       const scope = { ...address, teamId };
       const read = (position: ThreadWindowQuery["position"]) =>
@@ -361,7 +362,9 @@ export function threadHistoryAccount(
           : { kind: "latest", includeOpen: true };
       let snapshot = await read(position);
       signal.throwIfAborted();
-      if (target && snapshot.kind === "missing") {
+      // An ID from a link is only a local probe. A server-verified target
+      // supplies the cursor needed to fetch missing neighbors.
+      if (target && !("lookup" in target) && snapshot.kind === "missing") {
         // A signed post alone does not establish a continuous interval.
         const cursor = { id: target.id, createAt: target.createAt };
         const pages = start
@@ -526,6 +529,7 @@ export function threadHistoryAccount(
       function lookup(): ThreadWindowQuery["position"] | undefined {
         if (
           !keepPlace ||
+          selection?.keepsSeparateContext(snapshot) ||
           snapshot.kind !== "ready" ||
           linkedReplyFallback(snapshot, link, emptyTail)
         )

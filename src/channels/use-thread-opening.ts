@@ -131,8 +131,9 @@ export function useThreadOpening(
   const showStart =
     holdOlder ||
     savedStart ||
-    !!state.earlier ||
-    (!reader.hasLocalEdge("up") &&
+    (state.earlier && (!!linkedId || state.earlier.up.status === "end")) ||
+    (!state.earlier &&
+      !reader.hasLocalEdge("up") &&
       (!online ||
         !state.replies.length ||
         state.up.status === "end" ||
