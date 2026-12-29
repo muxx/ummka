@@ -1016,6 +1016,19 @@ export function openThreadReplyWindow(
       down: state.down,
     };
   }
+  // The pane can keep the reading anchor above a retry. The forward
+  // projection must then stay on the incoming side of the gap.
+  function keepOlderInterval(kind?: ReadKind) {
+    const { up } = state;
+    return (
+      (up.status === "error" &&
+        (failedReads.up?.kind === "initial" ||
+          (kind === "retained" &&
+            !!unread &&
+            failedReads.up?.kind === "edge"))) ||
+      (up.status === "loading" && !!up.retrying)
+    );
+  }
   function storedView(
     seed: StoredThreadSeed,
     source: Direction | "live" | "jump",
@@ -1063,16 +1076,11 @@ export function openThreadReplyWindow(
     }
     // If the older check failed, keep the readable context above the retry.
     // publish() retires this display-only interval on overlap or access loss.
-    const olderCheckFailed =
-      opposite.status === "error" &&
-      (failedReads.up?.kind === "initial" ||
-        (kind === "retained" && unread && failedReads.up?.kind === "edge"));
     const keepContext =
       source === "down" &&
       !focus &&
       savedContext &&
-      (olderCheckFailed ||
-        (opposite.status === "loading" && opposite.retrying)) &&
+      keepOlderInterval(kind) &&
       seed.up.status === "ready" &&
       !state.earlier;
     return {
@@ -1175,13 +1183,6 @@ export function openThreadReplyWindow(
             selected = select();
           }
           if (discardLocal()) return;
-          // A fast reversal while SQLite or the author lookup was pending can
-          // put the reader in the half that this swap would remove.
-          const capacity = windowCapacity?.() ?? localThreadWindowLimit;
-          if (!capacity) {
-            finish(direction, { ...state, [direction]: { status: "ready" } });
-            return;
-          }
           const visibleRows = selected.rows.map((row) => {
             const post = prepared.get(row.id);
             if (!post) throw new TypeError("Missing selected reply.");
@@ -1197,6 +1198,13 @@ export function openThreadReplyWindow(
               finish(direction, { ...state, ...split });
               return;
             }
+          }
+          // A fast reversal while SQLite or the author lookup was pending can
+          // put the reader in the half that this swap would remove.
+          const capacity = windowCapacity?.() ?? localThreadWindowLimit;
+          if (!capacity) {
+            finish(direction, { ...state, [direction]: { status: "ready" } });
+            return;
           }
           setLocalEdge(direction, edge);
           cursors[direction] = edge.cursor;
@@ -1314,7 +1322,11 @@ export function openThreadReplyWindow(
           last.createAt <= unread.lastViewedAt
             ? pairedOpening(
                 cursorFor(last),
-                () => ({ pending: requests.up, replies: state.replies }),
+                () => ({
+                  pending: requests.up,
+                  replies: state.replies,
+                  keepOlder: keepOlderInterval(kind),
+                }),
                 signal,
               )
             : undefined;

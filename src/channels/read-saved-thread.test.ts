@@ -2230,6 +2230,12 @@ test.each([
       root,
       savedThreadSeed(account, { ...scope, teamId: "t".repeat(26) }, prefix),
     );
+    if (order === "retained failure")
+      reader.observeReadingPlace?.(() => ({
+        id: saved[1].id,
+        top: 30,
+        atEnd: false,
+      }));
     const frames: string[] = [];
     function capture() {
       const state = reader.getSnapshot();
@@ -2334,7 +2340,7 @@ test.each([
 test.each(["remote", "local"] as const)(
   "a %s retry above saved replies preserves a separate unread interval",
   async (kind) => {
-    const rows = numberedReplies(6);
+    const rows = numberedReplies(kind === "local" ? 64 : 6);
     const saved = rows.slice(1, 4);
     const incoming = rows.slice(4);
     const end = { kind: "end" } as const;
@@ -2436,14 +2442,18 @@ test.each(["remote", "local"] as const)(
       top: 30,
       atEnd: false,
     }));
-    await reader.retry("up");
+    // A normal swap would evict visible rows from the full newer window.
+    const capacity = vi.fn(() => 0);
+    await reader.retry("up", capacity);
+    expect(capacity).not.toHaveBeenCalled();
     expect(reader.getSnapshot().replies).toEqual(incoming);
     expect(reader.getSnapshot().earlier?.replies).toEqual(rows.slice(0, 4));
     expect(reader.getSnapshot().up.status).toBe("ready");
     await reader.more("up");
     expect(reader.getSnapshot().earlier).toBeUndefined();
     expect(reader.getSnapshot().replies).toEqual(rows);
-    expect(frames).toEqual(new Set(["234", "23456", "123456"]));
+    const tail = incoming.map((row) => row.id.at(-1)).join("");
+    expect(frames).toEqual(new Set(["234", "234" + tail, "1234" + tail]));
     reader.close();
   },
 );
