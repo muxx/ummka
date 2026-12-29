@@ -261,6 +261,7 @@ type Snapshot = {
   firstInaccessiblePostTime: number;
   latest: boolean;
   canRetry: boolean;
+  latestJump?: "saved" | "verified";
   savedNewer?: boolean;
   savedNewerEdge?: boolean;
 };
@@ -1368,18 +1369,41 @@ export function createTimelineReader(
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
         }
       } else if (target) {
-        const result =
-          prepared ??
-          (await prepareFocusedConversation(
+        // The channel listener is now installed. Never publish an invalidated
+        // snapshot or reuse one after a gap in observation.
+        const handoff = prepared?.takeSaved?.();
+        if (handoff === "invalid") {
+          prepared = undefined;
+          clearPage("unavailable");
+          return;
+        }
+        const post = target.post;
+        function overtaken() {
+          if (snapshotRevision === historyRevision) return false;
+          snapshotRevision = historyRevision;
+          return true;
+        }
+        const readFocus = (allowNetwork: boolean) =>
+          prepareFocusedConversation(
             account,
-            target.post,
+            post,
             collapsedThreads,
             signal,
-            online,
+            allowNetwork,
             undefined,
             permittedPage,
-          ));
+            overtaken,
+          );
+        let result =
+          (handoff === "expired" ? undefined : prepared) ??
+          (await readFocus(online));
         prepared = undefined;
+
+        // A commit during the replacement read has no mounted page to patch.
+        // Repeat only the local projection, never the network request.
+        while (!signal.aborted && result.status === "ready" && overtaken()) {
+          result = await readFocus(false);
+        }
         if (signal.aborted) return;
         if (result.status === "ready") {
           const { page, anchorId, focusedReply } = result;
@@ -2000,6 +2024,7 @@ export function createTimelineReader(
       if (Object.keys(state.edges).length || state.status === "refreshing")
         publish({ ...state, edges: {}, status: online ? "ready" : "offline" });
       try {
+        let latestJump = state.latestJump ?? "saved";
         if (verifyOnline && !prefetchedEnd) {
           const result = await account.refreshChannelHistory(
             { ...scope, kind: "latest", perPage: channelPageSize },
@@ -2010,6 +2035,7 @@ export function createTimelineReader(
             clearPage("inaccessible", result.firstInaccessiblePostTime);
             return null;
           }
+          if (result.kind === "applied") latestJump = "verified";
           if (result.kind === "applied" && result.firstInaccessiblePostTime)
             restrictHistory({
               kind: "cutoff",
@@ -2049,6 +2075,7 @@ export function createTimelineReader(
             ?.createAt;
         publish({
           ...state,
+          latestJump,
           status: online ? "ready" : "offline",
           refreshFailure: undefined,
           page,

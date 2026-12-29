@@ -1,0 +1,495 @@
+import {
+  deferred,
+  href,
+  observedReadingHistory,
+  pressBack,
+  publishedConversation,
+  waitForPublishedReceipt,
+} from "./system-post-app.test-utils.ts";
+
+// Install the native mocks before importing the application.
+
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid, isMobile } from "../build-platform.ts";
+import { home, reply } from "./navigation-app.test-utils.tsx";
+
+function network(online: boolean) {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+  act(() => window.dispatchEvent(new Event(online ? "online" : "offline")));
+}
+afterEach(() => {
+  if (!navigator.onLine) network(true);
+});
+async function follow() {
+  const { account, source, targetInfo } = publishedConversation(
+    `[First](${href(reply.id)}) [Second](${href(reply.id)})`,
+  );
+  source.channelId = home;
+  account.readPostDestination.mockImplementation(async (id) =>
+    id === source.id
+      ? {
+          ...targetInfo,
+          postId: id,
+          channel: { ...targetInfo.channel, id: home, displayName: "Home" },
+        }
+      : { ...targetInfo, postId: id },
+  );
+  fireEvent.click(await screen.findByRole("link", { name: "Second" }));
+  await waitForPublishedReceipt(reply.id);
+  const back = await screen.findByRole("button", { name: /^Back to link/ });
+  account.readChannelWindow.mockClear();
+  account.readPostDestination.mockClear();
+  account.readPostAnchor.mockClear();
+  account.recordChannelVisit.mockClear();
+  return { account, source, back };
+}
+async function landed() {
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "Second" }),
+    ),
+  );
+  expect(
+    document.activeElement
+      ?.closest("article")
+      ?.hasAttribute("data-post-arrival"),
+  ).toBe(true);
+  expect(observedReadingHistory().hasPrevious()).toBe(false);
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message #Home…" })
+      .value,
+  ).toBe("Original unfinished draft");
+}
+test.each(["offline", "slow", "failure"])(
+  "channel link return shows saved history before verification (%s)",
+  async (mode) => {
+    const { account, source, back } = await follow();
+    const hold = deferred();
+    const read = account.readPostDestination.getMockImplementation();
+    if (!read) throw new Error("Missing destination fixture");
+    if (mode === "offline") network(false);
+    else
+      account.readPostDestination.mockImplementationOnce(async (...args) => {
+        await hold.promise;
+        if (mode === "failure") throw new TypeError("Connection lost");
+        return read(...args);
+      });
+    try {
+      if (isAndroid && mode === "offline") pressBack();
+      else fireEvent.click(back);
+      await landed();
+      const windows = account.readChannelWindow.mock.calls.map(
+        ([query]) => query,
+      );
+      expect(windows).toMatchObject([
+        { channelId: home, kind: "around", postId: source.id },
+      ]);
+      const visited = () =>
+        account.recordChannelVisit.mock.calls.some(([, id]) => id === home);
+      expect(visited()).toBe(false);
+      expect(account.readPostAnchor).not.toHaveBeenCalled();
+      if (mode === "offline") {
+        expect(account.readPostDestination).not.toHaveBeenCalled();
+        network(true);
+      }
+      await waitFor(() =>
+        expect(account.readPostDestination).toHaveBeenCalledTimes(1),
+      );
+      await act(async () => hold.resolve());
+      if (mode !== "failure")
+        await waitFor(() =>
+          expect(account.readPostAnchor).toHaveBeenCalledTimes(1),
+        );
+      if (mode === "failure") expect(visited()).toBe(false);
+      else await waitFor(() => expect(visited()).toBe(true));
+      await landed();
+    } finally {
+      hold.resolve();
+    }
+  },
+);
+test("an offline miss overtaken by a committed save lands without retry", async () => {
+  const { account, source, back } = await follow();
+  account.readChannelWindow.mockImplementationOnce(async () => {
+    account.notifyChannelHistoryChanged(home, undefined, [
+      { ...source, kind: "save" },
+    ]);
+    return null;
+  });
+  network(false);
+  fireEvent.click(back);
+  await landed();
+  expect(account.readChannelWindow).toHaveBeenCalledTimes(2);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+});
+test("channel link return keeps the step on an offline miss and retries online", async () => {
+  const { account, back } = await follow();
+  account.readChannelWindow.mockResolvedValueOnce(null);
+  network(false);
+  fireEvent.click(back);
+  await screen.findByText("Couldn’t go back: you’re offline");
+  expect(observedReadingHistory().hasPrevious()).toBe(true);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(
+    screen.getByText("Continue to the root").closest(".thread-feed"),
+  ).toBeTruthy();
+  network(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await landed();
+});
+test("channel link return falls back to signed navigation on a missing window", async () => {
+  const { account, back } = await follow();
+  account.readChannelWindow.mockResolvedValueOnce(null);
+  fireEvent.click(back);
+  await landed();
+  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
+  expect(account.readPostDestination).toHaveBeenCalledTimes(1);
+});
+test("channel link return refuses a channel the reader has left", async () => {
+  const { account, back } = await follow();
+  const read = account.readTeamSidebar.getMockImplementation();
+  if (!read) throw new Error("Missing sidebar fixture");
+  account.readTeamSidebar.mockImplementationOnce(async (team) => {
+    const sidebar = await read(team);
+    if (!sidebar) throw new Error("Missing channels");
+    return {
+      ...sidebar,
+      data: {
+        ...sidebar.data,
+        channels: sidebar.data.channels.filter((c) => c.id !== home),
+      },
+    };
+  });
+  fireEvent.click(back);
+  await screen.findByText("Message unavailable");
+  expect(account.readChannelWindow).not.toHaveBeenCalled();
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(observedReadingHistory().hasPrevious()).toBe(false);
+});
+test.each(["deleted", "lost access", "disconnect"])(
+  "channel link return during SQLite read (%s)",
+  async (mode) => {
+    const { account, source, back } = await follow();
+    const hold = deferred();
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw new Error("Missing window fixture");
+    account.readChannelWindow.mockImplementationOnce(async (...args) => {
+      const page = await read(...args);
+      await hold.promise;
+      return page;
+    });
+    fireEvent.click(back);
+    await waitFor(() => expect(account.readChannelWindow).toHaveBeenCalled());
+    if (mode === "disconnect") network(false);
+    else
+      act(() => {
+        if (mode === "deleted")
+          account.notifyChannelHistoryChanged(home, undefined, [
+            { kind: "remove", id: source.id, channelId: home },
+          ]);
+        else
+          account.notifyAccess(home, undefined, {
+            kind: "unavailable",
+            postId: source.id,
+          });
+      });
+    await act(async () => hold.resolve());
+    if (mode === "disconnect") await landed();
+    else {
+      await screen.findByText("Message unavailable");
+      expect(observedReadingHistory().hasPrevious()).toBe(false);
+      expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+      expect(
+        screen.getByText("Continue to the root").closest(".thread-feed"),
+      ).toBeTruthy();
+    }
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+  },
+);
+test.each(["deleted", "edited", "replaced", "typing", "moved on"])(
+  "channel link return reconciles a late check (%s)",
+  async (mode) => {
+    const { account, source, back } = await follow();
+    const hold = deferred();
+    const edit = mode !== "deleted" && mode !== "moved on";
+    const updated = {
+      ...source,
+      editAt: 800,
+      updateAt: 800,
+      message:
+        mode === "replaced"
+          ? `[First](${href(reply.id)}) [Different](${href("y".repeat(26))})`
+          : "New body",
+    };
+    let signal: AbortSignal | undefined;
+    account.readPostAnchor.mockImplementationOnce(async (postId, active) => {
+      signal = active;
+      await hold.promise;
+      return edit
+        ? { postId, channelId: home, rootId: null, post: updated }
+        : { postId, channelId: home, post: null, deleted: true as const };
+    });
+    fireEvent.click(back);
+    await landed();
+    await waitFor(() => expect(signal).toBeDefined());
+    Object.defineProperty(
+      screen.getByRole("link", { name: "Second" }).closest(".timeline-scroll"),
+      "clientHeight",
+      { value: 500 },
+    );
+    const draft = screen.getByRole("textbox", { name: "Message #Home…" });
+    if (mode === "typing") act(() => draft.focus());
+    if (edit)
+      account.refreshChannelHistory.mockImplementationOnce(
+        async (_, active) => {
+          account.readChannelWindow.mockResolvedValue({
+            posts: [updated],
+            older: { kind: "end" },
+            newer: { kind: "end" },
+            firstInaccessiblePostTime: 0,
+          });
+          account.notifyChannelHistoryChanged(home, active, [
+            { kind: "save", ...updated },
+          ]);
+          return { kind: "applied" };
+        },
+      );
+    if (mode === "moved on") {
+      if (isMobile)
+        fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^(# )?Design$/ }),
+      );
+      await waitFor(() => expect(signal?.aborted).toBe(true));
+    }
+    await act(async () => hold.resolve());
+    if (mode === "deleted") {
+      await screen.findByText("Message unavailable");
+      expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+    } else if (edit) {
+      const row = (
+        await screen.findByText(
+          mode === "replaced" ? "Different" : updated.message,
+        )
+      ).closest("article");
+      expect(document.activeElement).toBe(mode === "typing" ? draft : row);
+      const notice = "The link is gone because the message was edited";
+      expect(Boolean(screen.queryByText(notice))).toBe(mode !== "typing");
+    } else {
+      expect(screen.queryByText("Message unavailable")).toBeNull();
+      await screen.findByRole("textbox", { name: "Message #Design…" });
+    }
+  },
+);
+
+test("channel link return drops the restored view after signed departure", async () => {
+  const { account, back } = await follow();
+  const read = account.readPostDestination.getMockImplementation();
+  if (!read) throw new Error("Missing destination fixture");
+  const hold = deferred();
+  account.readPostDestination.mockImplementationOnce(async (...args) => {
+    const destination = await read(...args);
+    if (!destination.team) throw new Error("Missing team");
+    await hold.promise;
+    return {
+      ...destination,
+      channel: { ...destination.channel, joined: false },
+    };
+  });
+  fireEvent.click(back);
+  await landed();
+  await act(async () => hold.resolve());
+  await screen.findByText("Message unavailable");
+  expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+});
+// Membership is checked before selection. The directory is read again after acceptance.
+function afterSelection(
+  { readJoinedTeams }: ReturnType<typeof publishedConversation>["account"],
+  change: () => void,
+) {
+  const read = readJoinedTeams.getMockImplementation();
+  if (!read) throw new Error("Missing team directory");
+  readJoinedTeams
+    .mockImplementationOnce(read)
+    .mockImplementationOnce((...args) => {
+      change();
+      return read(...args);
+    });
+}
+test("channel link return rejects a deletion after selection before the timeline subscribes", async () => {
+  const { account, source, back } = await follow();
+  let deleted = false;
+  afterSelection(account, () => {
+    deleted = true;
+    account.readChannelWindow.mockResolvedValue(null);
+    account.notifyChannelHistoryChanged(home, undefined, [
+      { kind: "remove", channelId: home, id: source.id },
+    ]);
+  });
+  network(false);
+  const frames: string[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records)
+      for (const node of record.addedNodes)
+        if (node.textContent?.includes("Second")) frames.push("deleted row");
+  });
+  observer.observe(document.body, { subtree: true, childList: true });
+  try {
+    await act(async () => fireEvent.click(back));
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    expect(deleted).toBe(true);
+    expect(frames).toEqual([]);
+    expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+  } finally {
+    observer.disconnect();
+  }
+});
+
+test.each([
+  "neighbor removed",
+  "source edited",
+  "already edited",
+  "older history restricted",
+  "reaction",
+])("channel return reflects local history changes (%s)", async (mode) => {
+  const { account, source, back } = await follow();
+  if (mode === "already edited") source.message = "Corrected in local history";
+  const neighbor = { ...source, id: "n".repeat(26), message: "Neighbor" };
+  const page = {
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  } as const;
+  account.readChannelWindow.mockResolvedValueOnce({
+    ...page,
+    posts: mode === "already edited" ? [source] : [{ ...source }, neighbor],
+  });
+  afterSelection(account, () => {
+    if (mode === "neighbor removed")
+      account.notifyChannelHistoryChanged(home, undefined, [
+        { kind: "remove", channelId: home, id: neighbor.id },
+      ]);
+    else if (mode === "reaction") {
+      const reactions = [
+        {
+          postId: source.id,
+          channelId: home,
+          userId: source.userId,
+          emojiName: "eyes",
+          createAt: 1,
+          updateAt: 1,
+          deleteAt: 0,
+          remoteId: null,
+        },
+      ];
+      account.readChannelWindow.mockResolvedValue({
+        posts: [{ ...source, reactions, reactionObservation: "12" }],
+        ...page,
+      });
+      account.notifyReaction(new AbortController().signal, {
+        postId: source.id,
+        channelId: home,
+        reactions,
+        observation: "12",
+      });
+    } else if (mode === "older history restricted") {
+      const time = source.createAt - 1;
+      account.readChannelWindow.mockResolvedValue({
+        posts: [source],
+        ...page,
+        firstInaccessiblePostTime: time,
+      });
+      account.notifyAccess(home, undefined, { kind: "cutoff", time });
+    } else if (mode === "source edited") {
+      source.message = "Corrected during return";
+      account.notifyChannelHistoryChanged(home, undefined, [
+        { ...source, kind: "save" },
+      ]);
+    }
+  });
+  network(false);
+  fireEvent.click(back);
+  if (!mode.endsWith("edited")) await landed();
+  else {
+    await screen.findByText("The link is gone because the message was edited");
+    expect(document.activeElement).toBe(
+      screen.getByText(source.message).closest("article"),
+    );
+  }
+  if (mode === "reaction")
+    expect(screen.getByLabelText(/^Reaction eyes, 1/)).toBeTruthy();
+  expect(observedReadingHistory().hasPrevious()).toBe(false);
+  expect(screen.queryByText(neighbor.message)).toBeNull();
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+});
+
+test.each([true, false])(
+  "signed latest releases the visit after a saved return (initially online %s)",
+  async (online) => {
+    const { account, source, back } = await follow();
+    const hold = deferred();
+    const read = account.readPostDestination.getMockImplementation();
+    if (!read) throw new Error("Missing destination fixture");
+    account.readPostDestination.mockImplementationOnce(async (...args) => {
+      await hold.promise;
+      return read(...args);
+    });
+    const latest = {
+      ...source,
+      id: "x".repeat(26),
+      message: "New arrival",
+      createAt: source.createAt + 1,
+    };
+    account.readChannelWindow.mockImplementation(async (q) => ({
+      posts:
+        q.kind === "latest"
+          ? [latest]
+          : q.kind === "around" && q.newer === 1
+            ? [latest, source]
+            : [source],
+      older: { kind: "end" },
+      newer:
+        q.kind === "latest"
+          ? { kind: "end" }
+          : { kind: "more", postId: source.id },
+      firstInaccessiblePostTime: 0,
+    }));
+    if (!online) network(false);
+    try {
+      fireEvent.click(back);
+      await landed();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: online
+            ? "Jump to latest message"
+            : "Jump to last saved message",
+        }),
+      );
+      await screen.findByText(latest.message);
+      if (!online) {
+        expect(
+          account.recordChannelVisit.mock.calls.some(([, id]) => id === home),
+        ).toBe(false);
+        account.refreshChannelHistory.mockClear();
+        network(true);
+        await waitFor(() =>
+          expect(account.refreshChannelHistory).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: "latest", channelId: home }),
+            expect.anything(),
+          ),
+        );
+      }
+      await waitFor(() =>
+        expect(account.recordChannelVisit).toHaveBeenCalledWith(
+          expect.anything(),
+          home,
+        ),
+      );
+    } finally {
+      hold.resolve();
+    }
+  },
+);

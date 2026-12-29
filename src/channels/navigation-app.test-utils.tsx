@@ -267,6 +267,8 @@ export function fixture({
     subscribeToChannelHistory: changes.subscribe,
     refreshLivePostReactions: vi.fn<Account["refreshLivePostReactions"]>(),
     notifyChannelHistoryChanged: changes.notify,
+    notifyReaction: changes.notifyReaction,
+    notifyAccess: changes.notifyAccess,
     rid: 9,
     close: vi.fn().mockResolvedValue(undefined),
     signOutOnDevice: vi.fn().mockResolvedValue("removed"),

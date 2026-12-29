@@ -1,0 +1,196 @@
+import {
+  isPostHidden,
+  type LocalChannelWindow,
+  type LocalPost,
+} from "../mattermost/local-history.ts";
+import { inspectPostTarget } from "./inspect-post-target.ts";
+import { prepareFocusedConversation } from "./prepare-focused-conversation.ts";
+import type { PublishedReadingOrigin } from "./published-reading-history.ts";
+import type { ChannelHistoryAccess } from "./timeline-reader.ts";
+import { restrictedPage } from "./timeline-window-span.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { channelPageSize, workspaceFailure } from "./workspace-data.ts";
+import { readVisitSidebar } from "./workspace-visit.ts";
+
+export type ChannelReturnScope = {
+  userId: string;
+  channelId: string | null;
+  teamId: string;
+  access: ReadonlyMap<string, ChannelHistoryAccess>;
+};
+
+// Keep the window valid through the queued sidebar selection.
+export function watchChannelReturn(
+  connection: WorkspaceConnection,
+  origin: PublishedReadingOrigin,
+  invalidate: () => void,
+) {
+  let valid = true;
+  let stale = false;
+  const changed = () => {
+    valid = false;
+    invalidate();
+  };
+  let subscribed = true;
+  const unsubscribe = connection.subscribeToChannelHistory(
+    origin.channelId,
+    (_source, posts, _order, _time, _reaction, access) => {
+      if (
+        access?.some(
+          (a) => a.kind !== "cutoff" && a.postId === origin.postId,
+        ) ||
+        posts?.some((p) => p.kind === "remove" && p.id === origin.postId)
+      )
+        changed();
+      else stale = true;
+    },
+    undefined,
+    (change) => {
+      if (
+        change.kind === "left" ||
+        (change.kind === "deleted" && change.postId === origin.postId)
+      )
+        changed();
+      else if (change.kind === "deleted" || change.kind === "edited")
+        stale = true;
+    },
+  );
+  function close() {
+    if (!subscribed) return;
+    subscribed = false;
+    unsubscribe();
+  }
+  return {
+    close,
+    retryMiss() {
+      if (!valid || !stale || !subscribed) return false;
+      stale = false;
+      return true;
+    },
+    take(): "invalid" | "ready" | "expired" {
+      const active = subscribed;
+      close();
+      if (!valid) return "invalid";
+      return active && !stale ? "ready" : "expired";
+    },
+  };
+}
+
+export async function savedLinkReturn(
+  connection: WorkspaceConnection,
+  origin: PublishedReadingOrigin,
+  scope: ChannelReturnScope,
+  collapsedThreads: boolean,
+  signal: AbortSignal,
+  retryMiss: () => boolean,
+) {
+  const { channelId, teamId, postId } = origin;
+  const visit = await readVisitSidebar(
+    connection,
+    { teamId, channelId, userId: scope.userId },
+    signal,
+  );
+  if (visit.kind !== "ready") return visit;
+  function select(window: LocalChannelWindow) {
+    const current = scope.access.get(channelId);
+    const hidden = new Map(current?.unavailablePosts);
+    return restrictedPage(
+      window,
+      current?.cutoff ?? 0,
+      (row) => current?.revoked || isPostHidden(hidden, row.id, row.rootId),
+    );
+  }
+  const prepared = await prepareFocusedConversation(
+    connection,
+    { id: postId, channelId },
+    collapsedThreads,
+    signal,
+    false,
+    undefined,
+    select,
+    retryMiss,
+  );
+  const access = scope.access.get(channelId);
+  if (access?.revoked || access?.unavailablePosts?.has(postId))
+    return { kind: "unavailable" } as const;
+  if (prepared.status === "offline") return { kind: "missing" } as const;
+  if (prepared.status !== "ready") return { kind: "unavailable" } as const;
+  const post = prepared.page.posts.find(
+    (row) => row.id === postId && row.channelId === channelId,
+  );
+  if (!post || (collapsedThreads && post.rootId))
+    return { kind: "missing" } as const;
+  return { kind: "ready", post, prepared, sidebar: visit.sidebar } as const;
+}
+
+// A background check can update the active page, but never selects a conversation.
+export async function verifyChannelLink(
+  connection: WorkspaceConnection,
+  teamId: string,
+  post: LocalPost,
+  collapsedThreads: boolean,
+  signal: AbortSignal,
+  savedLatest: boolean,
+) {
+  try {
+    // An offline jump supersedes the link. Verify the latest page on reconnect
+    // without replacing the reader's current position.
+    if (savedLatest) {
+      const result = await connection.refreshChannelHistory(
+        {
+          kind: "latest",
+          channelId: post.channelId,
+          collapsedThreads,
+          perPage: channelPageSize,
+        },
+        signal,
+      );
+      return result.kind === "applied" ? "verified" : undefined;
+    }
+    const result = await inspectPostTarget(
+      connection,
+      { kind: "post", id: post.id },
+      teamId,
+      signal,
+    );
+    signal.throwIfAborted();
+    if (
+      result.kind === "joinTeam" ||
+      result.kind === "joinChannel" ||
+      result.kind === "confirmPrivateChannel"
+    )
+      return "left";
+    if (
+      result.kind !== "ready" ||
+      result.teamId !== teamId ||
+      result.channelId !== post.channelId ||
+      result.post.id !== post.id ||
+      result.post.rootId !== post.rootId
+    )
+      return "unavailable";
+    // Point reads only persist metadata. Let the usual history writer publish edits
+    // in commit order so a newer live edit always wins.
+    if (
+      result.post.editAt > post.editAt ||
+      result.post.message !== post.message
+    ) {
+      const refreshed = await connection.refreshChannelHistory(
+        {
+          kind: "focused",
+          channelId: post.channelId,
+          postId: post.id,
+          collapsedThreads,
+          ...(post.rootId && { parentId: post.rootId }),
+        },
+        signal,
+      );
+      if (refreshed.kind === "inaccessible") return "unavailable";
+    }
+    return "verified";
+  } catch (error) {
+    if (signal.aborted) return;
+    const failure = workspaceFailure(error, "network");
+    if (failure === "session" || failure === "unauthorized") return failure;
+    if (failure === "forbidden") return savedLatest ? "left" : "unavailable";
+  }
+}

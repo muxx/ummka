@@ -14,6 +14,7 @@ import type {
 import type { integrationCardFields } from "./published-post-summary.ts";
 import { isReadingLinkExpanded } from "./reading-disclosure.ts";
 import { createReadingHistory } from "./reading-history.ts";
+import type { savedLinkReturn } from "./saved-link-return.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { timelineZoom } from "./timeline-scroll-range.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
@@ -493,6 +494,13 @@ export function createPublishedReadingHistory(account: Account) {
         ) => Promise<boolean | "missing" | "unavailable" | "offline">;
       },
       readerSignal?: AbortSignal,
+      readChannel?: (
+        origin: PublishedReadingOrigin,
+        signal: AbortSignal,
+        commit: () => boolean,
+      ) => Promise<
+        Awaited<ReturnType<typeof savedLinkReturn>> | { kind: "offline" }
+      >,
     ) {
       const step = history.beginReturn(caller);
       if (!step || !("link" in step.origin)) return { kind: "empty" } as const;
@@ -508,6 +516,24 @@ export function createPublishedReadingHistory(account: Account) {
           ? ({ kind: "unavailable" } as const)
           : ({ kind: "cancelled" } as const);
       try {
+        if (readChannel) {
+          const cached = await readChannel(origin, signal, commit);
+          if (!current()) return { kind: "cancelled" } as const;
+          if (cached.kind === "unavailable") return unavailable();
+          if (cached.kind === "ready")
+            return {
+              kind: "ready",
+              origin,
+              post: cached.post,
+              threadRoot: undefined,
+              cached,
+              signal,
+              commit,
+            } as const;
+          if (cached.kind === "offline") return cached;
+          if (cached.kind === "failed")
+            return { kind: "failed", reason: "storage" } as const;
+        }
         if (mounted?.restoreSaved && !mounted.post) {
           const restored = await mounted.restoreSaved(
             origin.postId,

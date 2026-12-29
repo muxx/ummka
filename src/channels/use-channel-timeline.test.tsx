@@ -6,6 +6,7 @@ import type {
   LocalChannelWindow,
   LocalPost,
 } from "../mattermost/local-history.ts";
+import { prepareFocusedConversation } from "./prepare-focused-conversation.ts";
 import {
   type ChannelHistoryAccess,
   createTimelineReader,
@@ -4774,4 +4775,118 @@ test("a stale retry cannot interrupt the current reconnect request", async () =>
   await act(async () => server.resolve({ kind: "applied" }));
   expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2);
   expect(view.result.current.refreshFailure).toBeUndefined();
+});
+
+function expiredFocus(): TimelineRequest {
+  return {
+    ...focus(),
+    prepared: {
+      status: "ready",
+      page: page(root),
+      anchorId: root.id,
+      takeSaved: () => "expired",
+    },
+  };
+}
+test("an expired channel link window is read again after the timeline subscribes", async () => {
+  const native = account();
+  const updated = {
+    ...root,
+    message: "Later local edit",
+    editAt: 300,
+    updateAt: 300,
+  };
+  native.readChannelWindow.mockResolvedValue(page(updated));
+  const view = open(native, {
+    online: false,
+    request: expiredFocus(),
+  });
+  expect(view.result.current.page).toBeNull();
+  await waitFor(() =>
+    expect(view.result.current.page?.posts).toEqual([updated]),
+  );
+  expect(native.readChannelWindow).toHaveBeenCalledTimes(1);
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test.each(["expired", "remount"])(
+  "a replacement link window overtaken by a deletion is never published (%s)",
+  async (mode) => {
+    const native = account();
+    const stale = deferred<LocalChannelWindow>();
+    native.readChannelWindow
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue(null);
+    const request = mode === "remount" ? focus() : expiredFocus();
+    const reader = createTimelineReader(
+      native,
+      teamId,
+      channelId,
+      true,
+      request,
+    );
+    const frames: string[] = [];
+    const stop = reader.watchChanges();
+    const unsubscribe = reader.subscribe(() => {
+      for (const post of reader.getSnapshot().page?.posts ?? [])
+        frames.push(post.id);
+    });
+    try {
+      reader.setOnline(false);
+      await waitFor(() =>
+        expect(native.readChannelWindow).toHaveBeenCalledOnce(),
+      );
+      native.notify(channelId, undefined, [
+        { kind: "remove", channelId, id: root.id },
+      ]);
+      stale.resolve(page(root));
+      await waitFor(() =>
+        expect(reader.getSnapshot().status).not.toBe("loading"),
+      );
+      expect(frames).not.toContain(root.id);
+      expect(native.readChannelWindow).toHaveBeenCalledTimes(2);
+      expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      stop?.();
+      reader.stop();
+    }
+  },
+);
+
+test.each([false, true])(
+  "retries a replacement miss before fallback (online %s)",
+  async (online) => {
+    const native = account();
+    native.readChannelWindow
+      .mockImplementationOnce(async () => {
+        native.notify(channelId, undefined, [{ ...root, kind: "save" }]);
+        return null;
+      })
+      .mockResolvedValue(page(root));
+    const view = open(native, { online, request: expiredFocus() });
+    await waitFor(() =>
+      expect(view.result.current.page?.posts).toEqual([root]),
+    );
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  },
+);
+
+test("a saved address excludes inaccessible rows before quote preparation", async () => {
+  const native = account();
+  native.readChannelWindow.mockResolvedValue(page(root, linkedPost(old)));
+  const result = await prepareFocusedConversation(
+    native,
+    { channelId, id: root.id },
+    true,
+    new AbortController().signal,
+    false,
+    undefined,
+    (window) => ({
+      ...window,
+      posts: window.posts.filter((row) => row.id !== old.id),
+    }),
+  );
+  expect(result).toMatchObject({ status: "ready", page: { posts: [root] } });
+  expect(native.prepareOpeningPosts).not.toHaveBeenCalled();
 });

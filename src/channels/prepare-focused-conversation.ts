@@ -13,26 +13,28 @@ type Account = Pick<
 
 const neighbors = 30;
 
-/** Prepare the channel around a resolved navigation target on the same account. */
+/** A saved link supplies only its address. Only a signed observation can update the row. */
 export async function prepareFocusedConversation(
   account: Account,
-  post: LocalPost,
+  post: LocalPost | Pick<LocalPost, "channelId" | "id">,
   collapsedThreads: boolean,
   signal: AbortSignal,
   online = true,
   reading?: { root?: LocalPost },
   select: (page: LocalChannelWindow) => LocalChannelWindow = (page) => page,
+  retryMiss?: () => boolean,
 ) {
   signal.throwIfAborted();
+  const resolved = "rootId" in post ? post : undefined;
   const focusedReply = (
     reading
       ? reading.root
-      : collapsedThreads && post.rootId
+      : collapsedThreads && resolved?.rootId
   )
-    ? post
+    ? resolved
     : undefined;
-  const anchor = reading?.root ?? post;
-  const anchorId = reading ? anchor.id : (focusedReply?.rootId ?? post.id);
+  const anchor = reading?.root ?? resolved;
+  const anchorId = reading?.root?.id ?? focusedReply?.rootId ?? post.id;
   const scope = {
     channelId: post.channelId,
     collapsedThreads,
@@ -44,16 +46,24 @@ export async function prepareFocusedConversation(
     older: neighbors,
     newer: neighbors,
   };
-  let page = await account.readChannelWindow(around, { signal });
+  async function read() {
+    // Recheck an overlapping miss before reporting offline or requesting history.
+    for (;;) {
+      const page = await account.readChannelWindow(around, { signal });
+      signal.throwIfAborted();
+      if (page || !retryMiss?.()) return page;
+    }
+  }
+  let page = await read();
   signal.throwIfAborted();
   if (!page) {
-    if (!online) return { status: "offline" } as const;
+    if (!online || !resolved) return { status: "offline" } as const;
     const result = await account.refreshChannelHistory(
       {
         ...scope,
         kind: "focused",
         perPage: neighbors,
-        ...(anchor.id === anchorId &&
+        ...(anchor?.id === anchorId &&
           anchor.rootId && { parentId: anchor.rootId }),
       },
       signal,
@@ -65,7 +75,7 @@ export async function prepareFocusedConversation(
         status: "inaccessible",
         firstInaccessiblePostTime: result.firstInaccessiblePostTime,
       } as const;
-    page = await account.readChannelWindow(around, { signal });
+    page = await read();
     signal.throwIfAborted();
   }
   if (page) page = select(page);
@@ -78,7 +88,7 @@ export async function prepareFocusedConversation(
   const prepared = select(
     await prepareChannelWindow(
       account,
-      reading
+      reading && anchor
         ? {
             ...page,
             posts: page.posts.map((row) =>
@@ -110,4 +120,4 @@ export async function prepareFocusedConversation(
 export type PreparedConversation = Extract<
   Awaited<ReturnType<typeof prepareFocusedConversation>>,
   { status: "ready" }
->;
+> & { takeSaved?: () => "ready" | "invalid" | "expired" };

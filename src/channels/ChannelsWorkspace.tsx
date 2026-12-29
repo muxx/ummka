@@ -1453,6 +1453,12 @@ export function ChannelsWorkspace({
     () => releaseWindow(restoration),
     [releaseWindow, restoration],
   );
+  // SQLite can restore the link before the server confirms the visit.
+  const [verifiedReturn, setVerifiedReturn] = useState<number>();
+  const awaitingVerification =
+    position?.readingReturn?.fromHistory &&
+    focusRequest?.requestId !== verifiedReturn &&
+    timeline.latestJump !== "verified";
   const channelVisit = useChannelVisit(
     connection,
     team.id,
@@ -1472,7 +1478,7 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
     settings?.collapsedThreads !== false,
-    conversationVisible,
+    conversationVisible && !awaitingVerification,
   );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;
   const draftRoomHidden =
@@ -4076,6 +4082,14 @@ export function ChannelsWorkspace({
       inbox.visible && selection && eventThread.current
         ? { ...eventThread.current, teamId: team.id }
         : undefined,
+      directoryDenied
+        ? undefined
+        : {
+            userId,
+            teamId: team.id,
+            channelId: chosen,
+            access: channelHistoryAccess,
+          },
     );
   }
   const traversalLabel = resultBackLabel(language, traversalSource?.kind);
@@ -4287,7 +4301,23 @@ export function ChannelsWorkspace({
   const readingReady = readingInbox
     ? inbox.visible && selection?.post?.id === linkPlacement?.origin.rootId
     : timeline.focus?.requestId === focusRequest?.requestId;
-  usePublishedReadingReturn({
+  const restoreLinkFocus = usePublishedReadingReturn({
+    connection,
+    online,
+    chosen,
+    collapsed: settings?.collapsedThreads,
+    savedLatest: Boolean(
+      awaitingVerification && timeline.latestJump === "saved",
+    ),
+    onVerified: setVerifiedReturn,
+    onVerificationFailure(post, issue) {
+      if (issue === "left") return timeline.denyAccess();
+      if (issue !== "unavailable") return sessionIssue(issue);
+      restrictOpenHistory(post.channelId, {
+        kind: "unavailable",
+        postId: post.id,
+      });
+    },
     host,
     focusRequest,
     linkPlacement,
@@ -5929,6 +5959,7 @@ export function ChannelsWorkspace({
               unread={channelUnread}
               onOpenUnread={timeline.loadUnread}
               onLoadLatest={timeline.loadLatest}
+              restoreLinkFocus={restoreLinkFocus}
               onLatestError={(message) =>
                 reportFeedback(message, {
                   tone: "error",
