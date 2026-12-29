@@ -777,3 +777,49 @@ test.each(["removed", "missing", "storage"] as const)(
     }
   },
 );
+
+test.each([true, false])(
+  "a reconnect cannot publish an unverified team (accept %s)",
+  async (accept) => {
+    const { account, back } = await follow(true);
+    const select = account.selectJoinedTeam.getMockImplementation();
+    const read = account.readTeamSidebar.getMockImplementation();
+    if (!select || !read) throw new Error("Missing team fixture");
+    const started = deferred();
+    const held = deferred();
+    account.selectJoinedTeam.mockImplementationOnce(async (team) => {
+      const written = await select(team);
+      account.readTeamSidebar.mockImplementationOnce(async (id) => {
+        started.resolve();
+        await held.promise;
+        return accept ? read(id) : null;
+      });
+      return written;
+    });
+    network(false);
+    try {
+      fireEvent.click(back);
+      await started.promise;
+      account.refreshJoinedTeams.mockClear();
+      await act(async () => network(true));
+      await waitFor(() =>
+        expect(account.refreshJoinedTeams).toHaveBeenCalled(),
+      );
+      await act(async () => {});
+      expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+      expect(
+        screen.getByText("Continue to the root").closest(".thread-feed"),
+      ).toBeTruthy();
+    } finally {
+      await act(async () => held.resolve());
+    }
+    if (!accept) {
+      await screen.findByText("Couldn’t go back");
+      expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+      expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+      expect(observedReadingHistory().hasPrevious()).toBe(true);
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    }
+    await landed();
+  },
+);
