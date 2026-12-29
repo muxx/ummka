@@ -57,7 +57,7 @@ pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
             oversized,
         } => {
             // The disposable hosted macOS job owns its login session and general pasteboard.
-            if option_env!("RUNNER_ENVIRONMENT") != Some("github-hosted") {
+            if !crate::webview_check_output::hosted_mac() {
                 return Err(PresentationError::Unsupported);
             }
             unsafe extern "C" {

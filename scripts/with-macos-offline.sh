@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Only the disposable GitHub host may disconnect its default network interface.
-test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+# Only the disposable CI host may disconnect its default network interface.
+node scripts/webview-check/macos-environment.ts
 interface=$(route -n get default | awk '/interface:/ {print $2}')
 test -n "$interface"
 network_available() {

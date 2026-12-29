@@ -88,6 +88,7 @@ check-scripts: .check-tools/installed
 	.check-tools/actionlint -shellcheck .check-tools/shellcheck .github/workflows/*.yml
 	.check-tools/shellcheck scripts/*.sh vendor/libheif/build.sh
 
+check-macos: hosted_mac = $(shell node scripts/webview-check/macos-environment.ts && echo yes)
 check-macos: check-scripts check-macos-fullscreen-pointer .check-tools/macos-notification-filter .check-tools/macos-notification-presentation
 	xcrun clang --analyze -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text -fobjc-arc -Wall -Wextra -Werror src-tauri/src/external_post_link/Receiver.m
 	.check-tools/macos-notification-presentation
@@ -96,14 +97,14 @@ check-macos: check-scripts check-macos-fullscreen-pointer .check-tools/macos-not
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.drafts.test.tsx -t "the reading address follows a parked Threads view"
 	npm run tauri -- build --bundles app -- --locked
 	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Ummka.app
-	$(if $(filter github-hosted,$(RUNNER_ENVIRONMENT)),bash scripts/check-macos-window-state.sh src-tauri/target/release/bundle/macos/Ummka.app)
+	$(if $(hosted_mac),bash scripts/check-macos-window-state.sh src-tauri/target/release/bundle/macos/Ummka.app)
 	test "$$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw src-tauri/target/release/bundle/macos/Ummka.app/Contents/Info.plist)" = ummka
 	codesign -d --entitlements :- src-tauri/target/release/bundle/macos/Ummka.app/Contents/XPCServices/Reader.xpc | plutil -convert json -o - - | jq -es '. == [{"com.apple.security.app-sandbox": true}]'
 	cd src-tauri && cargo fmt --all -- --check
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D warnings
 	cd src-tauri && cargo test --locked --features native-http-check
 	node --test scripts/webview-check/macos.test.ts
-	$(if $(filter github-hosted,$(RUNNER_ENVIRONMENT)),UMMKA_CHECK_MACOS_INBOX_FOCUS=1) npm run test:native-http -- macos
+	$(if $(hosted_mac),UMMKA_CHECK_MACOS_INBOX_FOCUS=1) npm run test:native-http -- macos
 	sh scripts/check-security.sh
 	$(MAKE) package-macos
 

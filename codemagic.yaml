@@ -1,0 +1,57 @@
+definitions:
+  triggering: &apple_triggers
+    events:
+      - pull_request
+      - push
+    branch_patterns:
+      - pattern: master
+        include: true
+        source: false
+    cancel_previous_builds: true
+  scripts:
+    - &dependencies
+      name: Install locked dependencies
+      script: |
+        set -eu
+        test "$(node -p process.versions.node)" = "$(cat .node-version)"
+        sh scripts/contract/download-verified.sh rustup-init \
+          https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-apple-darwin/rustup-init \
+          217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8
+        chmod +x rustup-init
+        ./rustup-init -y --no-modify-path --default-toolchain none
+        rm rustup-init
+        echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$CM_ENV"
+        npm ci
+workflows:
+  ios:
+    name: Ummka iOS
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    triggering: *apple_triggers
+    environment:
+      xcode: '27.2'
+      node: '26.13.1'
+    scripts:
+      - *dependencies
+      - name: Check iPhone, iPad and unsigned device archive
+        script: |
+          set -eu
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+          make check-ios
+    artifacts:
+      - artifacts/ios-launch/*.png
+  macos:
+    name: Ummka macOS
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    triggering: *apple_triggers
+    environment:
+      xcode: '26.6'
+      node: '26.13.1'
+    scripts:
+      - *dependencies
+      - name: Check app, native interactions and offline launch
+        script: bash scripts/check-macos-ci.sh
+    artifacts:
+      - artifacts/ummka-macos-arm64.zip
+      - artifacts/trivy.json

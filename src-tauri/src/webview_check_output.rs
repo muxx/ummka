@@ -3,6 +3,16 @@ use std::{
     io::{self, Write},
 };
 
+#[cfg(all(target_os = "macos", feature = "webview-check"))]
+pub(crate) fn hosted_mac() -> bool {
+    use std::env::var;
+    (var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        && var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"))
+        || (var("CI").as_deref() == Ok("true")
+            && var("CM_BUILD_ID").is_ok_and(|id| !id.is_empty())
+            && var("CM_PROJECT_ID").is_ok_and(|id| !id.is_empty()))
+}
+
 fn write_line(mut writer: impl Write, line: Arguments<'_>) -> io::Result<()> {
     writeln!(writer, "{line}")?;
     writer.flush()

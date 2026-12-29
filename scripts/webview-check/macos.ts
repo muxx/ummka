@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
-import { isGitHubHostedMac, type KeyDriver } from "./macos-environment.ts";
+import { isHostedMac, type KeyDriver } from "./macos-environment.ts";
 import { checkMacFileExport, seedCachedExport } from "./macos-file-export.ts";
 import {
   checkMacFullscreen,
@@ -294,7 +294,7 @@ export async function checkMacWebview(
           fixture,
         );
       await launch("PASS", { ...env, UMMKA_CHECK_KEY_INPUT: "1" }, fixture);
-      if (isGitHubHostedMac(process.platform, env)) {
+      if (isHostedMac(process.platform, env)) {
         // PASS asserts zero initial sockets and deliberately removes this login.
         await seed(undefined, "secondary");
         await checkMacFullscreen(dir, env, fixture.registerFullscreenPointer);
@@ -368,7 +368,7 @@ export async function checkMacWebview(
       ...env,
       UMMKA_CHECK_BROWSER_PRESENTATION: "anchor",
     });
-    if (isGitHubHostedMac(process.platform, env)) {
+    if (isHostedMac(process.platform, env)) {
       const bundle = join(dir, "BrowserCheck.app");
       await cp("src-tauri/target/release/bundle/macos/Ummka.app", bundle, {
         recursive: true,

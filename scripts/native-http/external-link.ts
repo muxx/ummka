@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 
-/** The disposable GitHub macOS runner may use its default browser for a loopback receipt. */
+import { isHostedMac } from "../webview-check/macos-environment.ts";
+
+/** The disposable macOS runner may use its default browser for a loopback receipt. */
 export async function macExternalLinkReceiver() {
   if (process.env.UMMKA_CHECK_EXTERNAL_HANDOFF !== "1") return null;
-  assert.equal(process.platform, "darwin");
-  assert.equal(process.env.GITHUB_ACTIONS, "true");
-  assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+  assert.ok(isHostedMac(process.platform, process.env));
   return startExternalLinkReceiver();
 }
 

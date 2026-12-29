@@ -20,7 +20,7 @@ import {
   type SystemPostWindowMode,
   warmLink,
 } from "./link-examples.ts";
-import { isGitHubHostedMac, type KeyDriver } from "./macos-environment.ts";
+import { isHostedMac, type KeyDriver } from "./macos-environment.ts";
 import { checkWebviewFailure } from "./webview-receipt.ts";
 
 const exec = promisify(execFile);
@@ -142,7 +142,7 @@ export async function checkMacSystemLinks(
 ) {
   // LaunchServices reports /private/var even when TMPDIR starts with /var.
   dir = await realpath(dir);
-  const useAssociation = !posts && isGitHubHostedMac(process.platform, env);
+  const useAssociation = !posts && isHostedMac(process.platform, env);
   const scenario = rejectInvalid ? "invalid-link" : windowMode;
   const bundle = useAssociation
     ? await realpath(macWebviewBundle)

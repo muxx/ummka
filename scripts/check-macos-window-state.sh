@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # An existing bundle can carry the production Tauri identifier in its executable.
-if [[ $# -gt 1 ]] || { [[ $# -eq 1 ]] && [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; }; then
-    echo 'Pass a packaged app only on GitHub-hosted CI. Run without arguments for an isolated local build.' >&2
+if [[ $# -gt 1 ]] || { [[ $# -eq 1 ]] && ! node scripts/webview-check/macos-environment.ts; }; then
+    echo 'Pass a packaged app only on a hosted CI Mac. Run without arguments for an isolated local build.' >&2
     exit 2
 fi
 

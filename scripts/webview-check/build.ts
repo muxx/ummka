@@ -3,7 +3,7 @@ import { cp, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "vite";
 import appConfig from "../../src-tauri/tauri.conf.json" with { type: "json" };
-import { isGitHubHostedMac } from "./macos-environment.ts";
+import { isHostedMac } from "./macos-environment.ts";
 
 export async function buildWebviewFixture(
   dir: string,
@@ -14,7 +14,7 @@ export async function buildWebviewFixture(
 ) {
   const frontendDist = join(dir, "ui");
   const fullscreen =
-    platform === "macos" && isGitHubHostedMac(process.platform, process.env);
+    platform === "macos" && isHostedMac(process.platform, process.env);
   await build({
     configFile: false,
     root: "scripts/webview-check",
@@ -27,14 +27,13 @@ export async function buildWebviewFixture(
       ),
       "import.meta.env.UMMKA_PHYSICAL_FULLSCREEN": fullscreen,
       "import.meta.env.UMMKA_SYSTEM_PASTE":
-        platform === "macos" &&
-        isGitHubHostedMac(process.platform, process.env),
+        platform === "macos" && isHostedMac(process.platform, process.env),
       "import.meta.env.UMMKA_INBOX_FOCUS":
         platform === "macos" &&
         process.env.UMMKA_CHECK_MACOS_INBOX_FOCUS === "1",
       "import.meta.env.UMMKA_VISIBLE_PDF_SCROLL":
         platform === "android" ||
-        process.env.RUNNER_ENVIRONMENT === "github-hosted" ||
+        isHostedMac(process.platform, process.env) ||
         process.env.UMMKA_CHECK_MACOS_PDF_SCROLL === "1",
       "import.meta.env.VITE_UMMKA_PIXEL_PORT": JSON.stringify(ports[4]),
       "import.meta.env.VITE_UMMKA_CHECK_PORTS": JSON.stringify(

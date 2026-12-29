@@ -14,7 +14,7 @@ import {
   systemRoot,
 } from "../webview-check/link-examples.ts";
 import {
-  isGitHubHostedMac,
+  isHostedMac,
   type KeyDriver,
 } from "../webview-check/macos-environment.ts";
 import {
@@ -5553,10 +5553,7 @@ export function webviewServers(
           if (reads) expected.push(thumb);
         }
       }
-      if (
-        platform === "macos" &&
-        isGitHubHostedMac(process.platform, process.env)
-      ) {
+      if (platform === "macos" && isHostedMac(process.platform, process.env)) {
         expected.push(
           "composer-paste-1",
           "composer-paste-2",

@@ -11,7 +11,7 @@ import { startFixture } from "../native-http/fixture.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemRequestChannel } from "./link-examples.ts";
 import { watchWebviewSteps } from "./macos.ts";
-import { isGitHubHostedMac } from "./macos-environment.ts";
+import { isHostedMac } from "./macos-environment.ts";
 
 import { fullscreenReceipt, waitForCompactFrame } from "./macos-fullscreen.ts";
 import { matchMacLinkTrace } from "./macos-links.ts";
@@ -103,27 +103,33 @@ test("fullscreen reads the failure and waits for a complete terminal record", ()
   assert.equal(fullscreenReceipt(`${prior}${passed}\n`), true);
 });
 
-test("interactive presentations require a GitHub-hosted Mac", () => {
+test("interactive presentations require a disposable hosted Mac", () => {
+  const cm = { CI: "true", CM_PROJECT_ID: "project", CM_BUILD_ID: "build" };
+  assert.equal(isHostedMac("darwin", cm), true);
+  assert.equal(isHostedMac("darwin", { ...cm, CM_BUILD_ID: "" }), false);
+  assert.equal(isHostedMac("darwin", { ...cm, CM_PROJECT_ID: "" }), false);
+  assert.equal(isHostedMac("darwin", { ...cm, CI: "" }), false);
+  assert.equal(isHostedMac("linux", cm), false);
   const legacy = { UMMKA_CHECK_MACOS_BROWSER: "1" };
   const github = { GITHUB_ACTIONS: "true" };
   const hosted = { ...github, RUNNER_ENVIRONMENT: "github-hosted" };
-  assert.equal(isGitHubHostedMac("darwin", {}), false);
-  assert.equal(isGitHubHostedMac("darwin", legacy), false);
-  assert.equal(isGitHubHostedMac("darwin", { ...legacy, ...github }), false);
+  assert.equal(isHostedMac("darwin", {}), false);
+  assert.equal(isHostedMac("darwin", legacy), false);
+  assert.equal(isHostedMac("darwin", { ...legacy, ...github }), false);
   assert.equal(
-    isGitHubHostedMac("darwin", { RUNNER_ENVIRONMENT: "github-hosted" }),
+    isHostedMac("darwin", { RUNNER_ENVIRONMENT: "github-hosted" }),
     false,
   );
   assert.equal(
-    isGitHubHostedMac("darwin", {
+    isHostedMac("darwin", {
       ...legacy,
       ...github,
       RUNNER_ENVIRONMENT: "self-hosted",
     }),
     false,
   );
-  assert.equal(isGitHubHostedMac("linux", hosted), false);
-  assert.equal(isGitHubHostedMac("darwin", hosted), true);
+  assert.equal(isHostedMac("linux", hosted), false);
+  assert.equal(isHostedMac("darwin", hosted), true);
 });
 
 test("new fixture steps renew the deadline, but a repeating or stalled step expires", (t) => {
