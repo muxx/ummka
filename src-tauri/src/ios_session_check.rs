@@ -42,6 +42,10 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 .is_ok()
         };
         report(&stage, passed);
+        // A dismissed form alone does not mean that the draft was saved.
+        if stage != "browser" {
+            unsafe { notify_post(c"app.ummka.check.password-finished".as_ptr()) };
+        }
     });
 }
 
@@ -51,6 +55,7 @@ use std::ffi::{CStr, c_char};
 // Darwin notify.h. The system alert covers the app, so XCTest cannot tap
 // anything in the app to acknowledge that it has observed the prompt.
 unsafe extern "C" {
+    fn notify_post(name: *const c_char) -> u32;
     fn notify_register_check(name: *const c_char, token: *mut i32) -> u32;
     fn notify_check(token: i32, changed: *mut i32) -> u32;
     fn notify_cancel(token: i32) -> u32;

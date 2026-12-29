@@ -80,6 +80,16 @@
     XCTAssertTrue([alert waitForNonExistenceWithTimeout:15]);
 }
 
+- (void)expectPasswordResult {
+    XCTestExpectation *done = [self expectationWithDescription:@"Password probe finished"];
+    int token;
+    XCTAssertEqual(notify_register_dispatch("app.ummka.check.password-finished", &token,
+        dispatch_get_main_queue(), ^(int registration) {
+            notify_cancel(registration);
+            [done fulfill];
+        }), NOTIFY_STATUS_OK);
+}
+
 - (void)testNativePassword {
     self.continueAfterFailure = NO;
     XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
@@ -107,8 +117,10 @@
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Проверьте логин и пароль."] waitForExistenceWithTimeout:10]);
     XCTAssertEqualObjects(login.value, @"boris");
+    [self expectPasswordResult];
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
+    [self waitForExpectationsWithTimeout:20 handler:nil];
     [app terminate];
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-login"};
     [app launch];
@@ -117,7 +129,9 @@
     [login typeText:@" boris "];
     [secret tap];
     [secret typeText:@" valid "];
+    [self expectPasswordResult];
     [submit tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:20]);
+    [self waitForExpectationsWithTimeout:20 handler:nil];
 }
 @end

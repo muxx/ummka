@@ -164,9 +164,9 @@ The package check verifies the XcodeGen 2.49.1 download and generates the projec
 
 Use `make check-ios-package` for local validation. Run `make check-ios` on Codemagic. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form.
 
-On each simulator the check also installs a separate ad hoc app with its own bundle identifier. XCTest first opens a system GitLab sign-in against loopback, checks the presenting window and cancels without entering credentials. It checks concurrent requests and late callbacks. The driver requires a passing browser result before it starts three storage launches.
+On each simulator the check also installs a separate ad hoc app with its own bundle identifier. XCTest opens the system GitLab prompt against loopback, checks the presenting window and cancels without entering credentials. It checks concurrent requests and late callbacks. A separate test enters synthetic credentials in the native password form, checks rejection and Back, then signs in on a fresh launch. The simulator intercepts the HTTP response for this test client. The driver requires all three results before it starts the storage launches.
 
-1. `save` starts with an empty profile, exercises a synthetic browser return and saves two synthetic sessions and drafts.
+1. `save` reopens the password draft offline, exercises a synthetic browser return and saves two synthetic sessions and drafts.
 2. `restore` reads both drafts offline in a fresh process, replaces a login, rejects stale sign-out, signs out of one server and interrupts cleanup in a separate profile.
 3. `cleanup` checks isolation, finishes cleanup and verifies Keychain protection.
 
