@@ -32,22 +32,33 @@ unzip -q .check-tools/xcodegen.zip -d "$tools"
 rm -rf "$project/Assets.xcassets/AppIcon.appiconset"
 mkdir -p "$project/Assets.xcassets"
 ditto src-tauri/icons/ios/AppIcon.appiconset "$project/Assets.xcassets/AppIcon.appiconset"
-"$tools/xcodegen/bin/xcodegen" generate --spec "$project/keychain-check.yml"
+"$tools/xcodegen/bin/xcodegen" generate --spec "$project/project.yml"
 xcrun --sdk iphonesimulator clang --analyze -target arm64-apple-ios18.0-simulator \
     -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text -Wall -Wextra -Werror "$project/main.m"
 
 app="$project/build/arm64-sim/Ummka.app"
-# Build the isolated probe first, then leave a normal simulator app on disk.
-npm run tauri -- ios build --ci --target aarch64-sim --no-sign --features ios-keychain-check \
-    --config '{"identifier":"io.github.muxx.ummka.dev.keychain"}' -- --locked
-test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.github.muxx.ummka.dev.keychain
-grep -aFq '<key>application-identifier</key>' "$app/Ummka"
-grep -aFq '<string>io.github.muxx.ummka.dev.keychain</string>' "$app/Ummka"
-grep -aFq UMMKA_IOS_KEYCHAIN_CHECK "$app/Ummka"
-ditto "$app" "$tools/Keychain.app"
-"$tools/xcodegen/bin/xcodegen" generate --spec "$project/project.yml"
-# The simulator builds share their unchanged web assets.
-npm run tauri -- ios build --ci --target aarch64-sim --no-sign --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+npm run tauri -- ios build --ci --target aarch64-sim --no-sign -- --locked
+
+# The Tauri CLI rewrites its Xcode project and always builds into gen/apple.
+# Give the probe a separate source root even if it fails midway through linking.
+(
+    export CARGO_TARGET_DIR
+    CARGO_TARGET_DIR=$(cargo metadata --locked --format-version 1 --no-deps --manifest-path src-tauri/Cargo.toml | jq -er .target_directory)
+    mkdir -p "$tools/probe/$project"
+    ln -s "$PWD"/{node_modules,dist,contracts,scripts,vendor} "$tools/probe/"
+    cp package.json rust-toolchain.toml "$tools/probe/"
+    cp -R src-tauri/{Cargo.toml,Cargo.lock,build.rs,src,capabilities,linux,native,icons,*.json} "$tools/probe/src-tauri/"
+    cp -R "$project"/{*.m,*.yml,keychain-check.plist,Assets.xcassets} "$tools/probe/$project/"
+    cd "$tools/probe"
+    "$tools/xcodegen/bin/xcodegen" generate --spec "$project/keychain-check.yml"
+    npm run tauri -- ios build --ci --target aarch64-sim --no-sign --features ios-keychain-check \
+        --config '{"identifier":"io.github.muxx.ummka.dev.keychain","build":{"beforeBuildCommand":""}}' -- --locked
+    test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.github.muxx.ummka.dev.keychain
+    grep -aFq '<key>application-identifier</key>' "$app/Ummka"
+    grep -aFq '<string>io.github.muxx.ummka.dev.keychain</string>' "$app/Ummka"
+    grep -aFq UMMKA_IOS_KEYCHAIN_CHECK "$app/Ummka"
+    mv "$app" "$tools/Keychain.app"
+)
 
 check_manifest() {
     plutil -convert json -o - "$1" | jq -e --arg platform "$2" --arg version "$(node -p "require('./package.json').version")" '

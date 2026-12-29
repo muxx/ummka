@@ -64,6 +64,24 @@ fn exercise(save: bool) -> Result<(), CredentialError> {
         assert_eq!(separate.remove_matching(&account, &next)?, Removal::Removed);
 
         let key = super::Key::new(store.profile, installation)?;
+        store.save(&account, &first)?;
+        super::security::set_test_protection(&key, false)?;
+        assert!(matches!(
+            store.read(&account),
+            Err(CredentialError::InvalidEntry)
+        ));
+        assert_eq!(
+            store.save(&account, &next),
+            Err(CredentialError::InvalidEntry)
+        );
+        assert_eq!(
+            store.remove_matching(&account, &first),
+            Err(CredentialError::InvalidEntry)
+        );
+        super::security::set_test_protection(&key, true)?;
+        assert!(store.read(&account)?.unwrap().secret() == first.secret());
+        assert_eq!(store.remove_matching(&account, &first)?, Removal::Removed);
+
         store.items.store(&key, b"invalid", false)?;
         assert_eq!(
             store.owner(installation),

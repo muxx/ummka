@@ -149,3 +149,24 @@ impl Items for Security {
         success(unsafe { SecItemDelete(search.as_concrete_TypeRef()) })
     }
 }
+
+#[cfg(all(target_env = "sim", feature = "ios-keychain-check"))]
+pub(super) fn set_test_protection(key: &Key, device_only: bool) -> Result<(), CredentialError> {
+    use security_framework_sys::access_control::kSecAttrAccessibleWhenUnlocked;
+
+    let search = CFDictionary::from_CFType_pairs(&query(key));
+    // Switch only the protection class. The synthetic password remains well formed.
+    let change = unsafe {
+        let class = if device_only {
+            kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        } else {
+            kSecAttrAccessibleWhenUnlocked
+        };
+        CFDictionary::from_CFType_pairs(&[(
+            CFString::wrap_under_get_rule(kSecAttrAccessible),
+            CFString::wrap_under_get_rule(class),
+        )])
+    };
+    // Both dictionaries retain their contents for the call.
+    success(unsafe { SecItemUpdate(search.as_concrete_TypeRef(), change.as_concrete_TypeRef()) })
+}
