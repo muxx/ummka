@@ -90,6 +90,7 @@ async function workspaceFixtureStep(
     | "attachment-search-input"
     | "attachment-search-submit"
     | "attachment-search-results"
+    | "paste-published-message"
     | "copy-true"
     | "copy-false"
     | "copy-unset",
@@ -504,6 +505,8 @@ async function checkBrowserWorkspace(
     checkRowText(
       town,
       "Town fixture message\n\n| Name | Score |\n| :- | -: |\n| Aurora | 17 |",
+      (field) =>
+        workspaceFixtureStep(controlPort, "paste-published-message", field),
     ),
   );
   if (

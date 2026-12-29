@@ -422,6 +422,7 @@ export function webviewServers(
   let sendBold: (() => Promise<void>) | undefined;
   let releaseRight: (() => Promise<void>) | undefined;
   let sendEnter: (() => Promise<void>) | undefined;
+  let sendPaste: (() => Promise<void>) | undefined;
   let linkActivated = false;
   let prepareKeyboard: (() => Promise<void>) | undefined;
   const collectionBackSteps = [
@@ -3864,6 +3865,7 @@ export function webviewServers(
           "search-ime-back",
           "composer-ime-back",
           "composer-bold",
+          "paste-published-message",
           "composer-media-back",
           "composer-media-select",
           "emoji-ime-back",
@@ -4154,6 +4156,19 @@ export function webviewServers(
     } else if (step === "composer-bold") {
       assert(sendBold && composerImeClosed);
       if (!(await press(sendBold))) return;
+    } else if (step === "paste-published-message") {
+      const tap = tapAndroid;
+      const paste = sendPaste;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(tap && paste && point && !visits.includes(step));
+      if (
+        !(await press(async () => {
+          await tap(Number(point[1]), Number(point[2]));
+          await paste();
+        }))
+      )
+        return;
+      visits.push(step);
     } else if (step === "recipient-picker-complete") {
       recipientWindow.verify();
       console.log(
@@ -4592,6 +4607,7 @@ export function webviewServers(
       sendRight = () => send("KEYCODE_DPAD_RIGHT");
       sendBold = () => send("Ctrl+B");
       sendEnter = () => send("KEYCODE_ENTER");
+      sendPaste = () => send("KEYCODE_PASTE");
     },
     verify(platform: "macos" | "android") {
       pixels.verify();
@@ -5307,6 +5323,7 @@ export function webviewServers(
           "copy-true",
           "copy-false",
           "copy-unset",
+          "paste-published-message",
           ...quickSwitchImeSteps,
           "android-search-result-back",
           "arm-search-step",

@@ -476,10 +476,12 @@ jobs:
             scripts/native-http/android-webview.ts \
             scripts/native-http/thread-inbox-window.ts \
             scripts/native-http/thread-revisit.ts \
+            scripts/native-http/webview.ts \
             scripts/native-http/workspace.ts \
             src/device/android-clipboard-policy.ts \
             src/device/clipboard-policy.ts \
             src-tauri/capabilities/android-clipboard-policy.json \
+            src-tauri/gen/android/app/src/httpCheck/java/muxx/ummka/ClipboardPolicyCheckReceiver.kt \
             src-tauri/gen/android/app/src/main/java/muxx/ummka/ClipboardPolicyPlugin.kt; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
           elif [[ "${{ matrix.task }}" == check-android-package ]] && ! git diff --quiet HEAD^1 HEAD -- src-tauri/gen/android; then

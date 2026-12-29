@@ -53,18 +53,46 @@ export async function checkRowPermalink(
   );
 }
 
-export function checkRowText(row: HTMLElement, expected: string) {
+export async function checkRowText(
+  row: HTMLElement,
+  expected: string,
+  paste: (field: HTMLTextAreaElement) => Promise<void>,
+) {
   const origin = within(row).getByRole("button", {
     name: /^Message actions(?: · .+)?$/,
   });
-  return checkClipboardAction(
-    origin,
-    expected,
-    "Message actions",
-    "Copy text",
-    "Text copied.",
-    false,
-  );
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: undefined,
+  });
+  // Only the disposable Android fixture pastes from the system clipboard.
+  const field = document.createElement("textarea");
+  field.setAttribute("aria-label", "Clipboard test");
+  field.inputMode = "none";
+  field.style.cssText =
+    "position: fixed; top: 25%; left: 16px; z-index: 10000;";
+  try {
+    await copyFromMenu(origin, "Message actions", "Copy text", "Text copied.");
+    document.body.append(field);
+    field.focus({ preventScroll: true });
+    await paste(field);
+    await waitFor(
+      () => {
+        if (field.value !== expected)
+          throw Error(
+            "Android Paste did not return the original message Markdown",
+          );
+      },
+      { timeout: 5000 },
+    );
+  } finally {
+    const hadFocus = document.activeElement === field;
+    field.remove();
+    if (hadFocus && origin.isConnected) origin.focus({ preventScroll: true });
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 }
 
 export function checkThreadPermalink(origin: HTMLElement, expected: string) {
@@ -101,30 +129,37 @@ async function checkClipboardAction(
     },
   });
   try {
-    flushSync(() => fireEvent.click(origin));
-    const menu = await within(document.body).findByRole("dialog", {
-      name: title,
-    });
-    const action = within(menu).getByRole("button", { name: option });
-    if (
-      document.activeElement !==
-      menu.querySelector(
-        ".post-actions-options button, [data-sidebar-menu-option]",
-      )
-    )
-      throw Error("The action menu did not focus its first action");
-    flushSync(() => fireEvent.click(action));
-    await within(document.body).findByText(feedback);
-    await waitFor(() => {
-      if (
-        writes.length !== 1 ||
-        writes[0] !== expected ||
-        document.activeElement !== origin
-      )
-        throw Error(`Wrong payload or focus after ${option}`);
-    });
+    await copyFromMenu(origin, title, option, feedback);
+    if (writes.length !== 1 || writes[0] !== expected)
+      throw Error(`Wrong payload after ${option}`);
   } finally {
     if (previous) Object.defineProperty(navigator, "clipboard", previous);
     else Reflect.deleteProperty(navigator, "clipboard");
   }
+}
+
+async function copyFromMenu(
+  origin: HTMLElement,
+  title: string,
+  option: string,
+  feedback: string,
+) {
+  flushSync(() => fireEvent.click(origin));
+  const menu = await within(document.body).findByRole("dialog", {
+    name: title,
+  });
+  const action = within(menu).getByRole("button", { name: option });
+  if (
+    document.activeElement !==
+    menu.querySelector(
+      ".post-actions-options button, [data-sidebar-menu-option]",
+    )
+  )
+    throw Error("The action menu did not focus its first action");
+  flushSync(() => fireEvent.click(action));
+  await within(document.body).findByText(feedback);
+  await waitFor(() => {
+    if (document.activeElement !== origin)
+      throw Error(`Focus did not return after ${option}`);
+  });
 }
