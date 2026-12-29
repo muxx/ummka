@@ -115,8 +115,7 @@ async function checkLateScroll(host: HTMLElement, stage: "gap" | "final") {
   const row = document.activeElement;
   if (!feed || !row || !feed.contains(row))
     throw Error("Missing focused reply");
-  const top = () =>
-    row.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+  const top = () => row.getBoundingClientRect().top;
   const initial = top();
   let shifted = false;
   const frames = watchFrames(host, () => {
@@ -256,12 +255,28 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
       if (!placed) return;
       const box = feed.getBoundingClientRect();
       const rect = row.getBoundingClientRect();
-      if (!rect.height || rect.top < box.top || rect.bottom > box.bottom + 1)
+      // checkVisibility is unavailable on older supported WebViews.
+      for (
+        let node: HTMLElement | null = row;
+        node;
+        node = node.parentElement
+      ) {
+        const style = getComputedStyle(node);
+        if (style.visibility !== "visible" || Number(style.opacity) === 0)
+          throw Error("Hidden notification reply at " + node.className);
+      }
+      if (
+        !rect.width ||
+        !rect.height ||
+        rect.top < box.top ||
+        rect.bottom > box.bottom + 1
+      )
         throw Error(
           "Notification outside feed " +
             [rect.top, rect.bottom, box.top, box.bottom],
         );
-      return rect.top - box.top;
+      // A moving feed can keep the row's relative offset unchanged.
+      return rect.top;
     }
     if (host.querySelector(loader)) throw Error("Lost saved feed");
     const rows = feed.querySelectorAll<HTMLElement>(
@@ -308,9 +323,9 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
       divider.bottom > box.bottom
     )
       throw Error("Hidden unread divider");
-    const top = unread.getBoundingClientRect().top - box.top;
-    if (top < 0 || top >= box.height)
-      throw Error("Unread outside " + top + "/" + box.height);
+    const top = unread.getBoundingClientRect().top;
+    if (top < box.top || top >= box.bottom)
+      throw Error("Unread outside " + [top, box.top, box.bottom]);
     return top;
   };
   let opening: Promise<unknown> | undefined;
