@@ -7,9 +7,10 @@ import {
 } from "react";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import type {
-  PublishedLinkLanding,
-  PublishedReadingOrigin,
+import {
+  type PublishedLinkLanding,
+  type PublishedReadingOrigin,
+  publishedOriginLink,
 } from "./published-reading-history.ts";
 import { restoreReadingLink } from "./restore-reading-link.ts";
 import { verifyChannelLink } from "./saved-link-return.ts";
@@ -89,6 +90,7 @@ export function usePublishedReadingReturn({
     });
     return () => controller.abort();
   }, [savedId, savedPost, savedTeam, online, collapsed, chosen, connection]);
+  const restoredControl = useRef<Element | null>(null);
   const landedReading = useRef<number | undefined>(undefined);
   const reportReadingLanding = useEffectEvent(
     (id: number, notice?: PublishedLinkLanding) =>
@@ -104,10 +106,15 @@ export function usePublishedReadingReturn({
       landedReading.current === landingId
     )
       return;
-    return restoreReadingLink(host, linkPlacement.origin, (notice) => {
+    const release = restoreReadingLink(host, linkPlacement.origin, (notice) => {
       landedReading.current = landingId;
+      restoredControl.current = notice ? null : document.activeElement;
       reportReadingLanding(landingId, notice);
     });
+    return () => {
+      restoredControl.current = null;
+      release();
+    };
   }, [host, landingId, linkPlacement, readingReady]);
   const restoredReadingCollection = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
@@ -139,4 +146,32 @@ export function usePublishedReadingReturn({
         : null) ?? root?.querySelector<HTMLElement>(".published-reading-status")
     )?.focus({ preventScroll: true });
   }, [host, readingReturn?.notice]);
+
+  // The timeline captured the focused control immediately before replacing the row.
+  return (pane: HTMLElement, control: HTMLElement) => {
+    if (
+      !linkPlacement?.fromHistory ||
+      !readingReady ||
+      landingId === undefined ||
+      landedReading.current !== landingId ||
+      restoredControl.current !== control
+    )
+      return false;
+    const { origin } = linkPlacement;
+    const row = pane.querySelector<HTMLElement>(
+      `article[data-post-id="${CSS.escape(origin.postId)}"]`,
+    );
+    if (!row || row.closest("[inert], [hidden]")) return false;
+    const destination = publishedOriginLink(row, origin.link);
+    if ("link" in destination) {
+      restoredControl.current = destination.link;
+      destination.link.focus({ preventScroll: true });
+    } else {
+      restoredControl.current = null;
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      readingReturn?.landed(landingId, destination.notice);
+    }
+    return true;
+  };
 }

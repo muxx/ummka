@@ -177,6 +177,7 @@ export type TimelineProps = {
   waitingMessage?: string | null;
   unread?: LiveUnread;
   onOpenUnread?: (candidates: readonly string[]) => Promise<boolean>;
+  restoreRemovedLink?: (pane: HTMLElement, control: HTMLElement) => boolean;
   onLoadLatest?: (signal: AbortSignal) => Promise<string | null>;
   onLatestError?: (message: string) => void;
   savedNewer?: boolean;
@@ -185,6 +186,7 @@ export type TimelineProps = {
 
 type ScrollProps = {
   paneVisible: boolean;
+  restoreRemovedLink?: TimelineProps["restoreRemovedLink"];
   ownsRoute?: () => boolean;
   channelId: string;
   timeZone?: string;
@@ -837,7 +839,8 @@ class TimelineScroller extends Component<ScrollProps> {
       (!snapshot.focused.isConnected ||
         snapshot.focused.matches(":disabled")) &&
       (document.activeElement === document.body ||
-        document.activeElement === snapshot.focused)
+        document.activeElement === snapshot.focused) &&
+      !this.props.restoreRemovedLink?.(pane, snapshot.focused)
     )
       pane.focus({ preventScroll: true });
     if (snapshot !== "hidden" && snapshot.retainedGapRow) {
@@ -1053,6 +1056,7 @@ export function ChannelTimeline({
   unread,
   onOpenUnread,
   onLoadLatest,
+  restoreRemovedLink,
   onLatestError,
   savedNewer,
   savedNewerEdge,
@@ -1329,6 +1333,7 @@ export function ChannelTimeline({
       )}
       <TimelineScroller
         paneVisible={paneVisible}
+        restoreRemovedLink={restoreRemovedLink}
         ownsRoute={ownsRoute}
         ref={scroller}
         channelId={channelId}

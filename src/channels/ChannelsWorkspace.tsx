@@ -1457,7 +1457,8 @@ export function ChannelsWorkspace({
   const [verifiedReturn, setVerifiedReturn] = useState<number>();
   const awaitingVerification =
     position?.readingReturn?.fromHistory &&
-    focusRequest?.requestId !== verifiedReturn;
+    focusRequest?.requestId !== verifiedReturn &&
+    !timeline.verifiedLatest;
   const channelVisit = useChannelVisit(
     connection,
     team.id,
@@ -4300,7 +4301,7 @@ export function ChannelsWorkspace({
   const readingReady = readingInbox
     ? inbox.visible && selection?.post?.id === linkPlacement?.origin.rootId
     : timeline.focus?.requestId === focusRequest?.requestId;
-  usePublishedReadingReturn({
+  const restoreRemovedLink = usePublishedReadingReturn({
     connection,
     online,
     chosen,
@@ -5955,6 +5956,7 @@ export function ChannelsWorkspace({
               unread={channelUnread}
               onOpenUnread={timeline.loadUnread}
               onLoadLatest={timeline.loadLatest}
+              restoreRemovedLink={restoreRemovedLink}
               onLatestError={(message) =>
                 reportFeedback(message, {
                   tone: "error",
