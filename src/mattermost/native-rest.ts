@@ -653,10 +653,14 @@ export async function openAccountRestConnection(
       preferred,
       channels,
     });
-  const readTeamSidebar = async (teamId: string) => {
+  const readTeamSidebar = async (
+    teamId: string,
+    options?: { requireSelected: true },
+  ) => {
     const cached = await invoke<StoredTeamSidebar | null>("read_team_sidebar", {
       rid,
       teamId,
+      ...options,
     });
     if (cached)
       await historyChanges.sidebar(teamId, cached.data.channels, true);
@@ -4263,8 +4267,8 @@ export async function openAccountRestConnection(
         }
       }, signal);
     },
-    readTeamSidebar(teamId: string) {
-      return readWhileOpen(() => readTeamSidebar(teamId));
+    readTeamSidebar(...args: Parameters<typeof readTeamSidebar>) {
+      return readWhileOpen(() => readTeamSidebar(...args));
     },
     reopenKnownConversation(
       teamId: string,

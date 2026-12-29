@@ -2041,3 +2041,42 @@ fn archived_channel_retains_its_signed_team_after_cleanup() {
         .unwrap();
     assert_eq!(owner, OTHER);
 }
+
+#[test]
+fn returning_to_a_selected_team_checks_membership_and_channels_together() {
+    let root = tempdir().unwrap();
+    let mut view = open(root.path());
+    let mut writer = open(root.path());
+    teams(&mut view, &[TEAM, OTHER]);
+    save(&mut view, TEAM, &sidebar(2));
+    assert!(writer.select_team(TEAM).unwrap());
+    let snapshot = view.read_sidebar_snapshot(TEAM, true).unwrap().unwrap();
+    assert_eq!(snapshot.data.channels.len(), 2);
+    assert_eq!(
+        snapshot.selection_settings,
+        Some(view.read_workspace_settings().unwrap())
+    );
+    assert!(
+        view.read_sidebar(TEAM)
+            .unwrap()
+            .unwrap()
+            .selection_settings
+            .is_none()
+    );
+    save(&mut writer, TEAM, &sidebar(1));
+    assert_eq!(
+        view.read_sidebar_snapshot(TEAM, true)
+            .unwrap()
+            .unwrap()
+            .data
+            .channels
+            .len(),
+        1
+    );
+    assert!(writer.select_team(OTHER).unwrap());
+    assert!(view.read_sidebar_snapshot(TEAM, true).unwrap().is_none());
+    assert!(writer.select_team(TEAM).unwrap());
+    writer.remove_departed_team(TEAM).unwrap();
+    assert!(view.read_sidebar(TEAM).unwrap().is_some());
+    assert!(view.read_sidebar_snapshot(TEAM, true).unwrap().is_none());
+}

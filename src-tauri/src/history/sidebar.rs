@@ -56,6 +56,8 @@ pub struct SidebarData {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarSnapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_settings: Option<super::WorkspaceSettings>,
     pub data: SidebarData,
     pub selected_channel: Option<String>,
     pub selection: SidebarSelection,
@@ -421,10 +423,23 @@ impl AccountHistory {
     }
 
     pub fn read_sidebar(&mut self, team: &str) -> Result<Option<SidebarSnapshot>, HistoryError> {
+        self.read_sidebar_snapshot(team, false)
+    }
+
+    pub(crate) fn read_sidebar_snapshot(
+        &mut self,
+        team: &str,
+        require_selected: bool,
+    ) -> Result<Option<SidebarSnapshot>, HistoryError> {
         if !is_mattermost_id(team) {
             return Err(HistoryError::InvalidDirectory);
         }
         self.read(|tx| {
+            // The sidebar survives team departure. A cross-team return must
+            // see the selection and channel membership in the same snapshot.
+            if require_selected && super::directory::selected_team(tx)?.as_deref() != Some(team) {
+                return Ok(None);
+            }
             let saved = tx.query_row(
                 "SELECT selected_channel, explicit_list, selection_version FROM sidebar_team WHERE team_id = ?1 AND published = 1",
                 [team],
@@ -452,7 +467,10 @@ impl AccountHistory {
                 }
                 channels.push(channel);
             }
+            // Direct and group visibility is part of the same access proof.
+            let selection_settings = require_selected.then(|| super::settings::workspace_settings(tx)).transpose()?;
             Ok(Some(SidebarSnapshot {
+                selection_settings,
                 data: SidebarData { channels, categories: SidebarData::read_categories(tx, team)? },
                 member_orders,
                 total_orders,

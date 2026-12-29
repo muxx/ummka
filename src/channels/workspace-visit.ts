@@ -1,3 +1,4 @@
+import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { CollectionReadingPlace } from "./CollectionScroll.tsx";
 import { conversationShown } from "./conversation-close-selection.ts";
 import type { DirectoryVisit } from "./DirectoryPosition.tsx";
@@ -36,18 +37,24 @@ export async function readVisitSidebar(
   connection: WorkspaceConnection,
   visit: Pick<WorkspaceVisit, "teamId" | "channelId" | "inbox" | "userId">,
   signal: AbortSignal,
+  snapshot?: TeamSidebar,
+  selectionSettings?:
+    | import("../mattermost/workspace-preferences.ts").SavedWorkspaceSettings
+    | null,
 ) {
   const { teamId, channelId } = visit;
-  const sidebar = await connection.readTeamSidebar(teamId);
+  const sidebar = snapshot ?? (await connection.readTeamSidebar(teamId));
   signal.throwIfAborted();
-  if (!sidebar) return { kind: "failed" } as const;
+  if (!sidebar) return { kind: "failed", missingSidebar: true } as const;
   const threadChannel = visit.inbox?.channelId ?? channelId;
   for (const id of new Set([channelId, threadChannel])) {
     if (!id) continue;
     const room = sidebar.data.channels.find((room) => room.id === id);
     if (!room) return { kind: "unavailable" } as const;
     if (room.kind !== "D" && room.kind !== "G") continue;
-    const settings = await connection.readWorkspaceSettings();
+    if (selectionSettings === null) return { kind: "failed" } as const;
+    const settings =
+      selectionSettings ?? (await connection.readWorkspaceSettings());
     signal.throwIfAborted();
     if (!settings.preferences && !settings.conversationVisibility)
       return { kind: "failed" } as const;

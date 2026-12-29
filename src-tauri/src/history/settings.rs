@@ -237,23 +237,27 @@ fn stored<T: DeserializeOwned>(row: &Row<'_>, column: usize) -> rusqlite::Result
     .transpose()
 }
 
+pub(super) fn workspace_settings(
+    tx: &rusqlite::Transaction<'_>,
+) -> rusqlite::Result<WorkspaceSettings> {
+    let mut settings = tx
+        .query_row(READ, [], |row| {
+            Ok(WorkspaceSettings {
+                preferences: stored(row, 0)?,
+                server: stored(row, 1)?,
+                ..Default::default()
+            })
+        })
+        .optional()?
+        .unwrap_or_default();
+    settings.conversation_visibility =
+        visibility::read_visibility(tx, settings.preferences.as_mut())?;
+    Ok(settings)
+}
+
 impl AccountHistory {
     pub fn read_workspace_settings(&mut self) -> Result<WorkspaceSettings, HistoryError> {
-        self.read(|tx| {
-            let mut settings = tx
-                .query_row(READ, [], |row| {
-                    Ok(WorkspaceSettings {
-                        preferences: stored(row, 0)?,
-                        server: stored(row, 1)?,
-                        ..Default::default()
-                    })
-                })
-                .optional()?
-                .unwrap_or_default();
-            settings.conversation_visibility =
-                visibility::read_visibility(tx, settings.preferences.as_mut())?;
-            Ok(settings)
-        })
+        self.read(workspace_settings)
     }
 
     pub fn read_account_display_language(

@@ -24,6 +24,7 @@ import {
 import { threadHistoryAccount } from "../channels/read-saved-thread.ts";
 import {
   type ChannelReturnScope,
+  readReturnAccess,
   savedLinkReturn,
   watchChannelReturn,
 } from "../channels/saved-link-return.ts";
@@ -33,7 +34,11 @@ import type { TimelineRequest } from "../channels/timeline-reader.ts";
 import type { TimelinePlace } from "../channels/timeline-viewport.ts";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
-import { readVisit, type WorkspaceVisit } from "../channels/workspace-visit.ts";
+import {
+  readVisit,
+  readVisitSidebar,
+  type WorkspaceVisit,
+} from "../channels/workspace-visit.ts";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { JoinedTeam, JoinedTeams } from "../mattermost/joined-teams.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
@@ -86,7 +91,8 @@ type SavedCollectionReturn = {
   place?: Omit<SavedCollectionOrigin, "teamId" | "teamName"> & { id: string };
   unavailableChannel?: string;
 };
-type Selection = {
+export type MessageSelection = {
+  verify?: () => Promise<boolean>;
   channelId: string | null;
   fromTeam?: string;
 };
@@ -262,7 +268,7 @@ export function useMessageNavigation(
     team: JoinedTeam,
     signal: AbortSignal,
     commit: () => void,
-    selection: Selection,
+    selection: MessageSelection,
   ) => Promise<boolean>,
 ) {
   const [position, setPosition] = useState<Position | null>(null);
@@ -927,12 +933,12 @@ export function useMessageNavigation(
       previous &&
       scope &&
       scope.teamId === directory.selectedTeam &&
-      previous.teamId === scope.teamId &&
       !previous.inbox &&
       !previous.collection &&
       !previous.rootId &&
       scope.channelId &&
-      scope.channelId !== previous.channelId
+      (scope.teamId !== previous.teamId ||
+        scope.channelId !== previous.channelId)
         ? scope
         : undefined;
     if (previous && !online && !mounted && !channel) {
@@ -1034,6 +1040,7 @@ export function useMessageNavigation(
           return;
         }
       }
+      let sourceTeam: JoinedTeam | undefined;
       const result = await publishedReading.prepareReturn(
         task.signal,
         mounted,
@@ -1053,6 +1060,7 @@ export function useMessageNavigation(
                 signal,
                 watch.retryMiss,
               );
+              if ("team" in saved) sourceTeam = saved.team;
               if (saved.kind === "missing") {
                 if (!navigator.onLine) return { kind: "offline" as const };
                 watch.close();
@@ -1105,7 +1113,8 @@ export function useMessageNavigation(
         feed.restoreLink(origin, signal, setReadingNotice);
         return;
       }
-      const team = directory.teams.find(({ id }) => id === origin.teamId);
+      const team =
+        sourceTeam ?? directory.teams.find(({ id }) => id === origin.teamId);
       if (!team) return unavailable();
       const cached = "cached" in result ? result.cached : undefined;
       let sidebar =
@@ -1125,7 +1134,30 @@ export function useMessageNavigation(
         sidebar = await connection.readTeamSidebar(team.id);
         signal.throwIfAborted();
       }
-      if (!sidebar?.data.channels.some(({ id }) => id === origin.channelId))
+      if (!sidebar) {
+        setReadingNotice("failed");
+        return;
+      }
+      if (!cached && channel && sourceTeam) {
+        const access = await readVisitSidebar(
+          connection,
+          {
+            teamId: team.id,
+            channelId: origin.channelId,
+            userId: channel.userId,
+          },
+          signal,
+          sidebar,
+        );
+        signal.throwIfAborted();
+        if (access.kind === "unavailable") return unavailable();
+        if (access.kind !== "ready") {
+          setReadingNotice("failed");
+          return;
+        }
+      } else if (
+        !sidebar.data.channels.some(({ id }) => id === origin.channelId)
+      )
         return unavailable();
       let prepared: PreparedConversation | undefined = cached
         ? { ...cached.prepared, takeSaved: watch?.take }
@@ -1178,6 +1210,40 @@ export function useMessageNavigation(
           return;
         }
       }
+      // Selecting the sidebar and the team are separate writes. A newer
+      // sidebar can withdraw access between them without a history event.
+      let refused = false;
+      let acceptedSidebar = sidebar;
+      const verify =
+        channel && team.id !== fromTeam
+          ? async () => {
+              // Read team selection and channel membership atomically. A
+              // retained sidebar alone cannot confirm a departed team.
+              const snapshot = await connection.readTeamSidebar(team.id, {
+                requireSelected: true,
+              });
+              signal.throwIfAborted();
+              if (!snapshot) return false;
+              const { selectionSettings, ...rooms } = snapshot;
+              const access = await readVisitSidebar(
+                connection,
+                {
+                  teamId: team.id,
+                  channelId: origin.channelId,
+                  userId: channel.userId,
+                },
+                signal,
+                rooms,
+                selectionSettings ?? null,
+              );
+              if (access.kind !== "ready") {
+                refused = access.kind === "unavailable";
+                return false;
+              }
+              acceptedSidebar = access.sidebar;
+              return true;
+            }
+          : undefined;
       if (
         !(await selectTeam(
           team,
@@ -1194,7 +1260,7 @@ export function useMessageNavigation(
                 post,
                 prepared,
               },
-              sidebar,
+              sidebar: acceptedSidebar,
               membership: "",
               readingReturn: {
                 origin,
@@ -1210,6 +1276,7 @@ export function useMessageNavigation(
           },
           {
             fromTeam,
+            verify,
             channelId: origin.inbox
               ? (sidebar.data.channels.find(
                   ({ id }) => id === origin.inbox?.channelId,
@@ -1218,8 +1285,19 @@ export function useMessageNavigation(
           },
         )) &&
         !signal.aborted
-      )
+      ) {
+        if (refused) return unavailable();
+        if (channel && team.id !== fromTeam) {
+          const access = await readReturnAccess(
+            connection,
+            origin,
+            channel,
+            signal,
+          );
+          if (access.kind === "unavailable") return unavailable();
+        }
         setReadingNotice("failed");
+      }
     } catch (cause) {
       if (!attemptSignal.aborted && current.current?.controller === task) {
         const issue = workspaceFailure(cause, "network");

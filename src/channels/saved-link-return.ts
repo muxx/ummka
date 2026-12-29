@@ -1,3 +1,4 @@
+import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import {
   isPostHidden,
   type LocalChannelWindow,
@@ -76,6 +77,37 @@ export function watchChannelReturn(
   };
 }
 
+// The mounted directory can lag behind a committed departure. The queued
+// selection checks membership again after preparing the saved window.
+export async function readReturnAccess(
+  connection: WorkspaceConnection,
+  origin: PublishedReadingOrigin,
+  scope: ChannelReturnScope,
+  signal: AbortSignal,
+) {
+  const { channelId, teamId } = origin;
+  let team: JoinedTeam | undefined;
+  if (teamId !== scope.teamId) {
+    const directory = await connection.readJoinedTeams();
+    signal.throwIfAborted();
+    if (!directory || directory.selectedTeam !== scope.teamId)
+      return { kind: "failed" } as const;
+    team = directory.teams.find(({ id }) => id === teamId);
+    if (!team) return { kind: "unavailable" } as const;
+  }
+  const visit = await readVisitSidebar(
+    connection,
+    { teamId, channelId, userId: scope.userId },
+    signal,
+  );
+  // Rejoining a team can publish membership before the first new sidebar.
+  // Only a missing snapshot is a cache miss. An absent room is a refusal.
+  if (team && "missingSidebar" in visit)
+    return { kind: "missing", team } as const;
+  if (visit.kind !== "ready") return visit;
+  return { kind: "ready", sidebar: visit.sidebar, team } as const;
+}
+
 export async function savedLinkReturn(
   connection: WorkspaceConnection,
   origin: PublishedReadingOrigin,
@@ -84,13 +116,11 @@ export async function savedLinkReturn(
   signal: AbortSignal,
   retryMiss: () => boolean,
 ) {
-  const { channelId, teamId, postId } = origin;
-  const visit = await readVisitSidebar(
-    connection,
-    { teamId, channelId, userId: scope.userId },
-    signal,
-  );
+  const { channelId, postId } = origin;
+  const visit = await readReturnAccess(connection, origin, scope, signal);
   if (visit.kind !== "ready") return visit;
+  // Channel IDs belong to the account. Keep any known restriction for this
+  // exact ID, including DMs shared across teams and channels moved between them.
   function select(window: LocalChannelWindow) {
     const current = scope.access.get(channelId);
     const hidden = new Map(current?.unavailablePosts);
@@ -113,14 +143,15 @@ export async function savedLinkReturn(
   const access = scope.access.get(channelId);
   if (access?.revoked || access?.unavailablePosts?.has(postId))
     return { kind: "unavailable" } as const;
-  if (prepared.status === "offline") return { kind: "missing" } as const;
+  if (prepared.status === "offline")
+    return { kind: "missing", team: visit.team } as const;
   if (prepared.status !== "ready") return { kind: "unavailable" } as const;
   const post = prepared.page.posts.find(
     (row) => row.id === postId && row.channelId === channelId,
   );
   if (!post || (collapsedThreads && post.rootId))
-    return { kind: "missing" } as const;
-  return { kind: "ready", post, prepared, sidebar: visit.sidebar } as const;
+    return { kind: "missing", team: visit.team } as const;
+  return { ...visit, post, prepared } as const;
 }
 
 // A background check can update the active page, but never selects a conversation.
