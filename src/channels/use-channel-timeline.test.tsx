@@ -6,6 +6,7 @@ import type {
   LocalChannelWindow,
   LocalPost,
 } from "../mattermost/local-history.ts";
+import { prepareFocusedConversation } from "./prepare-focused-conversation.ts";
 import {
   type ChannelHistoryAccess,
   createTimelineReader,
@@ -4852,3 +4853,40 @@ test.each(["expired", "remount"])(
     }
   },
 );
+
+test.each([false, true])(
+  "retries a replacement miss before fallback (online %s)",
+  async (online) => {
+    const native = account();
+    native.readChannelWindow
+      .mockImplementationOnce(async () => {
+        native.notify(channelId, undefined, [{ ...root, kind: "save" }]);
+        return null;
+      })
+      .mockResolvedValue(page(root));
+    const view = open(native, { online, request: expiredFocus() });
+    await waitFor(() =>
+      expect(view.result.current.page?.posts).toEqual([root]),
+    );
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  },
+);
+
+test("a saved address excludes inaccessible rows before quote preparation", async () => {
+  const native = account();
+  native.readChannelWindow.mockResolvedValue(page(root, linkedPost(old)));
+  const result = await prepareFocusedConversation(
+    native,
+    { channelId, id: root.id },
+    true,
+    new AbortController().signal,
+    false,
+    undefined,
+    (window) => ({
+      ...window,
+      posts: window.posts.filter((row) => row.id !== old.id),
+    }),
+  );
+  expect(result).toMatchObject({ status: "ready", page: { posts: [root] } });
+  expect(native.prepareOpeningPosts).not.toHaveBeenCalled();
+});

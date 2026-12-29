@@ -497,6 +497,7 @@ export function createPublishedReadingHistory(account: Account) {
       readChannel?: (
         origin: PublishedReadingOrigin,
         signal: AbortSignal,
+        commit: () => boolean,
       ) => Promise<
         Awaited<ReturnType<typeof savedLinkReturn>> | { kind: "offline" }
       >,
@@ -516,7 +517,7 @@ export function createPublishedReadingHistory(account: Account) {
           : ({ kind: "cancelled" } as const);
       try {
         if (readChannel) {
-          const cached = await readChannel(origin, signal);
+          const cached = await readChannel(origin, signal, commit);
           if (!current()) return { kind: "cancelled" } as const;
           if (cached.kind === "unavailable") return unavailable();
           if (cached.kind === "ready")

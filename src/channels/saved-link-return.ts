@@ -1,6 +1,10 @@
-import { isPostHidden, type LocalPost } from "../mattermost/local-history.ts";
+import {
+  isPostHidden,
+  type LocalChannelWindow,
+  type LocalPost,
+} from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
-import { readSavedChannelFocus } from "./prepare-focused-conversation.ts";
+import { prepareFocusedConversation } from "./prepare-focused-conversation.ts";
 import type { PublishedReadingOrigin } from "./published-reading-history.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
@@ -78,6 +82,7 @@ export async function savedLinkReturn(
   scope: ChannelReturnScope,
   collapsedThreads: boolean,
   signal: AbortSignal,
+  retryMiss: () => boolean,
 ) {
   const { channelId, teamId, postId } = origin;
   const visit = await readVisitSidebar(
@@ -86,31 +91,36 @@ export async function savedLinkReturn(
     signal,
   );
   if (visit.kind !== "ready") return visit;
-  const saved = await readSavedChannelFocus(
+  function select(window: LocalChannelWindow) {
+    const current = scope.access.get(channelId);
+    const hidden = new Map(current?.unavailablePosts);
+    return restrictedPage(
+      window,
+      current?.cutoff ?? 0,
+      (row) => current?.revoked || isPostHidden(hidden, row.id, row.rootId),
+    );
+  }
+  const prepared = await prepareFocusedConversation(
     connection,
-    { channelId, postId, collapsedThreads },
+    { id: postId, channelId },
+    collapsedThreads,
     signal,
+    false,
+    undefined,
+    select,
+    retryMiss,
   );
   const access = scope.access.get(channelId);
   if (access?.revoked || access?.unavailablePosts?.has(postId))
     return { kind: "unavailable" } as const;
-  if (!saved) return { kind: "missing" } as const;
-  const { post, prepared } = saved;
-  const hidden = new Map(access?.unavailablePosts);
-  if (
-    post.createAt <= (access?.cutoff ?? 0) ||
-    isPostHidden(hidden, post.id, post.rootId)
-  )
-    return { kind: "unavailable" } as const;
-  const page = restrictedPage(prepared.page, access?.cutoff ?? 0, (row) =>
-    isPostHidden(hidden, row.id, row.rootId),
+  if (prepared.status === "offline") return { kind: "missing" } as const;
+  if (prepared.status !== "ready") return { kind: "unavailable" } as const;
+  const post = prepared.page.posts.find(
+    (row) => row.id === postId && row.channelId === channelId,
   );
-  return {
-    kind: "ready",
-    post,
-    prepared: { ...prepared, page },
-    sidebar: visit.sidebar,
-  } as const;
+  if (!post || (collapsedThreads && post.rootId))
+    return { kind: "missing" } as const;
+  return { kind: "ready", post, prepared, sidebar: visit.sidebar } as const;
 }
 
 // A background check can update the active page, but never selects a conversation.

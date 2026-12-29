@@ -1039,22 +1039,20 @@ export function useMessageNavigation(
         mounted,
         local?.reader.signal,
         channel
-          ? async (origin, signal) => {
+          ? async (origin, signal, commit) => {
               attemptSignal = signal;
-              watch = watchChannelReturn(connection, origin, () =>
-                task.abort(),
+              watch = watchChannelReturn(connection, origin, () => {
+                if (commit()) setReadingNotice("unavailable");
+                task.abort();
+              });
+              const saved = await savedLinkReturn(
+                connection,
+                origin,
+                channel,
+                collapsedThreads,
+                signal,
+                watch.retryMiss,
               );
-              const read = () =>
-                savedLinkReturn(
-                  connection,
-                  origin,
-                  channel,
-                  collapsedThreads,
-                  signal,
-                );
-              let saved = await read();
-              while (saved.kind === "missing" && watch.retryMiss())
-                saved = await read();
               if (saved.kind === "missing") {
                 if (!navigator.onLine) return { kind: "offline" as const };
                 watch.close();

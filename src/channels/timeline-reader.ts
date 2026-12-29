@@ -1377,6 +1377,11 @@ export function createTimelineReader(
           return;
         }
         const post = target.post;
+        function overtaken() {
+          if (snapshotRevision === historyRevision) return false;
+          snapshotRevision = historyRevision;
+          return true;
+        }
         const readFocus = (allowNetwork: boolean) =>
           prepareFocusedConversation(
             account,
@@ -1386,6 +1391,7 @@ export function createTimelineReader(
             allowNetwork,
             undefined,
             permittedPage,
+            overtaken,
           );
         let result =
           (handoff === "expired" ? undefined : prepared) ??
@@ -1394,12 +1400,7 @@ export function createTimelineReader(
 
         // A commit during the replacement read has no mounted page to patch.
         // Repeat only the local projection, never the network request.
-        while (
-          !signal.aborted &&
-          result.status === "ready" &&
-          snapshotRevision !== historyRevision
-        ) {
-          snapshotRevision = historyRevision;
+        while (!signal.aborted && result.status === "ready" && overtaken()) {
           result = await readFocus(false);
         }
         if (signal.aborted) return;

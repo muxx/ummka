@@ -197,6 +197,8 @@ test.each(["deleted", "lost access", "disconnect"])(
     await act(async () => hold.resolve());
     if (mode === "disconnect") await landed();
     else {
+      await screen.findByText("Message unavailable");
+      expect(observedReadingHistory().hasPrevious()).toBe(false);
       expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
       expect(
         screen.getByText("Continue to the root").closest(".thread-feed"),
