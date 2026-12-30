@@ -354,7 +354,7 @@ pub(crate) async fn check<R: Runtime>(
                     .unwrap()
                     .into();
             }
-            Some("456789") if busy.swap(false, Ordering::Relaxed) => {
+            Some("456789" | "246810") if busy.swap(false, Ordering::Relaxed) => {
                 return response.status(503).body("{}").unwrap().into();
             }
             Some("123456" | "456789") => {

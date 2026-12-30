@@ -242,14 +242,19 @@
         XCTAssertGreaterThan(CGRectGetWidth(app.frame), CGRectGetHeight(app.frame));
     }
     [app typeKey:@"v" modifierFlags:XCUIKeyModifierCommand];
-    XCTAssertEqualObjects(code.value, @"246810");
-    XCTAssertTrue(confirm.enabled);
-    XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
-    for (XCUIElement *item in @[code, confirm]) {
-        XCTAssertGreaterThanOrEqual(CGRectGetMinY(item.frame), CGRectGetMaxY(app.buttons[@"Назад"].frame));
-        XCTAssertLessThanOrEqual(CGRectGetMaxY(item.frame), CGRectGetMinY(keyboard.frame));
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (attempt) {
+            XCTAssertTrue([app.staticTexts[@"Сервер занят. Попробуйте ещё раз."] waitForExistenceWithTimeout:10]);
+        }
+        XCTAssertEqualObjects(code.value, @"246810");
+        XCTAssertTrue(confirm.enabled);
+        XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+        for (XCUIElement *item in @[code, confirm]) {
+            XCTAssertGreaterThanOrEqual(CGRectGetMinY(item.frame), CGRectGetMaxY(app.buttons[@"Назад"].frame));
+            XCTAssertLessThanOrEqual(CGRectGetMaxY(item.frame), CGRectGetMinY(keyboard.frame));
+        }
+        [confirm tap];
     }
-    [confirm tap];
     XCTAssertTrue([code waitForNonExistenceWithTimeout:20]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
     [app terminate];

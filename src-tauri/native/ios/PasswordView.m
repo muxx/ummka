@@ -324,9 +324,9 @@ bool UmmkaPasswordKeyboardCheck(void) {
         if (!problem.hidden) {
             CGRect error = [problem convertRect:problem.bounds toView:self.scroll];
             CGRect both = CGRectUnion(rect, error);
-            // Prioritize the start of the message when even this pair is
-            // taller than the viewport. The full card remains scrollable.
-            rect = both.size.height <= height ? both : error;
+            // Keep the retry controls and as much of the following explanation
+            // as fits. A credential refusal can instead precede both fields.
+            rect = self.confirming || both.size.height <= height ? both : error;
             rect.size.height = MIN(rect.size.height, height);
         }
         CGFloat bottom = CGRectGetMaxY([self.submit convertRect:self.submit.bounds toView:self.scroll]);
