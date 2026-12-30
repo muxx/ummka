@@ -20,6 +20,7 @@ import {
   hasPrimaryShortcutModifier,
   isAndroid,
   isDesktop,
+  isIPad,
   isMobile,
   targetPlatform,
 } from "../build-platform.ts";
@@ -4671,6 +4672,7 @@ export function ChannelsWorkspace({
     <div
       ref={host}
       className="workspace-window"
+      data-ios-phone={(targetPlatform === "ios" && !isIPad()) || undefined}
       data-width-class={widthClass}
       onScrollCapture={(event) => {
         if (

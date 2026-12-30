@@ -85,7 +85,11 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 button.onclick = () => field.blur();
                 box.append(field, button);
                 frame.append(box);
-                document.body.append(frame);
+                const workspace = document.createElement('div');
+                workspace.className = 'workspace-window';
+                if (!window.__UMMKA_IPAD__) workspace.setAttribute('data-ios-phone', '');
+                workspace.append(frame);
+                document.body.append(workspace);
             })()"#,
         )
         .unwrap();

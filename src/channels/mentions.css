@@ -73,7 +73,7 @@
   .mentions-pane {
     flex: 1;
     border: 0;
-    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    padding-inline: var(--pane-inset-left) var(--pane-inset-right);
     padding-block-end: env(safe-area-inset-bottom);
   }
 }

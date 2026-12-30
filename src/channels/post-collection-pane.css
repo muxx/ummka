@@ -6,7 +6,7 @@
   min-height: 0;
   box-sizing: border-box;
   border-inline-start: 1px solid var(--divider);
-  padding-inline-end: env(safe-area-inset-right);
+  padding-inline-end: var(--pane-inset-right);
   padding-block-end: env(safe-area-inset-bottom);
   color: var(--text);
   background: var(--canvas);
@@ -324,7 +324,7 @@
   .post-collection-pane {
     flex: 1;
     border: 0;
-    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    padding-inline: var(--pane-inset-left) var(--pane-inset-right);
   }
   .collection-saved-row > .collection-remove {
     width: 44px;

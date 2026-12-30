@@ -383,6 +383,9 @@ test.skipIf(targetPlatform !== "ios").each([undefined, false, true])(
     const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Message #Home…",
     });
+    expect(
+      draft.closest(".workspace-window")?.hasAttribute("data-ios-phone"),
+    ).toBe(!pad);
     fireEvent.change(draft, { target: { value: "Not sent" } });
     const keyboard = userEvent.setup();
     opener.focus();
@@ -1615,8 +1618,22 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
     mockVisibleEditor(editor);
     act(() => editor.focus());
     editor.setSelectionRange(2, 5);
-    for (const width of [820, 375, 1194, 375, 1194]) {
+    // Usable widths after the system strip. Only the adjoining split pays the inset.
+    const duo = [
+      466 - 84,
+      678 - 84,
+      951 - 84,
+      669 - 84,
+      469 - 84,
+      469,
+      466 - 84,
+      951 - 84,
+    ];
+    const workspace = editor.closest(".workspace-window");
+    for (const width of [820, 375, 1194, ...duo, 375, 1194]) {
       resize(width);
+      if (width === 951 - 84)
+        expect(workspace?.getAttribute("data-width-class")).toBe("medium");
       if (width < 1000)
         expect(panes?.getAttribute("data-page")).toBe(
           active === "channel" ? "conversation" : "thread",
