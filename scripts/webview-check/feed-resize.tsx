@@ -3,10 +3,51 @@ import { createRoot } from "react-dom/client";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { ThreadFeed } from "../../src/channels/ThreadPane.tsx";
 import { openThreadReplyWindow } from "../../src/channels/thread-reply-window.ts";
+import { timelineZoom } from "../../src/channels/timeline-scroll-range.ts";
+import { timelinePixelScale } from "../../src/channels/timeline-viewport.ts";
 import type { LocalPost } from "../../src/mattermost/local-history.ts";
 
 const frame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+// Some engines expose a nonzero range even with identical rounded
+// heights. Find it at fractional zoom, or use a one-pixel range instead.
+function fitLastPixel(pane: HTMLElement) {
+  const start = pane.firstElementChild,
+    end = pane.lastElementChild;
+  if (!start || !end) throw Error("Missing range markers");
+  const size =
+    (end.getBoundingClientRect().bottom - start.getBoundingClientRect().top) /
+    timelineZoom(pane);
+  const style = getComputedStyle(pane);
+  const natural =
+    size +
+    Number.parseFloat(style.paddingTop) +
+    Number.parseFloat(style.paddingBottom);
+  for (let i = 1; i <= 16; i++) {
+    pane.style.height = `${natural - i / 16}px`;
+    pane.scrollTop = pane.scrollHeight;
+    if (pane.scrollTop > 0 && pane.scrollHeight === pane.clientHeight)
+      return true;
+  }
+  return false;
+}
+
+function reverseScroll(pane: HTMLElement) {
+  const scale = timelinePixelScale(pane);
+  const bottom = pane.scrollTop;
+  pane.scrollTop -= 100;
+  pane.scrollTop = bottom - 1 / scale;
+  const applied = (bottom - pane.scrollTop) * scale;
+  // A 1x viewport must exercise exactly one physical pixel. WebKit
+  // can quantize to CSS pixels and high-density Chromium can round
+  // a half CSS pixel back to the end. Still exercise a real reversal.
+  if (Math.abs(applied - 1) > 0.01) {
+    if (scale === 1) throw Error(`Wrong reversal ${applied}`);
+    pane.scrollTop = bottom - 1;
+    if (pane.scrollTop >= bottom) throw Error("No representable reversal");
+  }
+}
 
 // Only the browser can reproduce a range clamp between two style changes.
 // Sample on successive frames, including the first one after resize delivery.
@@ -25,37 +66,72 @@ async function resizeCards(pane: HTMLElement) {
     )
       throw Error(`Lost last post ${[label, gap()]}`);
   };
-  for (const away of [0, 100, 1]) {
-    first.style.paddingBottom = "110px";
-    second.style.paddingBottom = "10px";
+  for (const mode of [
+    "end",
+    "early",
+    "reverse",
+    "small",
+    "delivered",
+    "fraction",
+  ]) {
+    const fraction = mode === "fraction";
+    if (fraction && pane.style.zoom === "1") return;
+    const manual = mode !== "end" && !fraction;
+    const growth = mode === "small" || mode === "delivered" ? 102 : 237;
+    first.style.paddingBottom = fraction ? "109px" : "110px";
+    second.style.paddingBottom = fraction ? "11px" : "10px";
     await frame();
     await frame();
+    const rounded = fraction && fitLastPixel(pane);
+    if (fraction) {
+      // Force a fresh observer sample at the new viewport height
+      // without changing the total extent.
+      first.style.paddingBottom = "110px";
+      second.style.paddingBottom = "10px";
+      await frame();
+      await frame();
+    }
     pane.scrollTop = pane.scrollHeight;
     await frame();
     await frame();
     end();
     const extent = pane.scrollHeight;
-    // A real move to the same offset as the temporary clamp, or a
-    // direction reversal stopping just short of the end, before scroll.
-    if (away) {
-      const bottom = pane.scrollTop;
-      pane.scrollTop -= 100;
-      if (away === 1) pane.scrollTop = bottom - away;
-      if (pane.scrollTop >= bottom) throw Error(`No manual movement ${label}`);
+    const bottom = pane.scrollTop;
+    if (rounded && (!bottom || extent !== pane.clientHeight))
+      throw Error(`Lost fractional range ${label}`);
+    if (mode === "early") pane.scrollTop -= 100;
+    if (mode === "delivered") {
+      reverseScroll(pane);
+      await frame();
+      await frame();
     }
-    const top = pane.scrollTop;
+    const before = pane.scrollTop;
+    if (
+      mode === "delivered" &&
+      first.getBoundingClientRect().top <= pane.getBoundingClientRect().top
+    )
+      throw Error("Expected both cards below the reading anchor");
     first.style.paddingBottom = "10px";
     void pane.scrollHeight;
-    second.style.paddingBottom = "247px";
+    if (pane.scrollTop !== before)
+      throw Error(`Intermediate clamp ${label} ${mode}`);
+    if (mode === "reverse" || mode === "small") reverseScroll(pane);
+    const top = pane.scrollTop;
+    if (manual && top >= bottom) throw Error(`No manual movement ${label}`);
+    second.style.paddingBottom = `${10 + growth}px`;
     for (let i = 0; i < 3; i++) {
       await frame();
-      if (Math.abs(pane.scrollHeight - extent - 137) > 1)
+      if (Math.abs(pane.scrollHeight - extent - (growth - 100)) > 1)
         throw Error(`Wrong resize ${label}`);
-      if (!away) end();
+      if (!manual) end();
       else if (pane.scrollTop !== top)
-        throw Error(`Reversed manual scroll ${label}`);
+        throw Error(`Reversed manual scroll ${label} ${mode}`);
     }
+    const settled = pane.scrollTop;
     pane.scrollTop = pane.scrollHeight;
+    if (!manual && settled !== pane.scrollTop)
+      throw Error(`Missed native end ${label}`);
+    if (fraction) return;
     await frame();
     await frame();
     second.style.paddingBottom = "10px";
@@ -116,7 +192,7 @@ export async function checkFeedResize(host: HTMLElement) {
   );
   const container = document.createElement("div");
   container.style.cssText =
-    "height:280px;width:360px;display:flex;flex-direction:column";
+    "height:560px;width:360px;display:flex;flex-direction:column";
   host.append(container);
   const root = createRoot(container);
   try {
@@ -169,6 +245,7 @@ export async function checkFeedResize(host: HTMLElement) {
       );
       const pane = container.querySelector<HTMLElement>(".timeline-scroll");
       if (!pane) throw Error("Missing resize pane");
+      pane.style.overflowY = "scroll";
       for (const zoom of [1, 1.25]) {
         pane.style.zoom = String(zoom);
         await resizeCards(pane);

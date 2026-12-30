@@ -2584,7 +2584,10 @@ type FeedProps = {
   label: string;
   children: ReactNode;
 };
-type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
+type FeedPlace = ThreadReadingPlace & {
+  fragment?: ReadingFragment;
+  manualGap?: boolean;
+};
 type FeedSnapshot = {
   focused?: HTMLElement;
   revealUnread?: () => void;
@@ -2829,6 +2832,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         place,
         this.confirmedOnReturn,
         place.atEnd &&
+          !place.manualGap &&
           !this.openingLink &&
           this.props.state.down.status === "end",
       );
@@ -3430,9 +3434,13 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const pane = this.pane.current;
     if (!pane) return null;
     const bounds = pane.getBoundingClientRect();
-    const place: ThreadReadingPlace = {
+    // The receipt tolerance does not grant permission to follow a resize.
+    // Sample the real limit here, even if scroll has not been dispatched.
+    const atEnd = atThreadEnd(pane);
+    const place: FeedPlace = {
       top: pane.scrollTop,
-      atEnd: atThreadEnd(pane),
+      atEnd,
+      manualGap: atEnd && this.userNavigated && !withinEndDistance(pane, 0),
     };
     // Focus can reveal the row before the first placement frame. That
     // transient offset is not a reading anchor if input cancels placement.
@@ -3528,7 +3536,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const place = this.currentPlace();
     if (!place) return null;
     // Park only the logical position. Card nodes belong to this mount.
-    const { fragment: _fragment, ...parked } = place;
+    const { fragment: _fragment, manualGap: _manualGap, ...parked } = place;
     if (
       this.positionOpeningReply &&
       !this.placedUnread &&

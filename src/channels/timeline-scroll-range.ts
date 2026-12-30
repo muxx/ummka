@@ -61,14 +61,12 @@ export function syncTimelineExtent(pane: HTMLElement) {
   const start = pane.firstElementChild;
   const end = pane.lastElementChild;
   if (!(start instanceof HTMLElement) || !end) return;
-  const viewport = pane.clientHeight;
-  const height =
-    pane.hasAttribute("data-reading-end") && viewport
-      ? (end.getBoundingClientRect().bottom -
-          start.getBoundingClientRect().top) /
-        timelineZoom(pane)
-      : 0;
-  const value = height > viewport ? `${height}px` : "";
+  const height = pane.hasAttribute("data-reading-end")
+    ? (end.getBoundingClientRect().bottom - start.getBoundingClientRect().top) /
+      timelineZoom(pane)
+    : 0;
+  // Rounded CSSOM heights can match even with a nonzero scroll range.
+  const value = height > 0 ? `${height}px` : "";
   if (start.style.getPropertyValue("--timeline-extent") !== value)
     start.style.setProperty("--timeline-extent", value);
 }
