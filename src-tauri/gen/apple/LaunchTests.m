@@ -110,30 +110,17 @@
     // iPhone 17 has horizontal safe areas in landscape. The same workspace
     // must return to the portrait edges without recreating the editor.
     if (CGRectGetWidth(app.frame) < 520) {
-        CGRect portrait = button.frame;
-        CGFloat left = CGRectGetMinX(portrait) - CGRectGetMinX(app.frame);
-        CGFloat right = CGRectGetMaxX(app.frame) - CGRectGetMaxX(portrait);
-        XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeLeft;
-        NSPredicate *inset = [NSPredicate predicateWithBlock:^BOOL(XCUIElement *item, NSDictionary *bindings) {
-            CGRect screen = app.frame;
-            CGRect box = item.frame;
-            return CGRectGetWidth(screen) > CGRectGetHeight(screen) &&
-                CGRectGetWidth(box) > CGRectGetWidth(portrait) &&
-                CGRectGetMinX(box) - CGRectGetMinX(screen) > left + 1 &&
-                CGRectGetMaxX(screen) - CGRectGetMaxX(box) > right + 1;
-        }];
-        [self expectationForPredicate:inset evaluatedWithObject:button handler:nil];
-        [self waitForExpectationsWithTimeout:10 handler:nil];
-        NSLog(@"Landscape workspace %@ in %@", NSStringFromCGRect(button.frame), NSStringFromCGRect(app.frame));
-        XCTAssertTrue(typed.hittable);
-        XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
-        NSPredicate *original = [NSPredicate predicateWithBlock:^BOOL(XCUIElement *item, NSDictionary *bindings) {
-            return fabs(CGRectGetWidth(item.frame) - CGRectGetWidth(portrait)) <= 2 &&
-                fabs(CGRectGetMinX(item.frame) - CGRectGetMinX(portrait)) <= 2;
-        }];
-        [self expectationForPredicate:original evaluatedWithObject:button handler:nil];
-        [self waitForExpectationsWithTimeout:10 handler:nil];
-        XCTAssertTrue(typed.hittable);
+        for (NSString *pose in @[@"Landscape", @"Portrait"]) {
+            BOOL wide = [pose isEqualToString:@"Landscape"];
+            XCUIDevice.sharedDevice.orientation = wide ? UIDeviceOrientationLandscapeLeft : UIDeviceOrientationPortrait;
+            NSPredicate *aligned = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", [pose stringByAppendingString:@" aligned "]];
+            XCUIElement *control = [app.buttons matchingPredicate:aligned].firstMatch;
+            XCTAssertTrue([control waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
+            NSLog(@"Workspace edges %@", control.label);
+            XCTAssertEqual(CGRectGetWidth(app.frame) > CGRectGetHeight(app.frame), wide);
+            XCTAssertTrue(typed.hittable);
+            XCTAssertTrue(control.hittable);
+        }
     }
 }
 

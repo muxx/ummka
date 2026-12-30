@@ -90,6 +90,37 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 if (!window.__UMMKA_IPAD__) workspace.setAttribute('data-ios-phone', '');
                 workspace.append(frame);
                 document.body.append(workspace);
+
+                // Compare both rectangles in CSS pixels. A WebKit accessibility
+                // frame may describe the button label instead of its layout box.
+                if (!window.__UMMKA_IPAD__) {
+                    const safe = document.createElement('div');
+                    safe.style.cssText = 'position:fixed;left:env(safe-area-inset-left);right:env(safe-area-inset-right);height:0';
+                    document.body.append(safe);
+                    let rotated = false;
+                    const check = () => {
+                        const wide = innerWidth > innerHeight;
+                        if (!wide && !rotated) return;
+                        const expected = safe.getBoundingClientRect();
+                        const actual = workspace.getBoundingClientRect();
+                        const control = button.getBoundingClientRect();
+                        const edges = wide
+                            ? expected.left > 0 && expected.right < innerWidth
+                            : expected.left === 0 && expected.right === innerWidth;
+                        const fits = edges && Math.abs(expected.left - actual.left) < 1 &&
+                            Math.abs(expected.right - actual.right) < 1 &&
+                            control.width > 0 && control.left >= actual.left && control.right <= actual.right;
+                        if (wide && fits) rotated = true;
+                        button.setAttribute('aria-label', [
+                            wide ? 'Landscape' : 'Portrait', fits ? 'aligned' : 'misaligned',
+                            innerWidth, expected.left, expected.right, actual.left, actual.right,
+                            control.left, control.right,
+                        ].join(' '));
+                    };
+                    const observer = new ResizeObserver(check);
+                    for (const node of [safe, workspace, button]) observer.observe(node);
+                    window.addEventListener('resize', check);
+                }
             })()"#,
         )
         .unwrap();
