@@ -741,14 +741,20 @@
 .channels-frame[data-mobile]:not([data-android]) .draft-box textarea {
   font-size: max(16px, 0.9rem);
 }
-:root[data-ios-keyboard] .channels-frame:has(.draft-box textarea:focus) {
+:root[data-ios-keyboard="composer"] .channels-frame {
   container: ios-typing / size;
+}
+.ios-typing-back {
+  display: none;
 }
 /* Reserve space for both bars, composer controls, one line of input
    and three lines of history. Larger text also increases the heading. */
 @container ios-typing (height < calc(200px + 7rem)) {
   .channels-bar {
     display: none;
+  }
+  .ios-typing-back {
+    display: contents;
   }
   .channels-frame
     .channels-panes

@@ -9,6 +9,17 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
     root.style.removeProperty("--ios-visible-height");
     root.style.removeProperty("--ios-visible-top");
   };
+  // A tap on Send blurs the field before click. Keep the compact layout
+  // until the keyboard closes or another text input takes over.
+  const trackInput = () => {
+    if (!root.hasAttribute("data-ios-keyboard")) return;
+    const field = view.document.activeElement;
+    if (field?.matches("textarea, input, [contenteditable=true]")) {
+      root.dataset.iosKeyboard = field.matches(".draft-box textarea")
+        ? "composer"
+        : "";
+    }
+  };
   const update = () => {
     const { height, pageTop, scale } = viewport;
     const inset = view.innerHeight - height;
@@ -20,7 +31,9 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
     root.style.setProperty("--ios-visible-top", `${top}px`);
     root.style.setProperty("--ios-visible-height", `${height}px`);
     root.toggleAttribute("data-ios-keyboard", true);
+    trackInput();
   };
+  view.document.addEventListener("focusin", trackInput, { signal });
   viewport.addEventListener("resize", update, { signal });
   viewport.addEventListener("scroll", update, { signal });
   view.addEventListener("resize", update, { signal });

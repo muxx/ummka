@@ -63,3 +63,35 @@ test("rotation, zoom and teardown leave no stale keyboard offset", () => {
   window.dispatchEvent(new Event("resize"));
   expect(geometry()).toEqual([false, "", ""]);
 });
+
+test("Send can take focus without moving the editor before click", () => {
+  const { viewport, controller } = scope();
+  const box = document.createElement("div");
+  box.className = "draft-box";
+  const editor = document.createElement("textarea");
+  const send = document.createElement("button");
+  const search = document.createElement("input");
+  box.append(editor, send, search);
+  document.body.append(box);
+  try {
+    editor.focus();
+    expect(root.dataset.iosKeyboard).toBeUndefined();
+    viewport.height = 188;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(root.dataset.iosKeyboard).toBe("composer");
+    editor.blur();
+    send.focus();
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(root.dataset.iosKeyboard).toBe("composer");
+    search.focus();
+    expect(root.dataset.iosKeyboard).toBe("");
+    editor.focus();
+    expect(root.dataset.iosKeyboard).toBe("composer");
+    viewport.height = 844;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(root.dataset.iosKeyboard).toBeUndefined();
+  } finally {
+    controller.abort();
+    box.remove();
+  }
+});

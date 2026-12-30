@@ -1736,13 +1736,13 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.runIf(buildPlatform.targetPlatform === "ios")(
-  "compact iPad keeps Channels beside Back to drafts without closing the editor",
-  async () => {
-    vi.stubGlobal("__UMMKA_IPAD__", true);
+test.skipIf(buildPlatform.targetPlatform !== "ios").each([375, 750, 1180])(
+  "iOS keeps Back to drafts in the conversation heading at %ipx",
+  async (size) => {
+    vi.stubGlobal("__UMMKA_IPAD__", size !== 750);
     const width = vi
       .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockReturnValue(375);
+      .mockReturnValue(size);
     onTestFinished(() => {
       width.mockRestore();
       vi.unstubAllGlobals();
@@ -1772,8 +1772,18 @@ test.runIf(buildPlatform.targetPlatform === "ios")(
     const row = { name: /Channel draft/ };
     fireEvent.click(await screen.findByRole("button", row));
     const back = { name: "Back to drafts" };
-    await screen.findByRole("button", back);
     const editor = await screen.findByDisplayValue(channelDraft.message);
+    if (size > 740) {
+      // CSS switches between the top bar and the heading in low windows.
+      const pane = editor.closest<HTMLElement>(".channels-conversation");
+      if (!pane) throw Error("Missing draft conversation");
+      const button = await within(pane).findByRole("button", back);
+      expect(button.closest(".channels-pane-head")).toBeTruthy();
+      fireEvent.click(button);
+      await screen.findByRole("button", row);
+      return;
+    }
+    await screen.findByRole("button", back);
     const opener = screen.getByRole("button", { name: "Channels" });
     const keyboard = userEvent.setup();
     fireEvent.click(opener);

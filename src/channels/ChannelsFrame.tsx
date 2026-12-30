@@ -1052,6 +1052,9 @@ export function ChannelsFrame({
                 data-inbox={inboxPlaceholder ? "" : undefined}
               >
                 {compact && visiblePage === "conversation" && globalBack}
+                {!compact && targetPlatform === "ios" && conversationBack && (
+                  <span className="ios-typing-back">{globalBack}</span>
+                )}
                 {!replaceList && (
                   <button
                     type="button"
