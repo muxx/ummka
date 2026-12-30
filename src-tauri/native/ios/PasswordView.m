@@ -28,13 +28,25 @@ static CGRect visibleBand(CGRect viewport, CGRect keyboard) {
     return viewport;
 }
 
+// Keep the full header together if an undocked keyboard covers Back.
+static CGFloat headerTop(CGRect safe, CGRect keyboard) {
+    CGRect header = CGRectMake(CGRectGetMinX(safe), CGRectGetMinY(safe), safe.size.width, 48);
+    if (CGRectIntersectsRect(header, keyboard) &&
+        CGRectGetMaxY(keyboard) + 48 <= CGRectGetMaxY(safe)) return CGRectGetMaxY(keyboard);
+    return CGRectGetMinY(safe);
+}
+
 #if TARGET_OS_SIMULATOR
 bool UmmkaPasswordKeyboardCheck(void) {
     CGRect form = CGRectMake(0, 80, 820, 1080);
     CGRect middle = CGRectMake(360, 530, 320, 260);
     CGRect high = CGRectOffset(middle, 0, -415);
     CGRect low = CGRectOffset(middle, 0, 350);
-    return CGRectGetMaxY(visibleBand(form, middle)) == CGRectGetMinY(middle)
+    CGRect corner = CGRectMake(0, 60, 320, 260);
+    CGRect back = CGRectMake(4, headerTop(form, corner), 44, 44);
+    return !CGRectIntersectsRect(back, corner) && CGRectContainsRect(form, back)
+        && headerTop(form, middle) == CGRectGetMinY(form)
+        && CGRectGetMaxY(visibleBand(form, middle)) == CGRectGetMinY(middle)
         && CGRectGetMinY(visibleBand(form, high)) == CGRectGetMaxY(high)
         && CGRectGetMaxY(visibleBand(form, low)) == CGRectGetMinY(low)
         && CGRectEqualToRect(visibleBand(form, CGRectZero), form);
@@ -222,10 +234,10 @@ bool UmmkaPasswordKeyboardCheck(void) {
     CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
     CGFloat width = safe.size.width;
     CGFloat left = CGRectGetMinX(safe);
-    CGFloat top = CGRectGetMinY(safe);
-    self.back.frame = CGRectMake(left + 4, top, 44, 44);
     CGRect keyboard = self.view.keyboardLayoutGuide.layoutFrame;
     if (CGRectGetMinY(keyboard) >= CGRectGetMaxY(safe)) keyboard = CGRectZero;
+    CGFloat top = headerTop(safe, keyboard);
+    self.back.frame = CGRectMake(left + 4, top, 44, 44);
     CGRect viewport = CGRectMake(left, top + 48, width, MAX(1, CGRectGetHeight(self.view.bounds) - top - 48));
     self.scroll.frame = visibleBand(viewport, keyboard);
     CGFloat height = CGRectGetHeight(self.scroll.bounds);
