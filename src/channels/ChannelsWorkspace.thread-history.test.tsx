@@ -3014,9 +3014,9 @@ test.each(["up", "down"] as const)(
     expect(marker.querySelector("button")).toBeNull();
     expect(feed.querySelector(".reading-pane-loading")).toBeNull();
     expect(within(feed).queryByText("Loading messages…")).toBeNull();
-    expect(within(marker as HTMLElement).getByRole("status").textContent).toBe(
-      "Replies between these messages haven’t been loaded.",
-    );
+    expect(marker.getAttribute("aria-hidden")).toBe("true");
+    expect(marker.textContent).toBe("");
+    expect(feed.querySelector(".page-edge")).toBeNull();
     expect(feed.querySelectorAll(".timeline-day")).toHaveLength(1);
     expect(
       earlier().compareDocumentPosition(marker) &
@@ -3026,7 +3026,10 @@ test.each(["up", "down"] as const)(
       marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     await settle(first);
-    if (first === "down") expect(gap()).toBeTruthy();
+    if (first === "down") {
+      expect(gap()).toBe(marker);
+      expect(marker.textContent).toBe("");
+    }
     expect(earlier()).toBeTruthy();
     await settle(first === "up" ? "down" : "up");
     expect(gap()).toBeNull();
@@ -3061,18 +3064,40 @@ test.each(["page", "failure", "reader"] as const)(
   },
 );
 
-test("an earlier fragment with its own local continuation preserves the root and both gaps", async () => {
+test("a failed adjacency check immediately exposes the gap and retry", async () => {
+  const { feed, failOlder, settle, row } = await openLinkedReply({
+    savedContext: true,
+  });
+  await failOlder();
+  expect(
+    within(feed).getByRole("button", {
+      name: /between these messages.*Try again/,
+    }),
+  ).toBeTruthy();
+  expect(row.isConnected).toBe(true);
+  await settle("down");
+});
+
+test("going offline exposes the saved boundary without a delay", async () => {
+  const { feed, setOnline, row } = await openLinkedReply({
+    savedContext: true,
+  });
+  await act(async () => setOnline(false));
+  expect(
+    within(feed).getByText(
+      "Replies between these messages haven’t been loaded.",
+    ),
+  ).toBeTruthy();
+  expect(row.isConnected).toBe(true);
+});
+
+test("the local continuation remains visible while checking the linked reply", async () => {
   const { feed, start, settle } = await openLinkedReply({
     savedContext: "partial",
   });
   expect(start.querySelector("button")).toBeTruthy();
   const gap = within(feed).getByText("Earlier replies haven’t been loaded.");
-  expect(
-    within(feed)
-      .getAllByRole("status")
-      .map((node) => node.textContent)
-      .filter(Boolean),
-  ).toEqual(["Replies between these messages haven’t been loaded."]);
+  expect(within(feed).queryByRole("status")).toBeNull();
   expect(
     gap.compareDocumentPosition(within(feed).getByText("Earlier reply")) &
       Node.DOCUMENT_POSITION_FOLLOWING,

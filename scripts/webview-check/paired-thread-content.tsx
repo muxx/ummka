@@ -1,6 +1,8 @@
 import { waitFor } from "@testing-library/dom";
+import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { ChannelsFrame } from "../../src/channels/ChannelsFrame.tsx";
 import {
   HistoryPageEdge,
   historyPageError,
@@ -269,6 +271,45 @@ export async function checkSavedNotification(
     throw Error("SQLite page order moved the target " + positions);
 }
 
+function NotificationFrame({
+  content,
+}: {
+  content: (controls: HTMLDivElement | null) => ReactNode;
+}) {
+  const [controls, setControls] = useState<HTMLDivElement | null>(null);
+  return (
+    <ChannelsFrame
+      labels={{
+        navigation: "Channels",
+        chooseTeam: "Switch team",
+        account: "Account",
+        closeThread: "Close thread",
+      }}
+      teamName="Team"
+      accountName="Alex"
+      channel={null}
+      emptyTitle="Threads"
+      page="conversation"
+      onNavigation={noop}
+      onTeam={noop}
+      onAccount={noop}
+      navigation={null}
+      inboxPlaceholder={{ title: "Threads", message: "Choose a thread" }}
+      thread={{
+        id: "notification",
+        title: "Thread",
+        subtitle: "# Long channel name ".repeat(6),
+        openChannel: noop,
+        close: noop,
+        controlsRef: setControls,
+        content: content(controls),
+      }}
+    >
+      Threads
+    </ChannelsFrame>
+  );
+}
+
 async function renderPair(
   scenario: Opening,
   first: "up" | "down",
@@ -386,20 +427,19 @@ async function renderPair(
     target ? undefined : seed,
   );
   // A point lookup confirms the linked reply but not the missing neighbour.
-  if (target)
-    reader.showEarlier(
-      native?.context ?? { ...seed, replies: saved.slice(0, -1) },
-    );
+  const earlier = native?.context ?? { ...seed, replies: saved.slice(0, -1) };
+  if (target) reader.showEarlier(earlier);
   const host = document.createElement("section");
   host.style.cssText =
     "position:fixed;left:0;top:0;width:100%;height:340px;z-index:11";
   document.body.append(host);
   const root = createRoot(host);
-  const loader = native
-    ? ".reading-pane-loading"
+  const loader = target
+    ? ".reading-pane-loading, .page-edge, .thread-feed [data-thread-edge] button"
     : ".reading-pane-loading, .page-edge__progress";
   // PostCentering focuses synchronously and places the row in its first frame.
   let placed = false;
+  let previousReply: Position | undefined;
   const check = (): Position | undefined => {
     const feed = host.querySelector<HTMLElement>(".thread-feed");
     if (!feed) throw Error("Lost saved feed");
@@ -407,9 +447,25 @@ async function renderPair(
       const row = feed.querySelector<HTMLElement>(
         `article[data-post-id="${target.id}"]`,
       );
+      if (host.querySelector(loader))
+        throw Error("Unexpected inline notification status");
       if (!row || document.activeElement !== row)
         throw Error("Lost notification focus");
       if (!placed) return;
+      if (first === "down" && completed.length === 1) {
+        const previous = feed
+          .querySelector(
+            `article[data-post-id="${earlier.replies.at(-1)?.id}"]`,
+          )
+          ?.getBoundingClientRect();
+        if (!previous?.height) throw Error("Missing last saved reply");
+        const current: Position = [previous.left, previous.top];
+        if (previousReply && moved(previousReply, current))
+          throw Error(
+            "Header progress moved saved content " + [previousReply, current],
+          );
+        previousReply ??= current;
+      }
       const box = feed.getBoundingClientRect();
       const rect = row.getBoundingClientRect();
       // checkVisibility is unavailable on older supported WebViews.
@@ -539,32 +595,35 @@ async function renderPair(
   });
   let frames: ReturnType<typeof watchFrames> | undefined;
   try {
+    const content = (controls: HTMLDivElement | null) => (
+      <ThreadContent
+        reader={reader}
+        connection={account as WorkspaceConnection}
+        userId={userId}
+        post={target ?? parent}
+        collapsedThreads
+        teamId={native?.teamId ?? "t".repeat(26)}
+        controlsHost={controls}
+        locale="en"
+        online
+        author={() => ({ name: "Reader" })}
+        nameFormat="username"
+        sessionIssue={noop}
+        eventReader={{ current: null }}
+        renderComposer={() => null}
+        checkingOpeningMark={false}
+        waitingForMark={false}
+        newOpeningUnread={!notification}
+        openingBoundary={notification ? undefined : boundary.lastViewedAt}
+        lastViewedAt={boundary.lastViewedAt}
+        feedRef={{ current: null }}
+        focusRef={{ current: undefined }}
+        composerRef={{ current: null }}
+      />
+    );
     flushSync(() =>
       root.render(
-        <ThreadContent
-          reader={reader}
-          connection={account as WorkspaceConnection}
-          userId={userId}
-          post={target ?? parent}
-          collapsedThreads
-          teamId={native?.teamId ?? "t".repeat(26)}
-          controlsHost={null}
-          locale="en"
-          online
-          author={() => ({ name: "Reader" })}
-          nameFormat="username"
-          sessionIssue={noop}
-          eventReader={{ current: null }}
-          renderComposer={() => null}
-          checkingOpeningMark={false}
-          waitingForMark={false}
-          newOpeningUnread={!notification}
-          openingBoundary={notification ? undefined : boundary.lastViewedAt}
-          lastViewedAt={boundary.lastViewedAt}
-          feedRef={{ current: null }}
-          focusRef={{ current: undefined }}
-          composerRef={{ current: null }}
-        />,
+        target ? <NotificationFrame content={content} /> : content(null),
       ),
     );
     // A class, inline style or text change can move existing rows and
@@ -595,14 +654,10 @@ async function renderPair(
       (!gap() || !host.querySelector(`article[data-post-id="${saved[0].id}"]`))
     )
       throw Error("Missing saved notification context");
-    const announcement = gap()?.querySelector('[role="status"]');
-    if (
-      target &&
-      (!announcement?.textContent ||
-        announcement.getBoundingClientRect().height <= 1 ||
-        gap()?.querySelector("button"))
-    )
-      throw Error("Missing notification gap or unexpected paging action");
+    const progress = () =>
+      host.querySelector(".channels-thread-head .list-refresh[data-visible]");
+    if (target && (gap()?.getBoundingClientRect().height || progress()))
+      throw Error("Unexpected notification status on open");
     (first === "up" ? gateUp : gateDown).release();
     if (native)
       await waitFor(
@@ -639,25 +694,30 @@ async function renderPair(
       capture();
       if (failure) throw failure;
     }
-    if (native && first === "down") {
-      // Hold the older response until the delayed edge has been painted.
+    if (
+      first === "down" &&
+      (native ||
+        (scenario.kind === "notification" && window.innerWidth === 390))
+    ) {
+      // The join is still pending. Its only progress belongs in the header.
       await waitFor(
         () => {
           if (failure) throw failure;
-          if (!gap()?.querySelector(".page-edge__progress"))
-            throw Error("Missing progress for a slow notification gap");
+          if (!progress())
+            throw Error("Missing progress for a slow notification check");
         },
-        { timeout: 3000 },
+        { timeout: 5000 },
       );
       await frames.nextPair();
       capture();
       if (failure) throw failure;
       if (
-        !announcement ||
-        announcement !== gap()?.querySelector(".page-edge__progress") ||
-        !announcement.textContent
+        !previousReply ||
+        !host.querySelector('.channels-thread-head [role="status"]')
+          ?.textContent ||
+        gap()?.getBoundingClientRect().height
       )
-        throw Error("Replaced or empty notification status");
+        throw Error("Missing announcement or unexpected inline gap");
     }
     if (native) await native.release();
     gateUp.release();
@@ -674,7 +734,7 @@ async function renderPair(
       down.status !== "end" ||
       confirmed === undefined ||
       completed.join() !== (first === "up" ? "up,down" : "down,up") ||
-      (target && gap()) ||
+      (target && (gap() || progress())) ||
       !reader.hasCheckedOpening()
     )
       throw Error("Missing paired content " + [confirmed, completed]);

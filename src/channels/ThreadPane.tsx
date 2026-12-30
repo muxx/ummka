@@ -1900,9 +1900,25 @@ export function ThreadContent({
   // Both checks can fail independently. Keep their keyed actions together
   // below the saved start so one failure cannot displace the other retry.
   const afterStart = savedStart && !state.earlier && hasPageRetry(state.up);
+  const context = state.earlier?.replies ?? [];
+  // The initial check already owns the page. Only move its status to
+  // the header when both fragments are readable. The reader keeps the
+  // boundary until the pages join, including for read receipts.
+  const linkCheck =
+    state.earlier && initialReplyRead(state.up) && !reader.hasLocalEdge("up")
+      ? canPageRemote &&
+        !waitingForMark &&
+        !showCheck &&
+        !pageFailed &&
+        context.length &&
+        liveRows.length
+        ? "header"
+        : "inline"
+      : undefined;
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
+      linkCheck={linkCheck}
       gap={
         !!state.earlier ||
         !!afterStart ||
@@ -1921,7 +1937,6 @@ export function ThreadContent({
       locale={locale}
     />
   );
-  const context = state.earlier?.replies ?? [];
   const boundaries = new Map<number, ReactNode>();
   if (context.length) boundaries.set(context.length, earlierEdge);
   if (!waitingForReplies && !deletedRoot)
@@ -1997,7 +2012,12 @@ export function ThreadContent({
           (showCheck || (refreshed === reader && reader.hasCheckedOpening()) ? (
             <ThreadRefreshing status={refreshStatus} />
           ) : (
-            refreshed !== reader && !pageFailed && <ThreadRefreshing />
+            refreshed !== reader &&
+            !pageFailed && (
+              <ThreadRefreshing
+                checkingLink={linkCheck === "header" ? state.up : undefined}
+              />
+            )
           ))}
         <ThreadFeed
           olderRetryAfter={afterStart ? state.replies.at(-1)?.id : undefined}
@@ -2376,8 +2396,10 @@ function ThreadEdge({
   canPageRemote,
   locale,
   gap = false,
+  linkCheck,
   hold = false,
 }: {
+  linkCheck?: "header" | "inline";
   hold?: boolean;
   reader: Reader;
   direction: Direction;
@@ -2408,7 +2430,7 @@ function ThreadEdge({
   }, [canPageRemote, pendingTail, reader]);
   // The initial intersection may have joined the opening check. Observe
   // again when it fails, so a still-visible local page can resume.
-  const { refreshFailure, checkingLocal, earlier } = reader.getSnapshot();
+  const { refreshFailure, checkingLocal } = reader.getSnapshot();
   const localFailure =
     local && refreshFailure?.direction === direction
       ? refreshFailure
@@ -2482,13 +2504,9 @@ function ThreadEdge({
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move
   // to the adjacent reply or back to the retry button.
-  if (local === "contiguous" && !hasPageRetry(edge))
+  if (linkCheck === "header" || (local === "contiguous" && !hasPageRetry(edge)))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const loading = edge.status === "loading" && (!local || !!edge.retrying);
-  // Show the real boundary immediately. The automatic check already owns
-  // this page, so there is no action to offer before it settles.
-  const checkingLink =
-    gap && direction === "up" && initialReplyRead(edge) && !!earlier && !local;
   const description = failed
     ? historyPageError(
         locale,
@@ -2515,7 +2533,7 @@ function ThreadEdge({
         (gap && local) ||
         ((gap || (manual && !local)) &&
           canPageRemote &&
-          !checkingLink &&
+          !linkCheck &&
           (edge.status === "ready" || loading))
           ? {
               label: text.more,
