@@ -98,6 +98,7 @@ check_bundle() {
     test -s "$bundle/Assets.car"
     test ! -e "$bundle/embedded.mobileprovision"
     # Tauri embeds the web assets in the executable under their hashed paths.
+    grep -Fq 'interactive-widget=resizes-visual' dist/index.html
     entry=$(grep -Eo 'assets/index-[a-zA-Z0-9_-]+\.js' dist/index.html)
     grep -aFq "$entry" "$bundle/Ummka"
     echo "Verified $bundle"

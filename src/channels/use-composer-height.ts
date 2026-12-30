@@ -1,4 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef } from "react";
+import { targetPlatform } from "../build-platform";
+import { revealTextareaCaret } from "./textarea-caret.ts";
 
 // Older WKWebViews ignore field-sizing. Shrinking the live textarea to
 // measure it also expands the timeline and can move the reader off the end.
@@ -120,12 +122,27 @@ export function useComposerHeight(
           content.scrollTop = content.scrollHeight;
         lastThreadOverflow = threadOverflow;
       }
-      if (
-        !preview &&
-        (changed || resized) &&
-        field.selectionStart === field.value.length
-      )
+      if (preview || !(changed || resized)) return;
+      if (field.selectionStart === field.value.length) {
         field.scrollTop = field.scrollHeight;
+      } else if (
+        targetPlatform === "ios" &&
+        resized &&
+        field === document.activeElement &&
+        field.scrollHeight > field.clientHeight
+      ) {
+        // A shorter textarea keeps its range but can clip the active line.
+        const backward = field.selectionDirection === "backward";
+        const caret = backward ? field.selectionStart : field.selectionEnd;
+        if (caret === field.value.length) field.scrollTop = field.scrollHeight;
+        else
+          revealTextareaCaret(
+            field,
+            caret,
+            field.clientHeight,
+            backward ? "start" : "end",
+          );
+      }
     };
     update.current = fit;
     fit();

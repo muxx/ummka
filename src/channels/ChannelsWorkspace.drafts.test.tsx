@@ -26,7 +26,10 @@ import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { workspaceServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import type { OpenEventTarget } from "./use-account-post-observer.ts";
-import { simulateBarCollapse } from "./workspace-dom.test-utils.ts";
+import {
+  simulateBarCollapse,
+  watchEditSizes,
+} from "./workspace-dom.test-utils.ts";
 import {
   design,
   foreign,
@@ -1872,5 +1875,52 @@ test.skipIf(buildPlatform.targetPlatform !== "ios")(
     );
     expect(account.submitDraft).not.toHaveBeenCalled();
     expect(main.value).toBe("Unsent");
+  },
+);
+
+test.skipIf(buildPlatform.targetPlatform !== "ios")(
+  "a shorter reply editor reveals the selection on the second line",
+  async () => {
+    const fits = watchEditSizes();
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    mount(true, true);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    const pane = field.closest<HTMLElement>(".channels-thread");
+    if (!pane) throw Error("Missing thread");
+    let height = 600;
+    pane.style.paddingBottom = "0px";
+    field.style.lineHeight = "31px";
+    Object.defineProperty(pane, "clientHeight", { get: () => height });
+    Object.defineProperties(field, {
+      clientWidth: { value: 470 },
+      clientHeight: { get: () => Math.min(height, 62) },
+      scrollHeight: { value: 62 },
+    });
+    vi.spyOn(field, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 470, field.clientHeight),
+    );
+    const rects = vi
+      .spyOn(HTMLSpanElement.prototype, "getClientRects")
+      .mockReturnValue([new DOMRect(0, 31, 50, 31)] as unknown as DOMRectList);
+    onTestFinished(() => rects.mockRestore());
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "First\nSecond line" } });
+    field.setSelectionRange(8, 11, "backward");
+    field.scrollTop = 0;
+    height = 31;
+    fits.get(field)?.();
+    await waitFor(() => expect(field.scrollTop).toBe(31));
+    expect([
+      field.selectionStart,
+      field.selectionEnd,
+      field.selectionDirection,
+    ]).toEqual([8, 11, "backward"]);
   },
 );

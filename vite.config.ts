@@ -13,6 +13,12 @@ export default defineConfig(({ command }) => {
     // Keep media queries readable by the system WebView on macOS 11.
     build: { cssTarget: ["safari14", "chrome111"] },
     define: {
+      // iOS measures the keyboard against the unchanged layout viewport.
+      "import.meta.env.UMMKA_VIEWPORT_RESIZE": JSON.stringify(
+        process.env.TAURI_ENV_PLATFORM === "ios"
+          ? "resizes-visual"
+          : "resizes-content",
+      ),
       "import.meta.env.UMMKA_POSTHOG_PROJECT_TOKEN": JSON.stringify(
         token ?? "",
       ),
