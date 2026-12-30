@@ -58,6 +58,27 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
     let Ok(stage) = std::env::var(STAGE) else {
         return;
     };
+    if stage == "keyboard" {
+        // Exercise the WebKit event boundary with XCTest. Workspace tests
+        // cover routing the same event to the focused editor and its draft.
+        view.eval(
+            r#"(() => {
+                const field = document.createElement('textarea');
+                field.setAttribute('aria-label', 'Keyboard probe');
+                field.style.cssText = 'position:fixed;inset:20% 10% auto;width:80%;height:100px;z-index:2147483647;font-size:18px';
+                field.addEventListener('keydown', event => {
+                    if (event.key !== 'Enter' || !event.metaKey || event.ctrlKey ||
+                        event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229 ||
+                        event.defaultPrevented || event.repeat) return;
+                    event.preventDefault();
+                    field.value += ' received';
+                });
+                document.body.append(field);
+            })()"#,
+        )
+        .unwrap();
+        return;
+    }
     if stage == "password-method" {
         // Read the same value as the channel header from the installed WebView.
         // The driver knows which simulator it created, independently of UIKit.

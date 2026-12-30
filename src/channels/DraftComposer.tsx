@@ -19,6 +19,7 @@ import {
   hasPrimaryShortcutModifier,
   isAndroid,
   isMobile,
+  targetPlatform,
 } from "../build-platform.ts";
 import {
   firesTouchEvents,
@@ -1135,7 +1136,7 @@ function DraftField({
             const decision = composerEnter(event.nativeEvent, {
               message: event.currentTarget.value,
               caret: event.currentTarget.selectionStart,
-              mobile: isMobile,
+              platform: targetPlatform,
               preferences: keys,
               millisecondsSinceChannelSwitch:
                 switchedAt === undefined

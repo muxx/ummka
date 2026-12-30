@@ -15,7 +15,7 @@ type ComposerKey = Pick<
 type Field = {
   message: string;
   caret: number;
-  mobile: boolean;
+  platform: string;
   preferences: SidebarPreferences["composerKeys"];
   /** Only the main channel field supplies the time since its last channel change. */
   millisecondsSinceChannelSwitch?: number;
@@ -34,24 +34,28 @@ export function inComposerCodeBlock(message: string, caret: number) {
 
 export function composerEnter(event: ComposerKey, field: Field): EnterDecision {
   const { message, caret, preferences, millisecondsSinceChannelSwitch } = field;
+  const ios = field.platform === "ios";
   if (
     event.key !== "Enter" ||
-    field.mobile ||
+    field.platform === "android" ||
+    (ios && (!event.metaKey || event.ctrlKey)) ||
     event.isComposing ||
     event.keyCode === 229 ||
     event.defaultPrevented ||
     event.shiftKey ||
-    event.altKey ||
-    !preferences
+    event.altKey
   )
     return { kind: "native" };
 
-  if (
+  const switching =
     millisecondsSinceChannelSwitch !== undefined &&
     millisecondsSinceChannelSwitch >= 0 &&
-    millisecondsSinceChannelSwitch <= 500
-  )
-    return { kind: "ignore" };
+    millisecondsSinceChannelSwitch <= 500;
+
+  // Command+Return sends the text as typed, regardless of desktop preferences.
+  if (ios) return switching ? { kind: "ignore" } : { kind: "submit", message };
+  if (!preferences) return { kind: "native" };
+  if (switching) return { kind: "ignore" };
 
   const modified = event.ctrlKey || event.metaKey;
   if (preferences.sendOnCtrlEnter && !modified) return { kind: "native" };
