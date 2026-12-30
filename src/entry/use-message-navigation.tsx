@@ -131,7 +131,7 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
-    retry?: () => void;
+    recover?: (reason?: "missing" | "refused") => void;
     savedWindow?: Pick<
       ReturnType<typeof watchChannelReturn>,
       "takeThread" | "close"
@@ -1424,12 +1424,14 @@ export function useMessageNavigation(
             const previousTeam =
               destination && directory.teams.find(({ id }) => id === fromTeam);
             const rearm = cached?.seed && publishedReading.prepareRetry(origin);
-            const retry =
+            const recover =
               rearm &&
-              (() => {
+              ((reason: "missing" | "refused" = "missing") => {
                 if (counter.current !== requestId) return;
-                rearm();
-                if (publishedReading.getSnapshot() !== origin) return;
+                if (reason === "missing") {
+                  rearm();
+                  if (publishedReading.getSnapshot() !== origin) return;
+                }
                 setPosition(null);
                 const restore: RestoreDestination | undefined =
                   destination && previousTeam && scope
@@ -1443,7 +1445,10 @@ export function useMessageNavigation(
                         );
                       }
                     : undefined;
-                retrySigned(origin, collapsedThreads, scope, restore);
+                if (reason === "refused") {
+                  if (restore) restore("unavailable");
+                  else setReadingNotice("unavailable");
+                } else retrySigned(origin, collapsedThreads, scope, restore);
               });
             setPosition({
               request: {
@@ -1453,8 +1458,8 @@ export function useMessageNavigation(
                 teamId: team.id,
                 post,
                 prepared:
-                  prepared && retry
-                    ? { ...prepared, onSavedMiss: retry }
+                  prepared && recover
+                    ? { ...prepared, onSavedMiss: recover }
                     : prepared,
               },
               sidebar: acceptedSidebar,
@@ -1464,7 +1469,7 @@ export function useMessageNavigation(
                 thread,
                 threadRoot,
                 fromHistory: !!cached,
-                retry,
+                recover,
                 savedWindow: watch,
               },
               ...(origin.collection?.kind === "saved-team" && {

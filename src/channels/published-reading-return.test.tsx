@@ -611,6 +611,9 @@ test.each([
   { cross: false, status: 0, saved: "verified edit" },
   { cross: false, status: 0, saved: "verified edit after typing" },
   { cross: true, status: 0, saved: "projection during recovery" },
+  { cross: true, status: 0, saved: "withheld local reply" },
+  { cross: true, status: 0, saved: "deleted local root" },
+  { cross: false, status: 0, saved: "deleted local root" },
   { cross: false, status: 0, saved: "expired" },
   { cross: true, status: 0, saved: "expired" },
   { cross: true, status: 0, saved: "disconnect during recovery" },
@@ -953,8 +956,13 @@ test.each([
         .map(([query]) => query.before);
     // Keep the original signed fallback scenarios, including both cursors,
     // a missing target and the list denying access after returning.
+    const refused =
+      saved === "withheld local reply" || saved === "deleted local root";
     const offline =
-      saved === "offline" || saved === "offline miss" || saved === "expired";
+      refused ||
+      saved === "offline" ||
+      saved === "offline miss" ||
+      saved === "expired";
     const edit = saved?.startsWith("verified edit");
     const deletedRoot = saved === "projection during recovery";
     if (deletedRoot) {
@@ -984,16 +992,24 @@ test.each([
     }
     const Pane = threadPane.ThreadPane;
     const delayed =
-      saved === "expired" || saved?.endsWith("during recovery")
+      refused || saved === "expired" || saved?.endsWith("during recovery")
         ? vi.spyOn(threadPane, "ThreadPane").mockImplementation((props) => (
             <Pane
               {...props}
               takeThreadSeed={
                 props.takeThreadSeed &&
                 (() => {
-                  account.readThreadWindow.mockResolvedValueOnce({
-                    kind: "missing",
-                  });
+                  account.readThreadWindow.mockResolvedValueOnce(
+                    refused
+                      ? {
+                          kind: "unavailable",
+                          reason:
+                            saved === "withheld local reply"
+                              ? "reply"
+                              : "deleted",
+                        }
+                      : { kind: "missing" },
+                  );
                   return undefined;
                 })
               }
@@ -1030,7 +1046,7 @@ test.each([
           await act(async () => held.resolve());
         }
         await screen.findByText(
-          deletedRoot || saved === "deleted during recovery"
+          refused || deletedRoot || saved === "deleted during recovery"
             ? "Message unavailable"
             : unreachable || saved === "superseded during recovery"
               ? "Couldn’t go back"
@@ -1043,8 +1059,12 @@ test.each([
         expect((await account.readJoinedTeams())?.selectedTeam).toBe(
           cross ? summer : winter,
         );
-        if (deletedRoot || saved === "deleted during recovery") {
+        if (refused || deletedRoot || saved === "deleted during recovery") {
           expect(observedReadingHistory().getSnapshot()).toBeUndefined();
+          if (refused) {
+            expect(account.readPostDestination).toHaveBeenCalledTimes(checks);
+            changeNetwork(true);
+          }
           return;
         }
         expect(observedReadingHistory().getSnapshot()?.postId).toBe(

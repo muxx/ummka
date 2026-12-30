@@ -275,6 +275,7 @@ type ReadingWindow = {
   park: (window: ThreadVisitPlace) => void;
   register: (id: string, capture: () => void) => () => void;
 };
+type LocalReadResult = "ready" | "missing" | "refused";
 type Props = {
   localOpening?: ThreadOpeningResult;
   connection: WorkspaceConnection;
@@ -298,7 +299,7 @@ type Props = {
   onJumpToLatest?: () => void;
   historyByChannel?: ReadonlyMap<string, ChannelHistoryAccess>;
   liveUnread?: LiveUnread;
-  onLocalRead?: (ready: boolean) => void;
+  onLocalRead?: (result: LocalReadResult) => void;
   onOpened?: () => void;
   onUnavailable?: (reason: "forbidden" | "limited" | "failed") => void;
   renderComposer: (
@@ -421,8 +422,8 @@ export function ThreadPane(props: Props) {
     mark: read.openingMark ?? props.reading?.initial,
     confirmed: !!read.openingMark,
   });
-  const publishLocalRead = useEffectEvent((ready: boolean) =>
-    props.onLocalRead?.(ready),
+  const publishLocalRead = useEffectEvent((result: LocalReadResult) =>
+    props.onLocalRead?.(result),
   );
   const rejectLocalRead = useEffectEvent(() =>
     props.onUnavailable?.("forbidden"),
@@ -496,6 +497,7 @@ export function ThreadPane(props: Props) {
       }
       if (snapshot.kind === "unavailable") {
         unwatch();
+        if (initial.takeThreadSeed) publishLocalRead("refused");
         if (snapshot.reason !== "reply") rejectLocalRead();
         setOpeningFailure("forbidden");
         return;
@@ -520,14 +522,14 @@ export function ThreadPane(props: Props) {
         const post = seed && threadJumpPost(seed, address, initial.post.id);
         if (!seed || !post) {
           unwatch();
-          publishLocalRead(false);
+          publishLocalRead("missing");
           return;
         }
-        publishLocalRead(true);
+        publishLocalRead("ready");
         setOpening({ post, seed, current, handoff });
         return;
       }
-      publishLocalRead(snapshot.kind === "ready");
+      publishLocalRead(snapshot.kind);
       setOpening({
         readContext,
         removed,
@@ -550,8 +552,15 @@ export function ThreadPane(props: Props) {
       if (!accept(at)) return;
       unwatch();
       if (initial.takeThreadSeed && canRetryHistoryProbe(error))
-        publishLocalRead(false);
-      else openingError(error);
+        publishLocalRead("missing");
+      else {
+        if (
+          initial.takeThreadSeed &&
+          workspaceFailure(error, "storage") === "forbidden"
+        )
+          publishLocalRead("refused");
+        openingError(error);
+      }
     }
     function accept(at: number) {
       if (controller.signal.aborted) return false;
@@ -589,7 +598,7 @@ export function ThreadPane(props: Props) {
     }
     const seed = !readAttempt && !deleted && initial.takeThreadSeed?.();
     if (seed) {
-      publishLocalRead(true);
+      publishLocalRead("ready");
       setOpening({
         post: initial.post,
         seed,

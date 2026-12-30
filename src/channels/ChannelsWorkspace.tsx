@@ -5713,16 +5713,18 @@ export function ChannelsWorkspace({
                         !visibleSearchPanel &&
                         !collections.view,
                     }}
-                    onLocalRead={(ready) => {
+                    onLocalRead={(result) => {
                       if (visibleLinkPlacement?.savedWindow) {
-                        if (!ready && focusRequest) {
+                        if (result !== "ready") {
+                          if (result === "refused" && !selection) return;
                           if (selection) inbox.pause();
-                          visibleLinkPlacement.retry?.();
+                          visibleLinkPlacement.recover?.(result);
                           return;
                         }
                         setOpenedLink(focusRequest?.requestId);
                       }
-                      if (selection) inbox.localRead(selection.id, ready);
+                      if (selection)
+                        inbox.localRead(selection.id, result === "ready");
                     }}
                     onOpened={
                       selection
