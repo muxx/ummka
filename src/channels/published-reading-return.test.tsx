@@ -612,6 +612,8 @@ test.each([
   { cross: true, status: 0, saved: "expired" },
   { cross: true, status: 0, saved: "disconnect during recovery" },
   { cross: true, status: 0, saved: "unreachable during recovery" },
+  { cross: true, status: 0, saved: "deleted during recovery" },
+  { cross: true, status: 0, saved: "superseded during recovery" },
   { cross: false, status: 0, saved: "removed" },
   { cross: false, status: 0, saved: "reopen" },
   { cross: false, status: 404, saved: "withdrawn" },
@@ -775,6 +777,12 @@ test.each([
         account.notifyChannelHistoryChanged(design, undefined, [
           { ...destination, kind: "save", rootId: null, messageSource: null },
         ]);
+      if (returnAttempted && id === continued.id) {
+        if (saved === "deleted during recovery")
+          throw new ResponseError(new Response(null, { status: 404 }));
+        if (saved === "superseded during recovery")
+          throw new PostObservationSuperseded();
+      }
       if (returnAttempted && status && id === continued.id)
         throw new ResponseError(new Response(null, { status }));
       const post = posts.get(id);
@@ -960,7 +968,7 @@ test.each([
     }
     const Pane = threadPane.ThreadPane;
     const delayed =
-      saved === "expired" || disconnect || unreachable
+      saved === "expired" || saved?.endsWith("during recovery")
         ? vi.spyOn(threadPane, "ThreadPane").mockImplementation((props) => (
             <Pane
               {...props}
@@ -1006,18 +1014,27 @@ test.each([
           await act(async () => held.resolve());
         }
         await screen.findByText(
-          unreachable ? "Couldn’t go back" : "Couldn’t go back: you’re offline",
+          saved === "deleted during recovery"
+            ? "Message unavailable"
+            : unreachable || saved === "superseded during recovery"
+              ? "Couldn’t go back"
+              : "Couldn’t go back: you’re offline",
         );
         expect(
           screen.queryByRole("link", { name: "Second occurrence" }),
         ).toBeNull();
-        expect(observedReadingHistory().getSnapshot()?.postId).toBe(
-          continued.id,
-        );
         expect(await screen.findByText(destination.message)).toBeTruthy();
         expect((await account.readJoinedTeams())?.selectedTeam).toBe(
           cross ? summer : winter,
         );
+        if (saved === "deleted during recovery") {
+          expect(observedReadingHistory().getSnapshot()).toBeUndefined();
+          return;
+        }
+        expect(observedReadingHistory().getSnapshot()?.postId).toBe(
+          continued.id,
+        );
+        if (saved === "superseded during recovery") return;
         if (disconnect) {
           changeNetwork(true);
           return;
@@ -1568,7 +1585,9 @@ test.each([
     expect(await pending).toEqual(
       change === "network"
         ? { kind: "failed", reason: "network" }
-        : { kind: change === "403" ? "unavailable" : "cancelled" },
+        : change === "source" || change === "root"
+          ? { kind: "superseded" }
+          : { kind: change === "403" ? "unavailable" : "cancelled" },
     );
     account.readPostAnchor.mockImplementation(readAnchor);
     if (change === "closed window") {

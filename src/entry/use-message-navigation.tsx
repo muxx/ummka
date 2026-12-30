@@ -140,7 +140,8 @@ type Position = {
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
 };
-type RestoreDestination = (notice: "offline" | "failed") => void;
+type ReturnFailure = "offline" | "failed" | "unavailable";
+type RestoreDestination = (notice: ReturnFailure) => void;
 type ReadingNotice =
   | "skipped"
   | "noPrevious"
@@ -900,7 +901,7 @@ export function useMessageNavigation(
     team: JoinedTeam,
     post: Extract<TimelineRequest, { kind: "focus" }>["post"],
     userId: string,
-    notice: "offline" | "failed",
+    notice: ReturnFailure,
   ) {
     if (!connection) return;
     const controller = new AbortController();
@@ -1064,16 +1065,20 @@ export function useMessageNavigation(
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
     let presented = false;
     let watch: ReturnType<typeof watchChannelReturn> | undefined;
-    // A device can stay online while the server is unreachable. Roll
-    // back any retryable failure, but never override a later navigation.
-    function fail(notice: "offline" | "failed") {
+    // A refusal consumes the unavailable origin. A retryable failure keeps
+    // it. Both must leave the linked message visible unless navigation moved on.
+    function fail(notice: ReturnFailure) {
       if (current.current?.controller !== task || task.signal.aborted) return;
       if (
         restoreOnFailure &&
         !presented &&
-        publishedReading?.getSnapshot() === previous
+        counter.current === requestId &&
+        (notice === "unavailable" ||
+          publishedReading?.getSnapshot() === previous)
       )
-        restoreOnFailure(navigator.onLine ? notice : "offline");
+        restoreOnFailure(
+          navigator.onLine || notice === "unavailable" ? notice : "offline",
+        );
       else setReadingNotice(notice);
     }
     let attemptSignal = task.signal;
@@ -1200,7 +1205,9 @@ export function useMessageNavigation(
       }
       if (result.kind !== "ready") {
         if (result.kind === "offline") fail("offline");
-        else if (result.kind === "unavailable") setReadingNotice("unavailable");
+        else if (result.kind === "unavailable") fail("unavailable");
+        else if (result.kind === "superseded" && restoreOnFailure)
+          fail("failed");
         else if (result.kind === "failed") {
           if (result.reason === "unauthorized") sessionIssue(result.reason);
           else fail("failed");
@@ -1212,7 +1219,7 @@ export function useMessageNavigation(
       attemptSignal = signal;
       consume = commit;
       function unavailable() {
-        if (commit()) setReadingNotice("unavailable");
+        if (commit()) fail("unavailable");
       }
       if (local && mounted && feed) {
         if (!mounted.post || (post.id === origin.rootId && !feed.hasRoot())) {
@@ -1506,8 +1513,7 @@ export function useMessageNavigation(
         const issue = workspaceFailure(cause, "network");
         if (issue === "unauthorized" || issue === "session")
           sessionIssue(issue);
-        else if (issue === "forbidden" && consume?.())
-          setReadingNotice("unavailable");
+        else if (issue === "forbidden" && consume?.()) fail("unavailable");
         else fail("failed");
       }
     } finally {
