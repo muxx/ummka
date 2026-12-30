@@ -79,7 +79,10 @@ type FrameLabels = {
 
 type FrameProps = {
   compact?: boolean;
-  onConversationVisibilityChange?: (visible: boolean, single: boolean) => void;
+  onConversationVisibilityChange?: (
+    visible: boolean,
+    canPairThread: boolean,
+  ) => void;
   saveDrafts?: SaveUpdateDrafts;
   labels: FrameLabels;
   teamName: string;
@@ -468,12 +471,9 @@ export function ChannelsFrame({
   const geometry = panes.geometry;
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
-  // A details panel can fit beside the channel even when its thread cannot.
-  const channelThreadSingle =
-    showingPanel && openThread ? panes.channelThreadSingle() : singleThread;
-  const parked = Boolean(
-    thread?.preferChannel && (compact || channelThreadSingle),
-  );
+  // Keep the hidden editor mounted while details occupy its column.
+  const canPairThread = !compact && !singleThread && !showingPanel;
+  const parked = Boolean(thread?.preferChannel && !canPairThread);
   const threadVisible = !parked && (!compact || visiblePage === "thread");
   const showChannelProgress =
     refreshingChannel !== undefined && channel && !workspaceSection;
@@ -501,12 +501,8 @@ export function ChannelsFrame({
     showThread,
   );
   useLayoutEffect(() => {
-    onConversationVisibilityChange?.(conversationVisible, channelThreadSingle);
-  }, [
-    conversationVisible,
-    channelThreadSingle,
-    onConversationVisibilityChange,
-  ]);
+    onConversationVisibilityChange?.(conversationVisible, canPairThread);
+  }, [conversationVisible, canPairThread, onConversationVisibilityChange]);
   const returnInThread =
     Boolean(openThread) &&
     !parked &&
@@ -1150,7 +1146,7 @@ export function ChannelsFrame({
               <PanelState variant="empty" message={inboxPlaceholder.message} />
             </aside>
           )}
-          {!showingPanel && thread && (
+          {(!showingPanel || parked) && thread && (
             <aside
               className="channels-thread"
               hidden={parked}

@@ -1428,11 +1428,11 @@ export function ChannelsWorkspace({
     settings?.collapsedThreads ?? null,
   );
   const [conversationVisible, setConversationVisible] = useState(true);
-  const [singleThread, setSingleThread] = useState(false);
+  const [canPairThread, setCanPairThread] = useState(true);
   const onConversationVisibilityChange = useCallback(
-    (visible: boolean, single: boolean) => {
+    (visible: boolean, canPair: boolean) => {
       setConversationVisible(visible);
-      if (targetPlatform === "ios") setSingleThread(single);
+      if (targetPlatform === "ios") setCanPairThread(canPair);
     },
     [],
   );
@@ -2678,7 +2678,7 @@ export function ChannelsWorkspace({
     preferredChannel === activeThread?.id &&
     !inbox.visible;
   if (preferredChannel && !channelFirst) preferChannel(undefined);
-  const parked = channelFirst && (compact || singleThread);
+  const parked = channelFirst && (compact || !canPairThread);
   // The pane can target a reply. Its root reveals the same hidden pane
   // even when the channel also shows individual replies.
   const channelThreadPostId =
@@ -4686,7 +4686,7 @@ export function ChannelsWorkspace({
         if (
           targetPlatform === "ios" &&
           !compact &&
-          !singleThread &&
+          canPairThread &&
           draftField.current?.isSameNode(event.target)
         )
           preferChannel(activeThread?.id);

@@ -1660,6 +1660,7 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
       expect(reply.value).toBe("Thread draft");
       resize(1194);
       act(() => draft.focus());
+      reply.setSelectionRange(2, 5);
       resize(820);
       act(() => draft.blur());
       fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
@@ -1669,6 +1670,13 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
       expect(panes?.getAttribute("data-page")).toBe("conversation");
       expect(item.hasAttribute("data-parked-thread")).toBe(true);
       expect(draft.value).toBe("Channel draft");
+      fireEvent.click(open);
+      expect(
+        await screen.findByRole("textbox", { name: "Reply in thread…" }),
+      ).toBe(reply);
+      expect([reply.selectionStart, reply.selectionEnd]).toEqual([2, 5]);
+      resize(1194);
+      act(() => draft.focus());
       resize(375);
       fireEvent.click(screen.getByRole("button", { name: /^Back/ }));
       await screen.findByRole("main", { name: "Home" });
