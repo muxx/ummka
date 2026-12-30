@@ -21,6 +21,7 @@ import {
   isAndroid,
   isDesktop,
   isMobile,
+  targetPlatform,
 } from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { WorkspaceStatus } from "../desktop/DesktopStatus";
@@ -1427,6 +1428,14 @@ export function ChannelsWorkspace({
     settings?.collapsedThreads ?? null,
   );
   const [conversationVisible, setConversationVisible] = useState(true);
+  const [singleThread, setSingleThread] = useState(false);
+  const onConversationVisibilityChange = useCallback(
+    (visible: boolean, single: boolean) => {
+      setConversationVisible(visible);
+      if (targetPlatform === "ios") setSingleThread(single);
+    },
+    [],
+  );
   const onChannelPage = !directoryOpen && !inbox.visible && !draftVisible;
   const workspaceCollection =
     !position && collections.view && collections.view.kind !== "pins"
@@ -2661,6 +2670,18 @@ export function ChannelsWorkspace({
           : null
       : null;
   if (thread && !activeThread) setThread(null);
+  // Keep the thread mounted for its draft and reading position. Select the
+  // compact page before a width change can hide the focused textarea in CSS.
+  const [preferredChannel, preferChannel] = useState<string>();
+  const channelFirst =
+    !!preferredChannel &&
+    preferredChannel === activeThread?.id &&
+    !inbox.visible;
+  if (preferredChannel && !channelFirst) preferChannel(undefined);
+  const parked = channelFirst && (compact || singleThread);
+  useLayoutEffect(() => {
+    if (parked) publishedReading?.closeSection("thread");
+  }, [parked, publishedReading]);
   const selection = inbox.selection;
   const selectionRow = selection?.row;
   const panePost = selection
@@ -2728,7 +2749,7 @@ export function ChannelsWorkspace({
   const sidebarDrafts = useSidebarDrafts(
     workingDraftsView.state.value?.drafts,
     onChannelPage && conversationVisible ? chosen : null,
-    compact && drawerOpener ? undefined : threadPaneId,
+    parked || (compact && drawerOpener) ? undefined : threadPaneId,
   );
   const navigationHeader = (
     <>
@@ -2862,6 +2883,7 @@ export function ChannelsWorkspace({
   });
   const canReturnToResults = Boolean(traversal);
   const manualThread =
+    !parked &&
     activeThread &&
     closedRequest === position?.request.requestId &&
     !(position?.visit?.root && position.visit.focusId);
@@ -3236,7 +3258,9 @@ export function ChannelsWorkspace({
         : undefined;
     const rootId = list
       ? selection?.post?.id
-      : activeThread?.rootId || activeThread?.id;
+      : parked
+        ? undefined
+        : activeThread?.rootId || activeThread?.id;
     const threadChannel =
       list && selection?.post ? selection.post.channelId : chosen;
     return {
@@ -4165,7 +4189,7 @@ export function ChannelsWorkspace({
     collectionList: collectionListOpen ? closeCollection : null,
     thread: inbox.pendingChannelRoot
       ? cancelPreparation
-      : activeThread || pendingReply
+      : (!parked && activeThread) || pendingReply
         ? dismissThread
         : null,
   });
@@ -4585,7 +4609,10 @@ export function ChannelsWorkspace({
   const openChannelThread = useCommittedCallback((post: LocalPost) => {
     if (inbox.preparingChannelThread(post)) return;
     inbox.cancelPreparation();
-    if (activeThread?.id === post.id) return;
+    if (activeThread?.id === post.id) {
+      preferChannel(undefined);
+      return;
+    }
     const show = (opening?: ThreadOpeningResult) => {
       channelLink?.stop("paused");
       position?.system?.showPendingActions();
@@ -4646,7 +4673,20 @@ export function ChannelsWorkspace({
         )
           rememberCollectionReading();
       }}
-      onFocusCapture={retainResultControl}
+      onFocusCapture={(event) => {
+        retainResultControl(event);
+        if (
+          targetPlatform === "ios" &&
+          activeThread &&
+          !compact &&
+          !singleThread
+        )
+          preferChannel(
+            draftField.current?.isSameNode(event.target)
+              ? activeThread.id
+              : undefined,
+          );
+      }}
       onInputCapture={cancelCollectionOpen}
       onKeyDownCapture={(event) => {
         if (event.key === "Tab" || event.key === "Home" || event.key === "End")
@@ -4673,7 +4713,7 @@ export function ChannelsWorkspace({
     >
       <ChannelsFrame
         compact={compact}
-        onConversationVisibilityChange={setConversationVisible}
+        onConversationVisibilityChange={onConversationVisibilityChange}
         saveDrafts={saveUpdateDrafts}
         language={language}
         standalonePanel={standaloneActivity && !mentionPolicyChanged}
@@ -5568,6 +5608,7 @@ export function ChannelsWorkspace({
           threadPaneId && settings
             ? {
                 id: threadPaneId,
+                preferChannel: channelFirst,
                 title: text.thread,
                 status: threadActionStatus,
                 refreshAllowed:
@@ -5705,6 +5746,7 @@ export function ChannelsWorkspace({
                       initial: selectionRow,
                       messageActions: threadRoom?.deleteAt === 0,
                       visible:
+                        !parked &&
                         (!selection || Boolean(selection.confirmedRoot)) &&
                         !overlayOpen &&
                         !settingsOpen &&
@@ -6062,7 +6104,7 @@ export function ChannelsWorkspace({
                   : undefined
               }
               onOpenThread={openChannelThread}
-              openThreadPostId={activeThread?.id}
+              openThreadPostId={parked ? undefined : activeThread?.id}
               collapsedThreads={settings.collapsedThreads}
             />
           )}

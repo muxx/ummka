@@ -1561,3 +1561,70 @@ test.each(["switch", "picker", "directory"])(
     expect(account.openRecipientConversation).not.toHaveBeenCalled();
   },
 );
+
+test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
+  "narrowing keeps the active %s editor and both draft selections",
+  async (active) => {
+    const resize = resizeWorkspace(1194, ".workspace-window, .channels-frame");
+    const { account } = fixture({ collapsed: true });
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts: channelId === root.channelId ? [root] : [],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const item = (await screen.findByText(root.message)).closest("article");
+    if (!item) throw Error("Missing message");
+    const open = within(item).getByRole("button", { name: /Open thread/ });
+    fireEvent.click(open);
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const panes = thread.closest(".channels-panes");
+    const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Design…",
+    });
+    const reply = await within(thread).findByRole<HTMLTextAreaElement>(
+      "textbox",
+      { name: "Reply in thread…" },
+    );
+    fireEvent.change(draft, { target: { value: "Channel draft" } });
+    fireEvent.change(reply, { target: { value: "Thread draft" } });
+    const editor = active === "channel" ? draft : reply;
+    const boxes = vi
+      .spyOn(editor, "getClientRects")
+      .mockReturnValue([new DOMRect(0, 0, 180, 48)] as unknown as DOMRectList);
+    onTestFinished(() => {
+      boxes.mockRestore();
+    });
+    act(() => editor.focus());
+    editor.setSelectionRange(2, 5);
+    for (const width of [820, 375, 1194, 375, 1194]) {
+      resize(width);
+      if (width < 1000)
+        expect(panes?.getAttribute("data-page")).toBe(
+          active === "channel" ? "conversation" : "thread",
+        );
+      expect(thread.hidden).toBe(width < 1000 && active === "channel");
+      expect(document.activeElement).toBe(editor);
+      expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
+      expect(draft.value).toBe("Channel draft");
+      expect(reply.value).toBe("Thread draft");
+    }
+    if (active === "channel") {
+      resize(375);
+      expect(screen.getByRole("button", { name: /^Back/ })).toBeTruthy();
+      fireEvent.click(open);
+      expect(thread.hidden).toBe(false);
+      expect(document.activeElement).toBe(
+        within(thread).getByRole("heading", { name: "Thread" }),
+      );
+      expect(reply.value).toBe("Thread draft");
+      resize(1194);
+      act(() => draft.focus());
+      resize(375);
+      fireEvent.click(screen.getByRole("button", { name: /^Back/ }));
+      await screen.findByRole("main", { name: "Home" });
+      expect(thread.isConnected).toBe(false);
+    }
+  },
+);

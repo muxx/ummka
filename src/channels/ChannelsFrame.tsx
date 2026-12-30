@@ -79,7 +79,7 @@ type FrameLabels = {
 
 type FrameProps = {
   compact?: boolean;
-  onConversationVisibilityChange?: (visible: boolean) => void;
+  onConversationVisibilityChange?: (visible: boolean, single: boolean) => void;
   saveDrafts?: SaveUpdateDrafts;
   labels: FrameLabels;
   teamName: string;
@@ -144,6 +144,7 @@ type FrameProps = {
   inboxPlaceholder?: { title: string; message: string };
   conversationFocus?: number;
   thread?: {
+    preferChannel?: boolean;
     id: string;
     title: string;
     subtitle?: string;
@@ -330,7 +331,7 @@ export function ChannelsFrame({
   const showingPanel = Boolean(sidePanel) && !sidePanelHidden;
   const contentPage = showingPanel
     ? "details"
-    : openThread
+    : openThread && !thread?.preferChannel
       ? "thread"
       : "conversation";
   const visiblePage = drawerOpen
@@ -454,7 +455,7 @@ export function ChannelsFrame({
   const inboxSplit = !showingPanel && Boolean(inboxPlaceholder);
   const paneMode = inboxSplit
     ? "thread"
-    : contentPage === "thread"
+    : openThread && !showingPanel
       ? "channelThread"
       : showingPanel && !standalonePanel
         ? "right"
@@ -463,7 +464,8 @@ export function ChannelsFrame({
   const geometry = panes.geometry;
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
-  const threadVisible = !compact || visiblePage === "thread";
+  const parked = Boolean(thread?.preferChannel && (compact || singleThread));
+  const threadVisible = !parked && (!compact || visiblePage === "thread");
   const showChannelProgress =
     refreshingChannel !== undefined && channel && !workspaceSection;
   const panelVisible =
@@ -490,10 +492,13 @@ export function ChannelsFrame({
     showThread,
   );
   useLayoutEffect(() => {
-    onConversationVisibilityChange?.(conversationVisible);
-  }, [conversationVisible, onConversationVisibilityChange]);
+    onConversationVisibilityChange?.(conversationVisible, singleThread);
+  }, [conversationVisible, singleThread, onConversationVisibilityChange]);
   const returnInThread =
-    Boolean(openThread) && (compact || singleThread) && !conversationBack;
+    Boolean(openThread) &&
+    !parked &&
+    (compact || singleThread) &&
+    !conversationBack;
   const adjustable =
     paneMode !== "closed" &&
     geometry &&
@@ -531,6 +536,7 @@ export function ChannelsFrame({
     singleThread,
     compact,
     returnInThread,
+    parked,
   });
   const unavailableThread = thread?.unavailable;
 
@@ -575,6 +581,7 @@ export function ChannelsFrame({
       singleThread,
       compact,
       returnInThread,
+      parked,
     };
     // The results heading owns focus when search replaces a collection or channel details.
     if (searchOpen) return;
@@ -650,6 +657,14 @@ export function ChannelsFrame({
     )
       threadOpener.current = lastConversationControl.current;
     if (
+      old.parked &&
+      !parked &&
+      openThread &&
+      openThread === old.openThread &&
+      (compact || singleThread)
+    )
+      threadHeading.current?.focus({ preventScroll: true });
+    else if (
       conversationFocus !== undefined &&
       conversationFocus !== old.conversationFocus
     )
@@ -707,6 +722,7 @@ export function ChannelsFrame({
     } else if (
       singleThread &&
       !old.singleThread &&
+      !parked &&
       openThread &&
       focused &&
       focused.getClientRects().length === 0 &&
@@ -741,6 +757,7 @@ export function ChannelsFrame({
     singleThread,
     compact,
     returnInThread,
+    parked,
   ]);
 
   // Keep the focused button mounted when it moves between Back and Close.
@@ -1121,7 +1138,11 @@ export function ChannelsFrame({
             </aside>
           )}
           {!showingPanel && thread && (
-            <aside className="channels-thread" aria-labelledby={threadId}>
+            <aside
+              className="channels-thread"
+              hidden={parked}
+              aria-labelledby={threadId}
+            >
               <header className="channels-pane-head channels-thread-head">
                 {(singleThread || leadingThreadBack) && threadClose}
                 <div className="thread-heading">
