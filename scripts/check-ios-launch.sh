@@ -62,13 +62,15 @@ check_device() (
     xcodebuild test-without-building -xctestrun "${runs[0]}" \
         -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
         -only-testing:LaunchTests/LaunchTests/testServerAddressAfterRelaunch \
+        -only-testing:LaunchTests/LaunchTests/testWebViewMultilineText \
         -only-testing:LaunchTests/LaunchTests/testSystemBrowser \
         -only-testing:LaunchTests/LaunchTests/testNativePassword \
         -resultBundlePath "$result"
     # xcodebuild may succeed with an empty selection. Require the selected test to run.
     xcrun xcresulttool get test-results summary --path "$result" | jq -e '
-        .result == "Passed" and .totalTestCount == 3 and .passedTests == 3 and .skippedTests == 0
+        .result == "Passed" and .totalTestCount == 4 and .passedTests == 4 and .skippedTests == 0
     ' >/dev/null || { echo "Missing or unsuccessful launch test on $type" >&2; exit 1; }
+    echo "Verified multiline text input in WKWebView on $type"
     echo "Verified server address before and after relaunch on $type"
     local data
     data=$(xcrun simctl get_app_container "$device" io.github.muxx.ummka.dev.keychain data)

@@ -37,15 +37,18 @@ if [[ $# == 2 ]]; then
             "xcresulttool get")
                 if [[ $scenario == empty ]]; then
                     echo '{"result":"Passed","totalTestCount":0,"passedTests":0,"skippedTests":0}'
+                elif [[ $scenario == missing-test ]]; then
+                    echo '{"result":"Passed","totalTestCount":3,"passedTests":3,"skippedTests":0}'
                 elif [[ $scenario == skipped ]]; then
                     echo '{"result":"Passed","totalTestCount":1,"passedTests":0,"skippedTests":1}'
                 else
-                    echo '{"result":"Passed","totalTestCount":3,"passedTests":3,"skippedTests":0}'
+                    echo '{"result":"Passed","totalTestCount":4,"passedTests":4,"skippedTests":0}'
                 fi ;;
             *) return 2 ;;
         esac
     }
     xcodebuild() {
+        [[ "$*" == *-only-testing:LaunchTests/LaunchTests/testWebViewMultilineText* ]] || return 1
         mkdir -p "$device/tmp"
         if [[ $scenario != browser-error ]]; then echo passed > "$device/tmp/session-browser"; fi
         if [[ $device == *iPad* && $scenario != wrong-family ]]; then
@@ -90,5 +93,6 @@ verify browser-error 1 "capture $phone" "delete $phone"
 verify password-error 1 "capture $phone" "delete $phone"
 verify wrong-family 1 "${phone_ok[@]}" "capture $pad" "delete $pad"
 verify empty 1 "capture $phone" "delete $phone"
+verify missing-test 1 "capture $phone" "delete $phone"
 verify skipped 1 "capture $phone" "delete $phone"
 verify failed 65 "${phone_ok[@]}" "capture $pad" "delete $pad"

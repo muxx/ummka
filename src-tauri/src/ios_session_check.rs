@@ -58,6 +58,24 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
     let Ok(stage) = std::env::var(STAGE) else {
         return;
     };
+    if stage == "keyboard" {
+        // Check multiline input in the installed WebView. External keyboard
+        // shortcuts require a device with an attached keyboard.
+        view.eval(
+            r#"(() => {
+                const field = document.createElement('textarea');
+                field.setAttribute('aria-label', 'Keyboard probe');
+                field.style.cssText = 'position:fixed;inset:20% 10% auto;width:80%;height:100px;z-index:2147483647;font-size:18px';
+                // Inspect line breaks in the DOM, before accessibility formats the value.
+                field.addEventListener('input', () => {
+                    field.setAttribute('aria-label', field.value === '1\n2' ? 'Two lines' : 'Keyboard probe');
+                });
+                document.body.append(field);
+            })()"#,
+        )
+        .unwrap();
+        return;
+    }
     if stage == "password-method" {
         // Read the same value as the channel header from the installed WebView.
         // The driver knows which simulator it created, independently of UIKit.

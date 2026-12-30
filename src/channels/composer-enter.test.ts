@@ -12,7 +12,7 @@ function decide(
   return composerEnter(new KeyboardEvent("keydown", { key: "Enter", ...key }), {
     message,
     caret: message.length,
-    mobile: false,
+    platform: "linux",
     preferences: ordinary,
     ...options,
   });
@@ -39,16 +39,16 @@ test("leaves an Enter used by the suggestion picker alone", () => {
     composerEnter(event, {
       message: "/he",
       caret: 3,
-      mobile: false,
+      platform: "linux",
       preferences: ordinary,
     }).kind,
   ).toBe("native");
 });
 
 test.each([{}, { ctrlKey: true }, { metaKey: true }])(
-  "leaves mobile and unknown account settings editable (%o)",
+  "leaves Android and missing desktop settings editable (%o)",
   (key) => {
-    expect(decide("a", key, { mobile: true }).kind).toBe("native");
+    expect(decide("a", key, { platform: "android" }).kind).toBe("native");
     expect(decide("a", key, { preferences: undefined }).kind).toBe("native");
   },
 );
@@ -122,4 +122,33 @@ test("closes an unfinished multiline fence for the send without trimming the dra
     kind: "submit",
     message: open + "\n```",
   });
+});
+
+test("iOS requires Command alone and respects marked text and channel switches", () => {
+  const ios = { platform: "ios" };
+  const send = { metaKey: true };
+  for (const key of [
+    {},
+    { ctrlKey: true },
+    { ...send, ctrlKey: true },
+    { ...send, shiftKey: true },
+    { ...send, altKey: true },
+    { ...send, keyCode: 229 },
+    { ...send, isComposing: true },
+  ]) {
+    expect(decide("a", key, ios).kind).toBe("native");
+  }
+  expect(
+    decide("a", send, { ...ios, millisecondsSinceChannelSwitch: 500 }).kind,
+  ).toBe("ignore");
+  const message = "```ts\nlet a = 1";
+  for (const preferences of [undefined, ordinary, shortcut]) {
+    expect(
+      decide(message, send, {
+        ...ios,
+        preferences,
+        millisecondsSinceChannelSwitch: 501,
+      }),
+    ).toEqual({ kind: "submit", message });
+  }
 });

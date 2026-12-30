@@ -37,7 +37,10 @@ import {
   team,
   userId,
 } from "./workspace-thread.test-utils.ts";
-import { ownPostRights } from "./workspace-thread-actions.test-utils.tsx";
+import {
+  invokeOwnAction,
+  ownPostRights,
+} from "./workspace-thread-actions.test-utils.tsx";
 
 test.skipIf(buildPlatform.targetPlatform !== "linux")(
   "Linux opens a recovered reply from Drafts and sends its stored revision without file selection",
@@ -1781,5 +1784,81 @@ test.runIf(buildPlatform.targetPlatform === "ios")(
     expect(screen.getByDisplayValue(channelDraft.message)).toBe(editor);
     fireEvent.click(screen.getByRole("button", back));
     await screen.findByRole("button", row);
+  },
+);
+
+test.skipIf(buildPlatform.targetPlatform !== "ios").each(["channel", "thread"])(
+  "iOS Command+Enter sends only the focused %s draft",
+  async (where) => {
+    const account = mount(true, true);
+    account.submitDraft.mockResolvedValue({
+      kind: "sending",
+      draft: { message: "", revision: "sent", clearedBySubmission: true },
+      completion: Promise.resolve({ kind: "confirmed" }),
+    });
+    const main = await generalComposer();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const reply = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    const [input, other] = where === "thread" ? [reply, main] : [main, reply];
+    fireEvent.change(other, { target: { value: "Other draft" } });
+    const user = userEvent.setup();
+    await user.click(input);
+    const send = { key: "Enter", metaKey: true };
+    await act(async () => {
+      fireEvent.keyDown(input, send);
+    });
+    expect(account.submitDraft).not.toHaveBeenCalled();
+    await user.type(input, "First{Enter}Second");
+    expect(input.value).toBe("First\nSecond");
+    const now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(now + 600);
+    try {
+      fireEvent.compositionStart(input);
+      fireEvent.keyDown(input, send);
+      fireEvent.compositionEnd(input);
+      fireEvent.keyDown(input, { ...send, repeat: true });
+      expect(account.submitDraft).not.toHaveBeenCalled();
+      expect(input.value).toBe("First\nSecond");
+      expect(fireEvent.keyDown(input, send)).toBe(false);
+      fireEvent.keyDown(input, { ...send, repeat: true });
+    } finally {
+      clock.mockRestore();
+    }
+    await waitFor(() => expect(input.value).toBe(""));
+    expect(account.submitDraft).toHaveBeenCalledTimes(1);
+    const location = account.submitDraft.mock.calls[0][0];
+    expect(location.channelId).toBe(general);
+    expect(location.rootId).toBe(where === "thread" ? root.id : undefined);
+    expect(other.value).toBe("Other draft");
+  },
+);
+
+test.skipIf(buildPlatform.targetPlatform !== "ios")(
+  "iOS Command+Enter saves the inline edit without sending the channel draft",
+  async () => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const main = await generalComposer();
+    fireEvent.change(main, { target: { value: "Unsent" } });
+    await invokeOwnAction(root.message, "Edit");
+    const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    fireEvent.change(edit, { target: { value: "Updated\ntext" } });
+    expect(fireEvent.keyDown(edit, { key: "Enter" })).toBe(true);
+    expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(edit, { key: "Enter", metaKey: true })).toBe(
+      false,
+    );
+    expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: root.id }),
+      "Updated\ntext",
+      expect.any(AbortSignal),
+    );
+    expect(account.submitDraft).not.toHaveBeenCalled();
+    expect(main.value).toBe("Unsent");
   },
 );
