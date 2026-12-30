@@ -202,3 +202,14 @@ export function fixtureClipboard() {
   });
   return writeText;
 }
+
+export function simulateBarCollapse() {
+  const fits = watchEditSizes();
+  return (collapsed: boolean) => {
+    const bar = document.querySelector<HTMLElement>(".channels-bar");
+    const notify = bar && fits.get(bar);
+    if (!bar || !notify) throw Error("Missing bar observer");
+    bar.style.display = collapsed ? "none" : "flex";
+    act(() => notify());
+  };
+}

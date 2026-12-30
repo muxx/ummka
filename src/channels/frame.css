@@ -744,17 +744,14 @@
 :root[data-ios-keyboard="composer"] .channels-frame {
   container: ios-typing / size;
 }
-.ios-typing-back {
-  display: none;
-}
 /* Reserve space for both bars, composer controls, one line of input
    and three lines of history. Larger text also increases the heading. */
 @container ios-typing (height < calc(200px + 7rem)) {
   .channels-bar {
     display: none;
   }
-  .ios-typing-back {
-    display: contents;
+  .channels-pane-head .global-back:disabled {
+    display: none;
   }
   .channels-frame
     .channels-panes

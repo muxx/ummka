@@ -287,6 +287,20 @@ export function ChannelsFrame({
   const statusDescription = useId();
   const profileDescription = accountDescription ?? labels.account;
   const root = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLElement>(null);
+  const [collapsedBar, setCollapsedBar] = useState(false);
+  useLayoutEffect(() => {
+    const node = bar.current;
+    if (targetPlatform !== "ios" || !node) return;
+    // Follow the CSS container query. Keep a single Back command, including
+    // its source, disabled state and retry action, in the visible heading.
+    const measure = () =>
+      setCollapsedBar(getComputedStyle(node).display === "none");
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const documentRoot = root.current?.ownerDocument.documentElement;
     documentRoot?.setAttribute("data-channels-workspace", "");
@@ -771,7 +785,8 @@ export function ChannelsFrame({
   ]);
 
   // Keep the focused button mounted when it moves between Back and Close.
-  const leadingThreadBack = compact && readingInThread;
+  const leadingThreadBack =
+    (compact || (collapsedBar && singleThread && !parked)) && readingInThread;
   const threadClose = leadingThreadBack
     ? globalBack
     : thread && (
@@ -819,6 +834,7 @@ export function ChannelsFrame({
       )}
       <header
         {...workspaceLock}
+        ref={bar}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
@@ -871,7 +887,7 @@ export function ChannelsFrame({
               height="24"
             />
           )}
-          {!compact && globalBack}
+          {!compact && !collapsedBar && globalBack}
         </div>
         {searchTrigger}
         <div className="channels-bar-tools">
@@ -1051,10 +1067,9 @@ export function ChannelsFrame({
                 data-directory={directoryOpen ? "" : undefined}
                 data-inbox={inboxPlaceholder ? "" : undefined}
               >
-                {compact && visiblePage === "conversation" && globalBack}
-                {!compact && targetPlatform === "ios" && conversationBack && (
-                  <span className="ios-typing-back">{globalBack}</span>
-                )}
+                {(compact
+                  ? visiblePage === "conversation"
+                  : collapsedBar && conversationVisible) && globalBack}
                 {!replaceList && (
                   <button
                     type="button"

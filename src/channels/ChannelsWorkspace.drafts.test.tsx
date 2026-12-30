@@ -26,6 +26,7 @@ import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { workspaceServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import type { OpenEventTarget } from "./use-account-post-observer.ts";
+import { simulateBarCollapse } from "./workspace-dom.test-utils.ts";
 import {
   design,
   foreign,
@@ -1739,6 +1740,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
 test.skipIf(buildPlatform.targetPlatform !== "ios").each([375, 750, 1180])(
   "iOS keeps Back to drafts in the conversation heading at %ipx",
   async (size) => {
+    const collapse = simulateBarCollapse();
     vi.stubGlobal("__UMMKA_IPAD__", size !== 750);
     const width = vi
       .spyOn(HTMLElement.prototype, "clientWidth", "get")
@@ -1774,7 +1776,7 @@ test.skipIf(buildPlatform.targetPlatform !== "ios").each([375, 750, 1180])(
     const back = { name: "Back to drafts" };
     const editor = await screen.findByDisplayValue(channelDraft.message);
     if (size > 740) {
-      // CSS switches between the top bar and the heading in low windows.
+      collapse(true);
       const pane = editor.closest<HTMLElement>(".channels-conversation");
       if (!pane) throw Error("Missing draft conversation");
       const button = await within(pane).findByRole("button", back);
