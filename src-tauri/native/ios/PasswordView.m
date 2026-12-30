@@ -284,6 +284,8 @@ bool UmmkaPasswordKeyboardCheck(void) {
 #if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
     if (self.confirming && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-switch"]) {
         band.size.height = MIN(band.size.height, 240);
+    } else if (!self.refusal.hidden) {
+        band.size.height = MIN(band.size.height, 120);
     }
 #endif
     self.scroll.frame = band;
@@ -338,9 +340,9 @@ bool UmmkaPasswordKeyboardCheck(void) {
         if (!problem.hidden) {
             CGRect error = [problem convertRect:problem.bounds toView:self.scroll];
             CGRect both = CGRectUnion(rect, error);
-            // Keep the retry controls and as much of the following explanation
-            // as fits. A credential refusal can instead precede both fields.
-            rect = self.confirming || both.size.height <= height ? both : error;
+            // A refusal above the login can be far from the password.
+            // Keep the field in reach even when the explanation cannot fit.
+            if (both.size.height <= height || CGRectGetMinY(error) >= CGRectGetMinY(rect)) rect = both;
             rect.size.height = MIN(rect.size.height, height);
         }
         CGFloat bottom = CGRectGetMaxY([self.submit convertRect:self.submit.bounds toView:self.scroll]);

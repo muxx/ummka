@@ -194,7 +194,11 @@
     XCUIElement *refusal = app.staticTexts[@"Проверьте логин и пароль."];
     XCTAssertTrue([refusal waitForExistenceWithTimeout:10]);
     XCTAssertLessThanOrEqual(CGRectGetMaxY(refusal.frame), CGRectGetMinY(login.frame));
-    XCTAssertTrue(secret.exists);
+    XCTAssertTrue(secret.hittable);
+    CGFloat passwordTop = CGRectGetMinY(app.buttons[@"Назад"].frame) + 48;
+    XCTAssertGreaterThanOrEqual(CGRectGetMinY(secret.frame), passwordTop - 1);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(secret.frame), passwordTop + 121);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(secret.frame), CGRectGetMinY(keyboard.frame));
     XCTAssertFalse(submit.enabled);
     XCTAssertEqualObjects(login.value, @" boris");
     [secret typeText:@" valid "];
@@ -232,9 +236,11 @@
     [self expectPasswordResult];
     XCTAssertEqual(notify_post("app.ummka.check.switch"), NOTIFY_STATUS_OK);
     XCTAssertTrue([code waitForNonExistenceWithTimeout:10]);
-    XCTAssertTrue([app.staticTexts[@"https://other.example.test"] waitForExistenceWithTimeout:10]);
-    XCTAssertTrue(login.exists && secret.exists);
-    XCTAssertFalse([login.value length]);
+    XCTAssertEqual(notify_post("app.ummka.check.reopen"), NOTIFY_STATUS_OK);
+    XCUIElement *otherLogin = app.textFields[@"Почта"];
+    XCTAssertTrue([otherLogin waitForExistenceWithTimeout:15], @"%@", app.debugDescription);
+    XCTAssertTrue(secret.exists);
+    XCTAssertFalse([otherLogin.value length]);
     XCTAssertFalse([secret.value length]);
     XCTAssertFalse(submit.enabled);
     [app.buttons[@"Назад"] tap];

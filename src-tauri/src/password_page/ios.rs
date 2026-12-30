@@ -407,6 +407,8 @@ pub(crate) async fn check<R: Runtime>(
     if stage == "password-switch" {
         let signal =
             crate::ios_session_check::BrowserSignal::new(c"app.ummka.check.switch").unwrap();
+        let reopen =
+            crate::ios_session_check::BrowserSignal::new(c"app.ummka.check.reopen").unwrap();
         let other = "https://other.example.test";
         let change = async {
             signal.wait().await.unwrap();
@@ -427,9 +429,17 @@ pub(crate) async fn check<R: Runtime>(
         );
         // Enter through the command that checks the selected installation and
         // creates its own client. The simulator rejects any inherited request.
+        // The dismissal runs on the main queue. Wait until XCTest observes it
+        // before presenting the new installation's password method.
+        reopen.wait().await.unwrap();
         let result = super::present_password_sign_in(
             app.get_webview_window("main").unwrap().as_ref().clone(),
-            options(other),
+            Presentation {
+                site_name: "Юг".into(),
+                login_label: "Почта".into(),
+                password_identifiers: vec![LoginIdentifier::Email],
+                ..options(other)
+            },
             tauri::ipc::Channel::new(|_| Ok(())),
         )
         .await?;
