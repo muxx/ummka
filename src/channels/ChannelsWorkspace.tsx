@@ -2679,10 +2679,10 @@ export function ChannelsWorkspace({
     !inbox.visible;
   if (preferredChannel && !channelFirst) preferChannel(undefined);
   const parked = channelFirst && (compact || singleThread);
-  // A permalink positions the pane at a reply. In a collapsed channel
-  // only the root is available to bring the same pane back.
+  // The pane can target a reply. Its root reveals the same hidden pane
+  // even when the channel also shows individual replies.
   const channelThreadPostId =
-    targetPlatform === "ios" && settings?.collapsedThreads
+    parked || (targetPlatform === "ios" && settings?.collapsedThreads)
       ? activeThread?.rootId || activeThread?.id
       : activeThread?.id;
   useLayoutEffect(() => {

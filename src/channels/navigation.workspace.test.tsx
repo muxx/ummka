@@ -1663,24 +1663,37 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
   },
 );
 
-test.skipIf(targetPlatform !== "ios")(
-  "narrowing a linked reply keeps its editor when the root reveals it",
-  async () => {
+test.skipIf(targetPlatform !== "ios").each(["permalink", "flat history"])(
+  "narrowing a reply from %s keeps its editor when the root reveals it",
+  async (source) => {
     const resize = resizeWorkspace(1194, ".workspace-window, .channels-frame");
-    fixture({ collapsed: true });
-    vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
-    vi.mocked(getCurrentAccountId).mockResolvedValue(user);
-    const original = await screen.findByRole("textbox", {
-      name: "Message #Home…",
-    });
-    fireEvent.keyDown(original, findChannelShortcut);
-    const picker = within(
-      await screen.findByRole("dialog", { name: "Find a channel" }),
-    );
-    fireEvent.change(picker.getByRole("combobox"), {
-      target: { value: `https://example.test/_redirect/pl/${reply.id}` },
-    });
-    fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
+    const { account } = fixture({ collapsed: source === "permalink" });
+    if (source === "flat history") {
+      account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+        posts: channelId === root.channelId ? [reply, root] : [],
+        older: { kind: "end" },
+        newer: { kind: "end" },
+        firstInaccessiblePostTime: 0,
+      }));
+      fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+      const row = (await screen.findByText(reply.message)).closest("article");
+      if (!row) throw Error("Missing reply");
+      fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+    } else {
+      vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
+      vi.mocked(getCurrentAccountId).mockResolvedValue(user);
+      const original = await screen.findByRole("textbox", {
+        name: "Message #Home…",
+      });
+      fireEvent.keyDown(original, findChannelShortcut);
+      const picker = within(
+        await screen.findByRole("dialog", { name: "Find a channel" }),
+      );
+      fireEvent.change(picker.getByRole("combobox"), {
+        target: { value: `https://example.test/_redirect/pl/${reply.id}` },
+      });
+      fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
+    }
     const thread = await screen.findByRole("complementary", { name: "Thread" });
     await within(thread).findByText(reply.message);
     const editor = await within(thread).findByRole<HTMLTextAreaElement>(
