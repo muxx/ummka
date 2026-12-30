@@ -2,6 +2,11 @@ use crate::registry::{InstallationRegistry, InstallationSelection, RegistryError
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Runtime};
 
+// Every iOS selection write and final password activation has one order.
+// Neither the browser nor an outstanding HTTP request holds this lock.
+#[cfg(target_os = "ios")]
+pub(crate) static SELECTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 const FILE_NAME: &str = "installations.sqlite";
 
 fn data_directory<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, RegistryError> {
@@ -18,10 +23,25 @@ where
     R: Runtime,
     T: Send + 'static,
 {
+    #[cfg(target_os = "ios")]
+    let guard = SELECTION.lock().await;
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "ios")]
+        let _guard = guard;
         let dir = data_directory(&app)?;
         std::fs::create_dir_all(&dir).map_err(|_| RegistryError::Storage)?;
         let registry = InstallationRegistry::open(&dir.join(FILE_NAME))?;
+        #[cfg(target_os = "ios")]
+        {
+            let before = registry.selected()?;
+            let result = operation(&registry)?;
+            // Invalidate even if a later command selects the original server again.
+            if registry.selected().as_ref() != Ok(&before) {
+                crate::password_page::owner_closed();
+            }
+            Ok(result)
+        }
+        #[cfg(not(target_os = "ios"))]
         operation(&registry)
     })
     .await

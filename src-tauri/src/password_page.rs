@@ -4,13 +4,33 @@ use crate::{
     registry_ipc::read_installation_selection,
     sessions::AccountSessions,
 };
+#[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tauri::{Manager, Runtime, Webview};
+#[cfg(target_os = "linux")]
 use tokio::sync::oneshot;
 
+#[cfg(target_os = "linux")]
 mod view;
+
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+pub(crate) use ios::check as check_ios;
+
+#[cfg(target_os = "ios")]
+pub(super) fn current(id: uuid::Uuid) -> bool {
+    PAGES.waiting() == Some(id)
+}
+
+#[cfg(target_os = "ios")]
+pub(super) fn owner_closed() {
+    if let Some(id) = PAGES.waiting() {
+        dismiss_password_sign_in(id);
+    }
+}
 
 static PAGES: crate::system_presentation::Presentations<()> =
     crate::system_presentation::Presentations::new();
@@ -47,17 +67,29 @@ enum LoginIdentifier {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Presentation {
     server_url: String,
+    #[cfg(target_os = "linux")]
     initial_login: Option<String>,
+    #[cfg(target_os = "linux")]
     initial_message: Option<String>,
     site_name: String,
     login_label: String,
     appearance: Appearance,
+    #[cfg(target_os = "linux")]
     high_contrast: bool,
     keyboard_navigation: bool,
     password_identifiers: Vec<LoginIdentifier>,
     language: Language,
 }
 
+#[cfg(target_os = "ios")]
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(super) enum Outcome {
+    Back,
+    SignedIn { user_id: String },
+}
+
+#[cfg(target_os = "linux")]
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(super) enum Outcome<T = crate::authentication::history_reset::Prompt> {
@@ -89,7 +121,10 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
     presentation: Presentation,
     on_started: tauri::ipc::Channel<String>,
 ) -> Result<PresentationResult, OpenError> {
+    #[cfg(target_os = "linux")]
     let reset_owner = crate::authentication::history_reset::ResetOwner::begin(&webview);
+    #[cfg(target_os = "ios")]
+    let selection_guard = crate::registry_ipc::SELECTION.lock().await;
     let selection = read_installation_selection(webview.app_handle().clone())
         .await
         .map_err(|_| OpenError::Registry)?;
@@ -98,82 +133,97 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
     }
     let client =
         NativeAuthentication::new(&presentation.server_url).map_err(|_| OpenError::Unavailable)?;
+    let window = webview
+        .get_webview_window(webview.label())
+        .ok_or(OpenError::Unavailable)?;
+    let (id, dismissed) = PAGES.reserve().map_err(|_| OpenError::Busy)?;
+    let owner = Reservation(id);
+    #[cfg(target_os = "ios")]
+    let client = {
+        drop(selection_guard);
+        client.for_password_page(id)
+    };
     let form = Arc::new(PasswordForm::new(
         client,
         webview.state::<AccountSessions>().inner().clone(),
     ));
-    let window = webview
-        .get_webview_window(webview.label())
-        .ok_or(OpenError::Unavailable)?;
-    let (id, mut dismissed) = PAGES.reserve().map_err(|_| OpenError::Busy)?;
-    let owner = Reservation(id);
+
     on_started
         .send(id.to_string())
         .map_err(|_| OpenError::Unavailable)?;
-    let (send, receive) = oneshot::channel();
-    webview
-        .run_on_main_thread(move || {
-            gtk::glib::MainContext::default().spawn_local(async move {
-                let result = async {
-                    let container = window.default_vbox().map_err(|_| OpenError::Unavailable)?;
-                    if dismissed.try_recv().is_ok() {
-                        return Ok(PresentationResult {
-                            outcome: Outcome::Cancelled,
-                            keyboard_navigation: presentation.keyboard_navigation,
+    #[cfg(target_os = "ios")]
+    {
+        ios::run(window, owner, presentation, form, dismissed).await
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut dismissed = dismissed;
+        let (send, receive) = oneshot::channel();
+        webview
+            .run_on_main_thread(move || {
+                gtk::glib::MainContext::default().spawn_local(async move {
+                    let result = async {
+                        let container =
+                            window.default_vbox().map_err(|_| OpenError::Unavailable)?;
+                        if dismissed.try_recv().is_ok() {
+                            return Ok(PresentationResult {
+                                outcome: Outcome::Cancelled,
+                                keyboard_navigation: presentation.keyboard_navigation,
+                            });
+                        }
+                        let previous: Vec<_> = container
+                            .children()
+                            .into_iter()
+                            .filter(|w| w.is_visible())
+                            .collect();
+                        let page = view::Page::new(
+                            presentation,
+                            form,
+                            &window.gtk_window().map_err(|_| OpenError::Unavailable)?,
+                        )?;
+                        container.pack_start(&page.root, true, true, 0);
+                        for child in &previous {
+                            child.hide();
+                        }
+                        let outcome = tokio::select! {
+                            biased;
+                            _ = &mut dismissed => Ok(Outcome::Cancelled),
+                            value = page.present() => value,
+                        };
+                        let keyboard_navigation =
+                            page.root.style_context().has_class("keyboard-navigation");
+                        container.remove(&page.root);
+                        for child in previous {
+                            child.show();
+                        }
+                        let _ = window.with_webview(|web| {
+                            web.inner().grab_focus();
                         });
-                    }
-                    let previous: Vec<_> = container
-                        .children()
-                        .into_iter()
-                        .filter(|w| w.is_visible())
-                        .collect();
-                    let page = view::Page::new(
-                        presentation,
-                        form,
-                        &window.gtk_window().map_err(|_| OpenError::Unavailable)?,
-                    )?;
-                    container.pack_start(&page.root, true, true, 0);
-                    for child in &previous {
-                        child.hide();
-                    }
-                    let outcome = tokio::select! {
-                        biased;
-                        _ = &mut dismissed => Ok(Outcome::Cancelled),
-                        value = page.present() => value,
-                    };
-                    let keyboard_navigation =
-                        page.root.style_context().has_class("keyboard-navigation");
-                    container.remove(&page.root);
-                    for child in previous {
-                        child.show();
-                    }
-                    let _ = window.with_webview(|web| {
-                        web.inner().grab_focus();
-                    });
-                    outcome.and_then(|outcome| {
-                        Ok(PresentationResult {
-                            outcome: match outcome {
-                                Outcome::SignedIn { user_id } => Outcome::SignedIn { user_id },
-                                Outcome::Cancelled => Outcome::Cancelled,
-                                Outcome::Back => Outcome::Back,
-                                Outcome::ResetRequired { prompt, login } => {
-                                    Outcome::ResetRequired {
-                                        prompt: reset_owner
-                                            .present(prompt)
-                                            .ok_or(OpenError::Unavailable)?,
-                                        login,
+                        outcome.and_then(|outcome| {
+                            Ok(PresentationResult {
+                                outcome: match outcome {
+                                    Outcome::SignedIn { user_id } => Outcome::SignedIn { user_id },
+                                    Outcome::Cancelled => Outcome::Cancelled,
+                                    Outcome::Back => Outcome::Back,
+                                    Outcome::ResetRequired { prompt, login } => {
+                                        Outcome::ResetRequired {
+                                            prompt: reset_owner
+                                                .present(prompt)
+                                                .ok_or(OpenError::Unavailable)?,
+                                            login,
+                                        }
                                     }
-                                }
-                            },
-                            keyboard_navigation,
+                                },
+                                keyboard_navigation,
+                            })
                         })
-                    })
-                }
-                .await;
-                drop(owner);
-                let _ = send.send(result);
-            });
-        })
-        .map_err(|_| OpenError::Unavailable)?;
-    receive.await.map_err(|_| OpenError::Unavailable)?
+                    }
+                    .await;
+                    drop(owner);
+                    let _ = send.send(result);
+                });
+            })
+            .map_err(|_| OpenError::Unavailable)?;
+        receive.await.map_err(|_| OpenError::Unavailable)?
+    }
 }

@@ -145,6 +145,10 @@ impl NativeHttp {
         if request.url().scheme() == "http" {
             android::check_cleartext(request.url().host_str().ok_or(TransportError::Network)?)?;
         }
+        #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+        if std::env::var("UMMKA_IOS_SESSION_CHECK").as_deref() == Ok("password-method") {
+            return crate::ios_session_check::profile(&request);
+        }
         let response = self
             .rest
             .execute(request)

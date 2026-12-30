@@ -30,13 +30,17 @@ if [[ $# == 2 ]]; then
             "simctl terminate") echo "stop $3" >> events ;;
             "simctl io") echo "capture $3" >> events ;;
             "simctl delete") echo "delete $3" >> events ;;
+            "xcresulttool export")
+                mkdir -p "$7"
+                echo '[{"attachments":[{"suggestedHumanReadableName":"PasswordEntry_1.png","exportedFileName":"id.png"},{"suggestedHumanReadableName":"DarkPassword_1.png","exportedFileName":"dark.png"}]}]' > "$7/manifest.json"
+                touch "$7/id.png" "$7/dark.png" ;;
             "xcresulttool get")
                 if [[ $scenario == empty ]]; then
                     echo '{"result":"Passed","totalTestCount":0,"passedTests":0,"skippedTests":0}'
                 elif [[ $scenario == skipped ]]; then
                     echo '{"result":"Passed","totalTestCount":1,"passedTests":0,"skippedTests":1}'
                 else
-                    echo '{"result":"Passed","totalTestCount":2,"passedTests":2,"skippedTests":0}'
+                    echo '{"result":"Passed","totalTestCount":3,"passedTests":3,"skippedTests":0}'
                 fi ;;
             *) return 2 ;;
         esac
@@ -44,6 +48,10 @@ if [[ $# == 2 ]]; then
     xcodebuild() {
         mkdir -p "$device/tmp"
         if [[ $scenario != browser-error ]]; then echo passed > "$device/tmp/session-browser"; fi
+        if [[ $scenario != password-error ]]; then
+            echo passed > "$device/tmp/session-password"
+            echo passed > "$device/tmp/session-password-login"
+        fi
         if [[ $scenario == failed && "$*" == *iPad* ]]; then return 65; fi
     }
     # shellcheck source=scripts/check-ios-launch.sh
@@ -73,6 +81,7 @@ pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "cleanup $pad" "stop 
 verify passed 0 "${phone_ok[@]}" "${pad_ok[@]}"
 verify denied 1 "save $phone" "stop $phone" "restore $phone" "capture $phone" "delete $phone"
 verify browser-error 1 "capture $phone" "delete $phone"
+verify password-error 1 "capture $phone" "delete $phone"
 verify empty 1 "capture $phone" "delete $phone"
 verify skipped 1 "capture $phone" "delete $phone"
 verify failed 65 "${phone_ok[@]}" "capture $pad" "delete $pad"

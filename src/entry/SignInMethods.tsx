@@ -748,12 +748,13 @@ export function SignInMethods({
             >
               {profile.passwordIdentifiers.length > 0 && (
                 <li>
-                  {targetPlatform === "linux" ? (
+                  {targetPlatform === "linux" || systemSheet ? (
                     <button
                       className="entry-link-provider"
                       type="button"
                       ref={passwordButton}
                       data-provider="password"
+                      disabled={sheetBusy}
                       aria-label={loginLabel}
                       aria-describedby={`${providerDescription}password`}
                       onClick={() => void start("password")}

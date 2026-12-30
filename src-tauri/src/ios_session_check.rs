@@ -2,6 +2,26 @@
 use tauri::{Manager, Runtime, Webview};
 const STAGE: &str = "UMMKA_IOS_SESSION_CHECK";
 
+// Only the two public installation requests from the methods-screen test.
+pub(crate) fn profile(
+    request: &reqwest::Request,
+) -> Result<reqwest::Response, crate::native_http::TransportError> {
+    let body = match request.url().as_str() {
+        "https://methods.example.test/api/v4/config/client?format=old" => {
+            r#"{"Version":"12.1.0","SiteName":"Winter","EnableSignInWithEmail":"true","EnableSignUpWithGitLab":"true"}"#
+        }
+        "https://methods.example.test/api/v4/license/client?format=old" => {
+            r#"{"IsLicensed":"false"}"#
+        }
+        _ => return Err(crate::native_http::TransportError::Network),
+    };
+    Ok(tauri::http::Response::builder()
+        .header("Content-Type", "application/json")
+        .body(body)
+        .unwrap()
+        .into())
+}
+
 fn report(stage: &str, passed: bool) {
     let directory = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp");
     let target = directory.join(format!("session-{stage}"));
@@ -23,14 +43,29 @@ pub(crate) fn storage() {
     }
 }
 
-pub(crate) fn browser<R: Runtime>(view: &Webview<R>) {
-    if std::env::var(STAGE).as_deref() != Ok("browser") {
+pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
+    let Ok(stage) = std::env::var(STAGE) else {
+        return;
+    };
+    if !matches!(stage.as_str(), "browser" | "password" | "password-login") {
         return;
     }
     let window = view.get_webview_window("main").unwrap();
     tauri::async_runtime::spawn(async move {
-        let result = crate::authentication::system_browser::check_ios(window).await;
-        report("browser", result.is_ok());
+        let passed = if stage != "browser" {
+            crate::password_page::check_ios(window, stage == "password-login")
+                .await
+                .is_ok()
+        } else {
+            crate::authentication::system_browser::check_ios(window)
+                .await
+                .is_ok()
+        };
+        report(&stage, passed);
+        // A dismissed form alone does not mean that the draft was saved.
+        if stage != "browser" {
+            unsafe { notify_post(c"app.ummka.check.password-finished".as_ptr()) };
+        }
     });
 }
 
@@ -40,6 +75,7 @@ use std::ffi::{CStr, c_char};
 // Darwin notify.h. The system alert covers the app, so XCTest cannot tap
 // anything in the app to acknowledge that it has observed the prompt.
 unsafe extern "C" {
+    fn notify_post(name: *const c_char) -> u32;
     fn notify_register_check(name: *const c_char, token: *mut i32) -> u32;
     fn notify_check(token: i32, changed: *mut i32) -> u32;
     fn notify_cancel(token: i32) -> u32;

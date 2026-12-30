@@ -88,11 +88,19 @@ static ROUTES: LazyLock<[Route<'static>; 2]> = LazyLock::new(|| {
 pub struct NativeAuthentication {
     base: String,
     http: NativeHttp,
+    #[cfg(target_os = "ios")]
+    password_owner: Option<uuid::Uuid>,
     #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
-    fixture: Option<fn(Request) -> Response>,
+    pub(crate) fixture: Option<std::sync::Arc<dyn Fn(Request) -> Response + Send + Sync>>,
 }
 
 impl NativeAuthentication {
+    #[cfg(target_os = "ios")]
+    pub(crate) fn for_password_page(mut self, id: uuid::Uuid) -> Self {
+        self.password_owner = Some(id);
+        self
+    }
+
     pub fn new(base: &str) -> Result<Self, TransportError> {
         Self::with_client(base, NativeHttp::new)
     }
@@ -105,6 +113,8 @@ impl NativeAuthentication {
         Ok(Self {
             base: base.into(),
             http: client()?,
+            #[cfg(target_os = "ios")]
+            password_owner: None,
             #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
             fixture: None,
         })
@@ -239,8 +249,10 @@ impl NativeAuthentication {
         sensitive: impl Fn(&[u8]) -> bool,
     ) -> Result<Response, AuthError> {
         #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
-        let mut response = if let Some(send) = self.fixture {
-            send(request)
+        let mut response = if let Some(send) = self.fixture.clone() {
+            tauri::async_runtime::spawn_blocking(move || send(request))
+                .await
+                .unwrap()
         } else {
             self.http.send(request).await?
         };

@@ -25,7 +25,7 @@ mod ipc_test;
 mod mobile_push;
 pub mod models;
 mod native_http;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "ios"))]
 mod password_page;
 mod pdf;
 mod post_reminder_target;
@@ -394,9 +394,9 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::send_rest_request,
             rest_ipc::read_rest_body,
             rest_ipc::cancel_rest_request,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "ios"))]
             password_page::present_password_sign_in,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "ios"))]
             password_page::dismiss_password_sign_in,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             authentication::history_reset::resolve_history_reset,
@@ -475,6 +475,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 use tauri::Manager;
                 authentication::system_browser::owner_closed(window.app_handle());
+                #[cfg(target_os = "ios")]
+                password_page::owner_closed();
                 #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
                 device_document::picker::owner_closed(window.app_handle());
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -487,6 +489,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                 if webview.label() == "main" {
                     use tauri::Manager;
                     authentication::system_browser::owner_closed(webview.app_handle());
+                    #[cfg(target_os = "ios")]
+                    password_page::owner_closed();
                     #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
                     device_document::picker::owner_closed(webview.app_handle());
                     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -495,7 +499,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             }
             #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
             if load.event() == tauri::webview::PageLoadEvent::Finished && webview.label() == "main" {
-                ios_session_check::browser(webview);
+                ios_session_check::present(webview);
             }
             #[cfg(feature = "webview-check")]
             if load.event() == tauri::webview::PageLoadEvent::Finished {
