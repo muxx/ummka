@@ -162,7 +162,6 @@ import {
   withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
-import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import {
   OwnPublishedPost,
@@ -1525,18 +1524,6 @@ export function ThreadContent({
   const own = useContext(OwnPublishedPost);
   const menu = useContext(PostActionScope);
   const paneVisible = useContext(PaneVisible);
-  // Publish a slow gap through ThreadFeed so it captures the current anchor
-  // before the progress row changes the height above the linked reply.
-  const checkingLink =
-    !!state.earlier &&
-    !!post.rootId &&
-    online &&
-    mayOpen &&
-    initialReplyRead(state.up) &&
-    !reader.hasLocalEdge("up");
-  const showLinkProgress = useDelayedVisibility(
-    paneVisible && checkingLink ? state.up : false,
-  );
   const reactions = useContext(PublishedReactions);
   const readerOpener = useContext(PublishedReaderWindow)?.opener;
   const formOrigin = own?.form?.kind === "edit" ? undefined : own?.form?.origin;
@@ -1916,7 +1903,6 @@ export function ThreadContent({
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
-      linkProgress={checkingLink ? showLinkProgress : undefined}
       gap={
         !!state.earlier ||
         !!afterStart ||
@@ -2383,7 +2369,6 @@ function initialReplyRead(edge: WindowState[Direction]) {
 }
 
 function ThreadEdge({
-  linkProgress,
   reader,
   direction,
   edge,
@@ -2393,7 +2378,6 @@ function ThreadEdge({
   gap = false,
   hold = false,
 }: {
-  linkProgress?: boolean;
   hold?: boolean;
   reader: Reader;
   direction: Direction;
@@ -2424,7 +2408,7 @@ function ThreadEdge({
   }, [canPageRemote, pendingTail, reader]);
   // The initial intersection may have joined the opening check. Observe
   // again when it fails, so a still-visible local page can resume.
-  const { refreshFailure, checkingLocal } = reader.getSnapshot();
+  const { refreshFailure, checkingLocal, earlier } = reader.getSnapshot();
   const localFailure =
     local && refreshFailure?.direction === direction
       ? refreshFailure
@@ -2495,25 +2479,16 @@ function ThreadEdge({
   // An initial read around an available post can have two requests.
   // Only an actual gap needs an inline progress indicator.
   if (!gap && initialReplyRead(edge)) return null;
-  if (linkProgress !== undefined)
-    return (
-      <PageEdge
-        surface="history"
-        data-thread-edge={direction}
-        className={linkProgress ? undefined : "page-edge--quiet"}
-        description={linkProgress ? text.gap : ""}
-        loading
-        progress={
-          linkProgress ? workspaceCopy[locale].loadingHistory : undefined
-        }
-      />
-    );
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move
   // to the adjacent reply or back to the retry button.
   if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const loading = edge.status === "loading" && (!local || !!edge.retrying);
+  // Show the real boundary immediately. The automatic check already owns
+  // this page, so there is no action to offer before it settles.
+  const checkingLink =
+    gap && direction === "up" && initialReplyRead(edge) && !!earlier && !local;
   const description = failed
     ? historyPageError(
         locale,
@@ -2540,6 +2515,7 @@ function ThreadEdge({
         (gap && local) ||
         ((gap || (manual && !local)) &&
           canPageRemote &&
+          !checkingLink &&
           (edge.status === "ready" || loading))
           ? {
               label: text.more,

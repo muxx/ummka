@@ -594,6 +594,13 @@ async function renderPair(
     )
       throw Error("Missing saved notification context");
     const announcement = gap()?.querySelector('[role="status"]');
+    if (
+      target &&
+      (!announcement?.textContent ||
+        announcement.getBoundingClientRect().height <= 1 ||
+        gap()?.querySelector("button"))
+    )
+      throw Error("Missing notification gap or unexpected paging action");
     (first === "up" ? gateUp : gateDown).release();
     if (native)
       await waitFor(

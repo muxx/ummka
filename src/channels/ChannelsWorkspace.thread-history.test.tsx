@@ -3010,11 +3010,13 @@ test.each(["up", "down"] as const)(
     const gap = () => feed.querySelector('[data-thread-edge="up"]');
     const marker = gap();
     if (!marker) throw Error("Missing history gap");
-    // The local context and link remain visible during a fast join.
+    // The local context and link remain separate until history joins.
+    expect(marker.querySelector("button")).toBeNull();
     expect(feed.querySelector(".reading-pane-loading")).toBeNull();
     expect(within(feed).queryByText("Loading messages…")).toBeNull();
-    expect(within(feed).getByRole("status").textContent).toBe("");
-    expect(marker.querySelector("button")).toBeNull();
+    expect(within(marker as HTMLElement).getByRole("status").textContent).toBe(
+      "Replies between these messages haven’t been loaded.",
+    );
     expect(feed.querySelectorAll(".timeline-day")).toHaveLength(1);
     expect(
       earlier().compareDocumentPosition(marker) &
@@ -3065,7 +3067,12 @@ test("an earlier fragment with its own local continuation preserves the root and
   });
   expect(start.querySelector("button")).toBeTruthy();
   const gap = within(feed).getByText("Earlier replies haven’t been loaded.");
-  expect(within(feed).getByRole("status").textContent).toBe("");
+  expect(
+    within(feed)
+      .getAllByRole("status")
+      .map((node) => node.textContent)
+      .filter(Boolean),
+  ).toEqual(["Replies between these messages haven’t been loaded."]);
   expect(
     gap.compareDocumentPosition(within(feed).getByText("Earlier reply")) &
       Node.DOCUMENT_POSITION_FOLLOWING,
