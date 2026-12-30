@@ -99,12 +99,6 @@ test.each(jumpPaths)(longThreadTitle, async (path) => {
   }
   button.focus();
   fireEvent.click(button);
-  if (path === "empty destination") {
-    await pane.findByText("No replies yet.");
-    expect(button.isConnected).toBe(false);
-    expect(document.activeElement).toBe(feed);
-    return;
-  }
   const composer = pane.getByRole("textbox", {
     name: "Reply in thread…",
   });
@@ -119,6 +113,12 @@ test.each(jumpPaths)(longThreadTitle, async (path) => {
   expect(request.fromCreateAt).toBeUndefined();
   expect(sentAt).toHaveLength(0);
   await act(async () => release());
+  if (path === "empty destination") {
+    await pane.findByText("No replies yet.");
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement).toBe(feed);
+    return;
+  }
   await pane.findByText(last.message);
   expect(
     account.readThreadWindow.mock.calls.filter(

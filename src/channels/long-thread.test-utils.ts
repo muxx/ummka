@@ -398,7 +398,8 @@ function threadHistory(account: Account, path: Path) {
         failOnce = false;
         throw Error("Verification failed");
       }
-      if (page.includes(last)) await terminal;
+      if (page.includes(last) || (newest && path === "empty destination"))
+        await terminal;
       saved = true;
       return {
         kind: "page",
