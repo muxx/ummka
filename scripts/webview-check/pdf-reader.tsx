@@ -132,7 +132,7 @@ function markedPageTwo(
 
 export async function checkVisiblePdfReader(
   signed: Connection,
-  mode: "scroll" | "static" | "double-density",
+  mode: "scroll" | "static" | "double-density" | "zoomed",
 ) {
   const checkScroll = mode === "scroll";
   const mount = document.body.appendChild(document.createElement("div"));
@@ -211,6 +211,11 @@ export async function checkVisiblePdfReader(
         surface.width * ratio === canvas.width &&
         surface.height * ratio === canvas.height;
       const filter = getComputedStyle(canvas).imageRendering;
+      if (mode === "zoomed") {
+        if (filter !== "auto")
+          throw Error("The PDF lost interpolation at 125% interface zoom");
+        return;
+      }
       if (filter !== (exact ? "pixelated" : "auto"))
         throw Error(`Unexpected PDF filter ${filter} at density ${ratio}`);
       if (mode === "double-density") {

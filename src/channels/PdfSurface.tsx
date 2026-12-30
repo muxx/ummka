@@ -1,4 +1,11 @@
-import { memo, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
+import { currentZoom, subscribeZoom } from "../desktop/zoom.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import {
   type PageLayout,
@@ -18,18 +25,33 @@ type Props = {
 };
 type Frame = Props & {
   plan: PdfFrame;
+  density: number;
   moving: boolean;
   strips: ReturnType<typeof previewStrips>;
 };
 type Strip = Frame["strips"][number];
 
-const displayDensity = () => window.devicePixelRatio || 1;
+function resolution(scale: number) {
+  // Undo the floating point rounding in WebKit's zoomed devicePixelRatio.
+  return window.matchMedia?.(`(resolution: ${Number(scale.toFixed(5))}dppx)`);
+}
+
+const reportedDensity = () => window.devicePixelRatio || 1;
+
+function display(ratio: number, zoom: number) {
+  // WKWebView reports the screen scale in resolution queries. Sonoma
+  // returns that same scale in DPR, newer versions already include page zoom.
+  const query = resolution(ratio);
+  if (zoom !== 1 && query && !query.matches)
+    return { query: resolution(ratio / zoom), density: ratio };
+  return { query, density: ratio * zoom };
+}
 
 // A monitor change can leave both the CSS viewport and scroll offset intact.
 // Each query only reports crossing its own density, so replace it on change.
 function watchDensity(notify: () => void) {
   function listen() {
-    const query = window.matchMedia?.(`(resolution: ${displayDensity()}dppx)`);
+    const { query } = display(reportedDensity(), currentZoom().percent / 100);
     if (query?.addEventListener) {
       query.addEventListener("change", changed);
       return () => query.removeEventListener("change", changed);
@@ -43,7 +65,11 @@ function watchDensity(notify: () => void) {
     notify();
   }
   let stop = listen();
-  return () => stop();
+  const unsubscribe = subscribeZoom(changed);
+  return () => {
+    stop();
+    unsubscribe();
+  };
 }
 
 // Learning a neighbour's size creates a new layout, but often leaves every
@@ -139,7 +165,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
     // WebKit can filter an already sharp 2× raster through a half-size
     // image. Skip interpolation only for a one-to-one device pixel mapping.
     element.style.imageRendering =
-      Number.isInteger(scale) && scale === displayDensity() ? "pixelated" : "";
+      Number.isInteger(scale) && scale === frame.density ? "pixelated" : "";
     const context = contextOf(element);
     if (shown && sameGeometry(shown, frame)) {
       shiftPixels(
@@ -275,7 +301,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
         shown !== null &&
         (shown.plan.originX !== plan.originX ||
           shown.plan.originY !== plan.originY);
-      const frame = { ...props, plan, strips, moving };
+      const frame = { ...props, plan, strips, moving, density };
       try {
         present(frame);
       } catch (error) {
@@ -298,7 +324,12 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
 }
 
 export const PdfSurface = memo(function PdfSurface(props: Props) {
-  const density = useSyncExternalStore(watchDensity, displayDensity);
+  const ratio = useSyncExternalStore(watchDensity, reportedDensity);
+  const { percent } = useSyncExternalStore(subscribeZoom, currentZoom);
+  const density = useMemo(
+    () => display(ratio, percent / 100).density,
+    [ratio, percent],
+  );
   const canvas = useRef<HTMLCanvasElement>(null);
   const current = useRef<ReturnType<typeof reader> | null>(null);
   useLayoutEffect(() => {

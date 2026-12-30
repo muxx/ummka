@@ -472,7 +472,7 @@ test("moving a stationary PDF between displays re-arms the density query and ret
   const { at, renderPageRegion, fail } = fixture();
   const queries = new Map<string, EventTarget>();
   vi.stubGlobal("matchMedia", (media: string) => {
-    const query = new EventTarget();
+    const query = queries.get(media) ?? new EventTarget();
     queries.set(media, query);
     return query;
   });
@@ -508,3 +508,56 @@ test("moving a stationary PDF between displays re-arms the density query and ret
   expect(queries.size).toBe(queryCount);
   expect(fail).not.toHaveBeenCalled();
 });
+
+test.each([false, true])(
+  "125% interface zoom and stationary screen changes with WebKit including page zoom in DPR: %s",
+  async (includesZoom) => {
+    const { doc, fail } = fixture();
+    const zoom = await import("../desktop/zoom.ts");
+    vi.spyOn(zoom, "currentZoom").mockReturnValue({
+      percent: 125,
+      saved: true,
+    });
+    const queries = new Map<string, EventTarget>();
+    let screenScale = 2;
+    vi.stubGlobal("matchMedia", (media: string) => {
+      const existing = queries.get(media);
+      if (existing) return existing;
+      const query = Object.assign(new EventTarget(), {
+        matches: media === `(resolution: ${screenScale}dppx)`,
+      });
+      if (query.matches) queries.set(media, query);
+      return query;
+    });
+    const ratio = () => screenScale * (includesZoom ? 1.25 : 1);
+    vi.stubGlobal("devicePixelRatio", ratio());
+    const layout = pageLayout(
+      1,
+      1,
+      new Map([[1, { number: 1, width: 16, height: 9 }]]),
+      900,
+      600,
+      1,
+    );
+    const ui = render(
+      <PdfSurface
+        document={doc}
+        fail={fail}
+        viewport={{ x: 0, y: 0, width: 900, height: 600 }}
+        layout={layout}
+      />,
+    );
+    await act(async () => {});
+    const canvas = ui.container.querySelector("canvas");
+    expect(canvas?.style.imageRendering).toBe("");
+    expect(canvas?.width).toBe(1650);
+    screenScale = 1;
+    vi.stubGlobal("devicePixelRatio", ratio());
+    await act(async () => {
+      queries.get("(resolution: 2dppx)")?.dispatchEvent(new Event("change"));
+    });
+    expect(canvas?.width).toBe(825);
+    expect(canvas?.style.imageRendering).toBe("");
+    expect(fail).not.toHaveBeenCalled();
+  },
+);
