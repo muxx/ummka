@@ -276,15 +276,20 @@
     large.name = @"DarkCode";
     large.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:large];
+    [code tap];
+    XCTDarwinNotificationExpectation *pasting = [[XCTDarwinNotificationExpectation alloc]
+        initWithNotificationName:@"app.ummka.check.pasting"];
+    XCTAssertEqual(notify_post("app.ummka.check.paste"), NOTIFY_STATUS_OK);
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[pasting] timeout:5], XCTWaiterResultCompleted);
+    XCTNSPredicateExpectation *pasted = [[XCTNSPredicateExpectation alloc]
+        initWithPredicate:[NSPredicate predicateWithFormat:@"enabled == YES"] object:confirm];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[pasted] timeout:8], XCTWaiterResultCompleted, @"%@", code.debugDescription);
+    XCTAssertEqualObjects(code.value, @"246810");
     BOOL phone = CGRectGetWidth(app.frame) < 520;
     if (phone) {
         XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeLeft;
         XCTAssertGreaterThan(CGRectGetWidth(app.frame), CGRectGetHeight(app.frame));
     }
-    XCTAssertEqual(notify_post("app.ummka.check.paste"), NOTIFY_STATUS_OK);
-    XCTNSPredicateExpectation *pasted = [[XCTNSPredicateExpectation alloc]
-        initWithPredicate:[NSPredicate predicateWithFormat:@"value == %@", @"246810"] object:code];
-    XCTAssertEqual([XCTWaiter waitForExpectations:@[pasted] timeout:8], XCTWaiterResultCompleted);
     for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt) {
             XCTAssertTrue([app.staticTexts[@"Проверьте связь и повторите вход."] waitForExistenceWithTimeout:10]);

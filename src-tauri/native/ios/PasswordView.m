@@ -504,16 +504,16 @@ bool UmmkaOpenPassword(UIView *view, NSString *attempt, NSString *server, NSStri
     if ([NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-login"]) {
         page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryExtraExtraExtraLarge;
-        // XCTest cannot reliably drive the floating edit menu after rotation.
-        // Invoke UIKit's paste action once, without ever setting the field value.
+        // Supply the same text provider as a paste operation, without
+        // depending on the simulator host clipboard or the edit menu.
         int token;
         notify_register_dispatch("app.ummka.check.paste", &token, dispatch_get_main_queue(), ^(int registration) {
             notify_cancel(registration);
-            if (!active.confirming || !active.code.isFirstResponder) return;
-            [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text": @"24\u202f68-10"}]
-                options:@{UIPasteboardOptionLocalOnly: @YES,
-                          UIPasteboardOptionExpirationDate: [NSDate dateWithTimeIntervalSinceNow:60]}];
-            [active.code paste:nil];
+            UITextField *field = active.code;
+            NSItemProvider *provider = [[NSItemProvider alloc] initWithObject:@"24\u202f68-10"];
+            if (![field canPasteItemProviders:@[provider]]) return;
+            [field pasteItemProviders:@[provider]];
+            notify_post("app.ummka.check.pasting");
         });
     }
 #endif
