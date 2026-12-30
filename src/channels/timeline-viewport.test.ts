@@ -538,7 +538,7 @@ test("a stationary reader follows after a native clamp beyond CSSOM rounding at 
   height = 601;
   pane.scrollTop = 380;
   expect(observeTimelineOffset(pane)).toBe(0);
-  expect(probe).toHaveBeenCalledWith(pane, 382.5);
+  expect(probe).toHaveBeenCalledWith(pane, 382.5, "scrollable");
   expect(stayed()).toBe(true);
   pane.scrollTop = 378.75;
   expect(observeTimelineOffset(pane)).toBe(-1.25);
