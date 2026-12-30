@@ -21,6 +21,11 @@ mod ios;
 pub(crate) use ios::check as check_ios;
 
 #[cfg(target_os = "ios")]
+pub(super) fn current(id: uuid::Uuid) -> bool {
+    PAGES.waiting() == Some(id)
+}
+
+#[cfg(target_os = "ios")]
 pub(super) fn owner_closed() {
     if let Some(id) = PAGES.waiting() {
         dismiss_password_sign_in(id);
@@ -118,6 +123,8 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
 ) -> Result<PresentationResult, OpenError> {
     #[cfg(target_os = "linux")]
     let reset_owner = crate::authentication::history_reset::ResetOwner::begin(&webview);
+    #[cfg(target_os = "ios")]
+    let selection_guard = crate::registry_ipc::SELECTION.lock().await;
     let selection = read_installation_selection(webview.app_handle().clone())
         .await
         .map_err(|_| OpenError::Registry)?;
@@ -126,15 +133,21 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
     }
     let client =
         NativeAuthentication::new(&presentation.server_url).map_err(|_| OpenError::Unavailable)?;
-    let form = Arc::new(PasswordForm::new(
-        client,
-        webview.state::<AccountSessions>().inner().clone(),
-    ));
     let window = webview
         .get_webview_window(webview.label())
         .ok_or(OpenError::Unavailable)?;
     let (id, dismissed) = PAGES.reserve().map_err(|_| OpenError::Busy)?;
     let owner = Reservation(id);
+    #[cfg(target_os = "ios")]
+    let client = {
+        drop(selection_guard);
+        client.for_password_page(id)
+    };
+    let form = Arc::new(PasswordForm::new(
+        client,
+        webview.state::<AccountSessions>().inner().clone(),
+    ));
+
     on_started
         .send(id.to_string())
         .map_err(|_| OpenError::Unavailable)?;

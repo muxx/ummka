@@ -16,6 +16,31 @@ typedef void (^PasswordAction)(NSString *, NSString *);
 
 static __weak UmmkaPasswordView *active;
 
+// Use the larger unobstructed band when the floating iPad keyboard moves.
+// The scroll view keeps the active field and submit button within reach.
+static CGRect visibleBand(CGRect viewport, CGRect keyboard) {
+    CGRect overlap = CGRectIntersection(viewport, keyboard);
+    if (CGRectIsEmpty(overlap)) return viewport;
+    CGFloat above = CGRectGetMinY(overlap) - CGRectGetMinY(viewport);
+    CGFloat below = CGRectGetMaxY(viewport) - CGRectGetMaxY(overlap);
+    if (below > above) viewport.origin.y = CGRectGetMaxY(overlap);
+    viewport.size.height = MAX(1, MAX(above, below));
+    return viewport;
+}
+
+#if TARGET_OS_SIMULATOR
+bool UmmkaPasswordKeyboardCheck(void) {
+    CGRect form = CGRectMake(0, 80, 820, 1080);
+    CGRect middle = CGRectMake(360, 530, 320, 260);
+    CGRect high = CGRectOffset(middle, 0, -415);
+    CGRect low = CGRectOffset(middle, 0, 350);
+    return CGRectGetMaxY(visibleBand(form, middle)) == CGRectGetMinY(middle)
+        && CGRectGetMinY(visibleBand(form, high)) == CGRectGetMaxY(high)
+        && CGRectGetMaxY(visibleBand(form, low)) == CGRectGetMinY(low)
+        && CGRectEqualToRect(visibleBand(form, CGRectZero), form);
+}
+#endif
+
 @implementation UmmkaPasswordView
 
 - (UILabel *)label:(NSString *)text style:(UIFontTextStyle)style {
@@ -106,6 +131,7 @@ static __weak UmmkaPasswordView *active;
     self.back = [self icon:@"arrow.left" title:self.russian ? @"Назад" : @"Back" action:@selector(goBack)];
     self.back.tintColor = UIColor.whiteColor;
     [self.view addSubview:self.back];
+    self.view.keyboardLayoutGuide.followsUndockedKeyboard = YES;
     self.scroll = [UIScrollView new];
     self.scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     self.scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -184,10 +210,11 @@ static __weak UmmkaPasswordView *active;
     CGFloat left = CGRectGetMinX(safe);
     CGFloat top = CGRectGetMinY(safe);
     self.back.frame = CGRectMake(left + 4, top, 44, 44);
-    CGFloat end = MIN(CGRectGetHeight(self.view.bounds), CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame));
-    if (end >= CGRectGetMaxY(safe)) end = CGRectGetHeight(self.view.bounds);
-    CGFloat height = MAX(1, end - top - 48);
-    self.scroll.frame = CGRectMake(left, top + 48, width, height);
+    CGRect keyboard = self.view.keyboardLayoutGuide.layoutFrame;
+    if (CGRectGetMinY(keyboard) >= CGRectGetMaxY(safe)) keyboard = CGRectZero;
+    CGRect viewport = CGRectMake(left, top + 48, width, MAX(1, CGRectGetHeight(self.view.bounds) - top - 48));
+    self.scroll.frame = visibleBand(viewport, keyboard);
+    CGFloat height = CGRectGetHeight(self.scroll.bounds);
     BOOL sheet = width < 520;
     BOOL beside = width >= 800 && width > safe.size.height;
     CGFloat w = sheet ? width : MIN(440, beside ? width * 0.44 : width - 48);

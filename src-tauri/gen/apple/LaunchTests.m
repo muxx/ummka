@@ -117,6 +117,12 @@
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Проверьте логин и пароль."] waitForExistenceWithTimeout:10]);
     XCTAssertEqualObjects(login.value, @"boris");
+    [secret typeText:@"locked"];
+    [submit tap];
+    XCTAssertTrue([app.staticTexts[@"Аккаунт заблокирован. Сбросьте пароль."] waitForExistenceWithTimeout:10]);
+    [secret typeText:@"directory"];
+    [submit tap];
+    XCTAssertTrue([app.staticTexts[@"Аккаунт заблокирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
     [self expectPasswordResult];
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);

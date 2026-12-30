@@ -17,6 +17,8 @@ use uuid::Uuid;
 // PasswordView.m. Called on the main queue only. UIKit copies the block
 // and strings before returning, and releases them on dismissal.
 unsafe extern "C" {
+    #[cfg(all(target_env = "sim", feature = "ios-session-check"))]
+    fn UmmkaPasswordKeyboardCheck() -> bool;
     fn UmmkaOpenPassword(
         view: *mut c_void,
         id: &NSString,
@@ -140,6 +142,28 @@ pub(super) async fn run<R: Runtime>(
             }
             Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
                 error,
+            )))) if error.id.as_deref()
+                == Some("api.user.check_user_login_attempts.too_many.app_error") =>
+            {
+                (
+                    "Account locked. Reset your password.",
+                    "Аккаунт заблокирован. Сбросьте пароль.",
+                    true,
+                )
+            }
+            Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
+                error,
+            )))) if error.id.as_deref()
+                == Some("api.user.check_user_login_attempts.too_many_ldap.app_error") =>
+            {
+                (
+                    "Account locked. Contact your administrator.",
+                    "Аккаунт заблокирован. Обратитесь к администратору.",
+                    true,
+                )
+            }
+            Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
+                error,
             )))) if matches!(
                 (error.status_code, error.id.as_deref()),
                 (
@@ -224,18 +248,29 @@ pub(crate) async fn check<R: Runtime>(
     save: bool,
 ) -> Result<(), OpenError> {
     use crate::{authentication::NativeAuthentication, sessions::AccountSessions};
+    assert!(unsafe { UmmkaPasswordKeyboardCheck() });
     let (id, dismissed) = PAGES.reserve().map_err(|_| OpenError::Busy)?;
     let owner = Reservation(id);
     let server = "https://chat.example.org/mattermost";
     let sessions = AccountSessions::for_application("io.github.muxx.ummka.test.password".into());
     let mut client = NativeAuthentication::new(server).unwrap();
-    client.fixture = Some(|request| {
+    client.fixture = Some(Arc::new(|request| {
         assert_eq!(request.url().path(), "/mattermost/api/v4/users/login");
         assert_eq!(request.method(), reqwest::Method::POST);
         let body: serde_json::Value =
             serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
         assert!(body["login_id"] == "boris");
         let response = tauri::http::Response::builder();
+        if let Some("locked" | "directory") = body["password"].as_str() {
+            let suffix = if body["password"] == "directory" {
+                "_ldap"
+            } else {
+                ""
+            };
+            return response.status(401)
+                .body(format!(r#"{{"id":"api.user.check_user_login_attempts.too_many{suffix}.app_error","status_code":401}}"#))
+                .unwrap().into();
+        }
         if body["password"] == "fixture" {
             return response.status(401)
                 .body(r#"{"id":"api.user.login.invalid_credentials_email_username","status_code":401}"#)
@@ -247,8 +282,11 @@ pub(crate) async fn check<R: Runtime>(
             .body(format!(r#"{{"id":"{}"}}"#, "b".repeat(26)))
             .unwrap()
             .into()
-    });
-    let form = Arc::new(PasswordForm::new(client, sessions.clone()));
+    }));
+    let form = Arc::new(PasswordForm::new(
+        client.for_password_page(id),
+        sessions.clone(),
+    ));
     let options = Presentation {
         server_url: server.into(),
         site_name: "Северное сияние".into(),
@@ -258,6 +296,8 @@ pub(crate) async fn check<R: Runtime>(
         password_identifiers: vec![LoginIdentifier::Email, LoginIdentifier::Username],
         language: Language::Ru,
     };
+    use tauri::Manager;
+    let app = window.app_handle().clone();
     let result = run(window, owner, options, form, dismissed).await?;
     if save {
         assert!(
@@ -273,6 +313,62 @@ pub(crate) async fn check<R: Runtime>(
     } else {
         assert!(matches!(result.outcome, Outcome::Back));
         assert!(sessions.current_account_id(server).await.unwrap().is_none());
+        check_superseded(app, server, sessions).await;
     }
     Ok(())
+}
+
+// Hold a successful login response across a real registry change, then make
+// sure that the only follow-up request is to revoke that exact grant.
+#[cfg(all(target_env = "sim", feature = "ios-session-check"))]
+async fn check_superseded<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    server: &str,
+    sessions: crate::sessions::AccountSessions,
+) {
+    use crate::{
+        authentication::NativeAuthentication,
+        registry_ipc::{connect_installation, forget_installation},
+    };
+    let other = "https://other.example.test";
+    connect_installation(app.clone(), server.into())
+        .await
+        .unwrap();
+    let (id, _dismissed) = PAGES.reserve().unwrap();
+    let _owner = Reservation(id);
+    let mut client = NativeAuthentication::new(server)
+        .unwrap()
+        .for_password_page(id);
+    let change = app.clone();
+    client.fixture = Some(Arc::new(move |request| {
+        let response = tauri::http::Response::builder();
+        if request.url().path() == "/mattermost/api/v4/users/logout" {
+            assert!(request.headers()["authorization"] == "Bearer late-grant");
+            return response.body(r#"{"status":"OK"}"#).unwrap().into();
+        }
+        assert_eq!(request.url().path(), "/mattermost/api/v4/users/login");
+        tauri::async_runtime::block_on(connect_installation(change.clone(), other.into())).unwrap();
+        response
+            .header("Token", "late-grant")
+            .body(format!(r#"{{"id":"{}"}}"#, "b".repeat(26)))
+            .unwrap()
+            .into()
+    }));
+    let form = PasswordForm::new(client, sessions.clone());
+    assert!(matches!(
+        form.submit_password("boris", "secret".into(), false).await,
+        Err(PasswordFormError::SignIn(SignInError::NotSaved {
+            revocation: Revocation::Confirmed,
+            ..
+        }))
+    ));
+    assert!(sessions.current_account_id(server).await.unwrap().is_none());
+    forget_installation(app.clone(), other.into())
+        .await
+        .unwrap();
+    assert!(matches!(
+        form.submit_password("boris", "secret".into(), false).await,
+        Err(PasswordFormError::SignIn(SignInError::Interrupted))
+    ));
+    forget_installation(app, server.into()).await.unwrap();
 }

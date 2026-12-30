@@ -97,6 +97,14 @@ impl InstallationRegistry {
         })
     }
 
+    #[cfg(target_os = "ios")]
+    pub(crate) fn selected(&self) -> Result<Option<String>, RegistryError> {
+        Ok(self
+            .connection
+            .query_row(ACTIVE, [], |r| r.get(0))
+            .optional()?)
+    }
+
     pub fn remember(&self, url: &str) -> Result<(), RegistryError> {
         parse_canonical(url).ok_or(RegistryError::InvalidInstallation)?;
         self.connection.execute(

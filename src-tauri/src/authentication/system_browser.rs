@@ -233,7 +233,7 @@ pub(crate) async fn check_saved_return(sessions: &AccountSessions) {
     // Stub only the HTTP response. Use the same handoff, identity parsing,
     // activation and Keychain as a system session. No live GitLab is needed.
     let mut client = NativeAuthentication::new("https://ios.example.test/chat").unwrap();
-    client.fixture = Some(|request| {
+    client.fixture = Some(std::sync::Arc::new(|request| {
         assert_eq!(request.method(), reqwest::Method::GET);
         assert_eq!(
             request.url().as_str(),
@@ -241,7 +241,7 @@ pub(crate) async fn check_saved_return(sessions: &AccountSessions) {
         );
         assert!(request.headers()[reqwest::header::AUTHORIZATION] == "Bearer fixture-one");
         tauri::http::Response::new(format!(r#"{{"id":"{}"}}"#, "u".repeat(26))).into()
-    });
+    }));
     let attempt = BrowserSignIn::new(client, BrowserProvider::GitLab);
     let (send, receive) = oneshot::channel();
     let (signal, returned) = oneshot::channel();

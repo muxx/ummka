@@ -66,6 +66,13 @@ impl NativeAuthentication {
         let sessions = sessions.clone();
         // Closing the form must not strand a grant between issuance, saving and revocation.
         finish_handoff(async move {
+            #[cfg(target_os = "ios")]
+            if let Some(id) = client.password_owner {
+                let _guard = crate::registry_ipc::SELECTION.lock().await;
+                if !crate::password_page::current(id) {
+                    return Err(SignInError::Interrupted);
+                }
+            }
             let grant = client
                 .login(&input)
                 .await
@@ -86,13 +93,29 @@ impl NativeAuthentication {
             super::history_reset::publish(sessions, &grant, crate::credentials::LoginHistory::KEEP)
                 .await;
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let saved = sessions
-            .activate_verified(
-                grant.account.clone(),
-                grant.token.clone(),
-                crate::credentials::LoginHistory::KEEP,
-            )
-            .await;
+        let saved = {
+            #[cfg(target_os = "ios")]
+            let _selection = if let Some(id) = self.password_owner {
+                let guard = crate::registry_ipc::SELECTION.lock().await;
+                if !crate::password_page::current(id) {
+                    drop(guard);
+                    return Err(SignInError::NotSaved {
+                        cause: TransportError::OperationInterrupted,
+                        revocation: self.revoke(&grant).await,
+                    });
+                }
+                Some(guard)
+            } else {
+                None
+            };
+            sessions
+                .activate_verified(
+                    grant.account.clone(),
+                    grant.token.clone(),
+                    crate::credentials::LoginHistory::KEEP,
+                )
+                .await
+        };
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Err(crate::credentials::CredentialError::MissingHistoryCredential { generation }) =
             saved
