@@ -1568,7 +1568,19 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
     const resize = resizeWorkspace(1194, ".workspace-window, .channels-frame");
     const { account } = fixture({ collapsed: true });
     account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
-      posts: channelId === root.channelId ? [root] : [],
+      posts:
+        channelId === root.channelId
+          ? [
+              {
+                ...root,
+                threadSummary: {
+                  replyCount: 1,
+                  participantIds: [],
+                  lastReplyAt: root.createAt + 1,
+                },
+              },
+            ]
+          : [],
       older: { kind: "end" },
       newer: { kind: "end" },
       firstInaccessiblePostTime: 0,
@@ -1611,9 +1623,31 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
       expect(reply.value).toBe("Thread draft");
     }
     if (active === "channel") {
+      act(() => draft.blur());
+      expect(document.activeElement).toBe(document.body);
+      for (const width of [820, 375]) {
+        resize(width);
+        expect(thread.hidden).toBe(false);
+        expect(panes?.getAttribute("data-page")).toBe("thread");
+        resize(1194);
+      }
+      act(() => draft.focus());
+      resize(820);
+      act(() => draft.blur());
+      expect(item.hasAttribute("data-parked-thread")).toBe(true);
+      expect(open.getAttribute("aria-expanded")).toBe("false");
+      resize(1194);
+      resize(375);
+      expect(thread.hidden).toBe(false);
+      resize(1194);
+      act(() => draft.focus());
       resize(375);
       expect(screen.getByRole("button", { name: /^Back/ })).toBeTruthy();
+      expect(item.hasAttribute("data-parked-thread")).toBe(true);
+      expect(open.getAttribute("aria-expanded")).toBe("false");
       fireEvent.click(open);
+      expect(item.hasAttribute("data-parked-thread")).toBe(false);
+      expect(open.getAttribute("aria-expanded")).toBe("true");
       expect(thread.hidden).toBe(false);
       expect(document.activeElement).toBe(
         within(thread).getByRole("heading", { name: "Thread" }),

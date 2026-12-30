@@ -2681,7 +2681,9 @@ export function ChannelsWorkspace({
   const parked = channelFirst && (compact || singleThread);
   useLayoutEffect(() => {
     if (parked) publishedReading?.closeSection("thread");
-  }, [parked, publishedReading]);
+    else if (channelFirst && document.activeElement !== draftField.current)
+      preferChannel(undefined);
+  }, [parked, channelFirst, publishedReading]);
   const selection = inbox.selection;
   const selectionRow = selection?.row;
   const panePost = selection
@@ -4677,15 +4679,19 @@ export function ChannelsWorkspace({
         retainResultControl(event);
         if (
           targetPlatform === "ios" &&
-          activeThread &&
           !compact &&
-          !singleThread
+          !singleThread &&
+          draftField.current?.isSameNode(event.target)
         )
-          preferChannel(
-            draftField.current?.isSameNode(event.target)
-              ? activeThread.id
-              : undefined,
-          );
+          preferChannel(activeThread?.id);
+      }}
+      onBlurCapture={(event) => {
+        if (
+          channelFirst &&
+          !parked &&
+          draftField.current?.isSameNode(event.target)
+        )
+          preferChannel(undefined);
       }}
       onInputCapture={cancelCollectionOpen}
       onKeyDownCapture={(event) => {
@@ -6104,7 +6110,8 @@ export function ChannelsWorkspace({
                   : undefined
               }
               onOpenThread={openChannelThread}
-              openThreadPostId={parked ? undefined : activeThread?.id}
+              openThreadPostId={activeThread?.id}
+              threadHidden={parked}
               collapsedThreads={settings.collapsedThreads}
             />
           )}
