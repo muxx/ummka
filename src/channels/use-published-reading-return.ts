@@ -69,7 +69,9 @@ export function usePublishedReadingReturn({
   // Verify the visible channel even when the reply is refused or dismissed.
   // Only link focus needs a mounted pane.
   const savedFocus =
-    linkPlacement?.fromHistory && (surfaceReady || savedLatest)
+    linkPlacement?.fromHistory &&
+    (!linkPlacement.origin.inbox || focusRequest?.post.rootId) &&
+    (surfaceReady || savedLatest)
       ? focusRequest
       : undefined;
   const savedPost = savedFocus?.post;

@@ -27,6 +27,7 @@ import {
   type LocalPost,
   localThreadWindowLimit,
 } from "../mattermost/local-history.ts";
+import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import type {
   AccountThreadReads,
   ThreadReadVisit,
@@ -118,6 +119,7 @@ import {
   type RemovedThreadRoot,
   type ReplyPageObserver,
   type StoredThreadSeed,
+  type ThreadHandoffFailure,
   threadJumpPost,
 } from "./thread-reply-window.ts";
 import {
@@ -275,6 +277,7 @@ type ReadingWindow = {
   park: (window: ThreadVisitPlace) => void;
   register: (id: string, capture: () => void) => () => void;
 };
+type LocalReadResult = "ready" | ThreadHandoffFailure;
 type Props = {
   localOpening?: ThreadOpeningResult;
   connection: WorkspaceConnection;
@@ -285,6 +288,7 @@ type Props = {
   takeThreadSeed?: () => StoredThreadSeed | undefined;
   preparedRoot?: LocalPost;
   returningToLink?: boolean;
+  restoreLinkFocus?: (pane: HTMLElement, control: HTMLElement) => boolean;
   collapsedThreads: boolean;
   teamId: string;
   controlsHost: HTMLDivElement | null;
@@ -297,7 +301,7 @@ type Props = {
   onJumpToLatest?: () => void;
   historyByChannel?: ReadonlyMap<string, ChannelHistoryAccess>;
   liveUnread?: LiveUnread;
-  onLocalRead?: (ready: boolean) => void;
+  onLocalRead?: (result: LocalReadResult) => void;
   onOpened?: () => void;
   onUnavailable?: (reason: "forbidden" | "limited" | "failed") => void;
   renderComposer: (
@@ -420,8 +424,8 @@ export function ThreadPane(props: Props) {
     mark: read.openingMark ?? props.reading?.initial,
     confirmed: !!read.openingMark,
   });
-  const publishLocalRead = useEffectEvent((ready: boolean) =>
-    props.onLocalRead?.(ready),
+  const publishLocalRead = useEffectEvent((result: LocalReadResult) =>
+    props.onLocalRead?.(result),
   );
   const rejectLocalRead = useEffectEvent(() =>
     props.onUnavailable?.("forbidden"),
@@ -495,6 +499,7 @@ export function ThreadPane(props: Props) {
       }
       if (snapshot.kind === "unavailable") {
         unwatch();
+        if (initial.takeThreadSeed) publishLocalRead("refused");
         if (snapshot.reason !== "reply") rejectLocalRead();
         setOpeningFailure("forbidden");
         return;
@@ -519,14 +524,14 @@ export function ThreadPane(props: Props) {
         const post = seed && threadJumpPost(seed, address, initial.post.id);
         if (!seed || !post) {
           unwatch();
-          publishLocalRead(false);
+          publishLocalRead("missing");
           return;
         }
-        publishLocalRead(true);
+        publishLocalRead("ready");
         setOpening({ post, seed, current, handoff });
         return;
       }
-      publishLocalRead(snapshot.kind === "ready");
+      publishLocalRead(snapshot.kind);
       setOpening({
         readContext,
         removed,
@@ -548,9 +553,18 @@ export function ThreadPane(props: Props) {
     function failed(error: unknown, at: number) {
       if (!accept(at)) return;
       unwatch();
-      if (initial.takeThreadSeed && canRetryHistoryProbe(error))
-        publishLocalRead(false);
-      else openingError(error);
+      if (initial.takeThreadSeed && error instanceof PostObservationSuperseded)
+        publishLocalRead("superseded");
+      else if (initial.takeThreadSeed && canRetryHistoryProbe(error))
+        publishLocalRead("missing");
+      else {
+        if (
+          initial.takeThreadSeed &&
+          workspaceFailure(error, "storage") === "forbidden"
+        )
+          publishLocalRead("refused");
+        openingError(error);
+      }
     }
     function accept(at: number) {
       if (controller.signal.aborted) return false;
@@ -588,7 +602,7 @@ export function ThreadPane(props: Props) {
     }
     const seed = !readAttempt && !deleted && initial.takeThreadSeed?.();
     if (seed) {
-      publishLocalRead(true);
+      publishLocalRead("ready");
       setOpening({
         post: initial.post,
         seed,
@@ -975,6 +989,7 @@ export function ThreadContent({
   arrivalRequest,
   inboxLink,
   returningToLink,
+  restoreLinkFocus,
   preparedRoot,
   online,
   locale,
@@ -1988,6 +2003,7 @@ export function ThreadContent({
           olderRetryAfter={afterStart ? state.replies.at(-1)?.id : undefined}
           paneVisible={paneVisible}
           onJumpToLatest={onJumpToLatest}
+          restoreLinkFocus={restoreLinkFocus}
           ownsRoute={menu?.ownsRoute}
           ref={feedRef}
           reader={reader}
@@ -2512,6 +2528,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  restoreLinkFocus?: Props["restoreLinkFocus"];
   olderRetryAfter?: string;
   paneVisible: boolean;
   onJumpToLatest?: () => void;
@@ -2546,6 +2563,7 @@ type FeedProps = {
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
+  focused?: HTMLElement;
   revealUnread?: () => void;
   receipt?: ReturnType<typeof captureReceiptPosition>;
   jumpFocused: boolean;
@@ -3323,6 +3341,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             )
           : undefined,
       receipt,
+      focused:
+        this.props.restoreLinkFocus &&
+        focused instanceof HTMLElement &&
+        pane.contains(focused)
+          ? focused
+          : undefined,
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
         focusOwner &&
@@ -3717,6 +3741,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;
     this.observeUnread();
+    if (
+      snapshot.focused &&
+      (document.activeElement === document.body ||
+        document.activeElement === snapshot.focused)
+    )
+      this.props.restoreLinkFocus?.(pane, snapshot.focused);
     if (document.activeElement === document.body) {
       // A page can remove a focused root or supersede a failed edge.
       if (

@@ -595,8 +595,9 @@ export function createPublishedReadingHistory(account: Account) {
           commit,
         } as const;
       } catch (error) {
-        if (!current() || error instanceof PostObservationSuperseded)
-          return { kind: "cancelled" } as const;
+        if (!current()) return { kind: "cancelled" } as const;
+        if (error instanceof PostObservationSuperseded)
+          return { kind: "superseded" } as const;
         const reason = workspaceFailure(error, "network");
         if (reason === "session") return { kind: "cancelled" } as const;
         return reason === "forbidden"

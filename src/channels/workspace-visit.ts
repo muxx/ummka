@@ -64,6 +64,28 @@ export async function readVisitSidebar(
   return { kind: "ready", sidebar, threadChannel } as const;
 }
 
+// Read selection and visibility together after the tentative team write.
+// A retained sidebar on its own cannot confirm a departed team.
+export async function readSelectedVisitSidebar(
+  connection: WorkspaceConnection,
+  visit: Pick<WorkspaceVisit, "teamId" | "channelId" | "userId">,
+  signal: AbortSignal,
+) {
+  const snapshot = await connection.readTeamSidebar(visit.teamId, {
+    requireSelected: true,
+  });
+  signal.throwIfAborted();
+  if (!snapshot) return { kind: "failed" } as const;
+  const { selectionSettings, ...rooms } = snapshot;
+  return readVisitSidebar(
+    connection,
+    visit,
+    signal,
+    rooms,
+    selectionSettings ?? null,
+  );
+}
+
 export async function readVisit(
   connection: WorkspaceConnection,
   visit: WorkspaceVisit,

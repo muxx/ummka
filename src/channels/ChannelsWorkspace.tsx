@@ -1332,7 +1332,14 @@ export function ChannelsWorkspace({
     inboxRoute.current = next;
     inbox.cancelPreparation();
     if (readingInbox && root) {
-      if (inbox.resume(root, readingInbox.list)) {
+      if (
+        inbox.resume(
+          root,
+          readingInbox.list,
+          undefined,
+          position?.readingReturn?.fromHistory,
+        )
+      ) {
         inboxMain.current = readingInbox;
         inboxList.current = readingInbox.list;
         restoreConversation(readingInbox.channelId, readingInbox.reading);
@@ -1456,6 +1463,7 @@ export function ChannelsWorkspace({
   // SQLite can restore the link before the server confirms the visit.
   const [verifiedReturn, setVerifiedReturn] = useState<number>();
   const awaitingVerification =
+    !readingInbox &&
     position?.readingReturn?.fromHistory &&
     focusRequest?.requestId !== verifiedReturn &&
     timeline.latestJump !== "verified";
@@ -4292,7 +4300,14 @@ export function ChannelsWorkspace({
     serverUrl,
     userId,
   ]);
-  const linkPlacement = position?.readingReturn;
+  // A deletion or an ordinary row selection can reuse the same root ID.
+  // Only the selection resumed by Back owns the saved post and its retry.
+  const linkPlacement =
+    readingInbox &&
+    position?.readingReturn?.fromHistory &&
+    !selection?.resumedLink
+      ? undefined
+      : position?.readingReturn;
   const visibleLinkPlacement =
     focusRequest?.requestId !== closedRequest &&
     linkPlacement?.threadRoot?.id === threadRootId
@@ -4312,7 +4327,7 @@ export function ChannelsWorkspace({
   const restoreLinkFocus = usePublishedReadingReturn({
     connection,
     online,
-    chosen,
+    chosen: readingInbox ? (selection?.post?.channelId ?? null) : chosen,
     collapsed: settings?.collapsedThreads,
     surfaceReady,
     savedLatest: Boolean(
@@ -4320,7 +4335,10 @@ export function ChannelsWorkspace({
     ),
     onVerified: setVerifiedReturn,
     onVerificationFailure(post, issue) {
-      if (issue === "left") return timeline.denyAccess();
+      if (issue === "left")
+        return readingInbox
+          ? invalidateChannel(post.channelId)
+          : timeline.denyAccess();
       if (issue !== "unavailable") return sessionIssue(issue);
       restrictOpenHistory(post.channelId, {
         kind: "unavailable",
@@ -5600,7 +5618,14 @@ export function ChannelsWorkspace({
                     ])}
                     connection={connection}
                     userId={userId}
-                    post={(!selection && keptAddress?.removedRoot) || panePost}
+                    post={
+                      (selection &&
+                        readingInbox &&
+                        visibleLinkPlacement?.fromHistory &&
+                        focusRequest?.post) ||
+                      (!selection && keptAddress?.removedRoot) ||
+                      panePost
+                    }
                     teamId={team.id}
                     controlsHost={threadControls}
                     prepared={
@@ -5622,6 +5647,11 @@ export function ChannelsWorkspace({
                       visibleLinkPlacement?.savedWindow?.takeThread
                     }
                     returningToLink={Boolean(visibleLinkPlacement)}
+                    restoreLinkFocus={
+                      visibleLinkPlacement?.fromHistory
+                        ? restoreLinkFocus
+                        : undefined
+                    }
                     arrivalRequest={
                       timeline.focus?.focusedReply === panePost &&
                       closedRequest !== timeline.focus.requestId
@@ -5683,16 +5713,19 @@ export function ChannelsWorkspace({
                         !visibleSearchPanel &&
                         !collections.view,
                     }}
-                    onLocalRead={
-                      selection
-                        ? (ready) => inbox.localRead(selection.id, ready)
-                        : visibleLinkPlacement?.savedWindow
-                          ? (ready) => {
-                              if (ready) setOpenedLink(focusRequest?.requestId);
-                              else visibleLinkPlacement.retry?.();
-                            }
-                          : undefined
-                    }
+                    onLocalRead={(result) => {
+                      if (visibleLinkPlacement?.savedWindow) {
+                        if (result !== "ready") {
+                          if (result === "refused" && !selection) return;
+                          if (selection) inbox.pause();
+                          visibleLinkPlacement.recover?.(result);
+                          return;
+                        }
+                        setOpenedLink(focusRequest?.requestId);
+                      }
+                      if (selection)
+                        inbox.localRead(selection.id, result === "ready");
+                    }}
                     onOpened={
                       selection
                         ? () => inbox.finishOpening(selection.id)

@@ -30,12 +30,16 @@ import {
   watchChannelReturn,
 } from "../channels/saved-link-return.ts";
 import type { OpenThreadSession } from "../channels/ThreadPane.tsx";
-import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
+import {
+  openThreadReplyWindow,
+  type ThreadHandoffFailure,
+} from "../channels/thread-reply-window.ts";
 import type { TimelineRequest } from "../channels/timeline-reader.ts";
 import type { TimelinePlace } from "../channels/timeline-viewport.ts";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import {
+  readSelectedVisitSidebar,
   readVisit,
   readVisitSidebar,
   type WorkspaceVisit,
@@ -130,7 +134,7 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
-    retry?: () => void;
+    recover?: (reason?: ThreadHandoffFailure) => void;
     savedWindow?: Pick<
       ReturnType<typeof watchChannelReturn>,
       "takeThread" | "close"
@@ -139,6 +143,8 @@ type Position = {
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
 };
+type ReturnFailure = "offline" | "failed" | "unavailable";
+type RestoreDestination = (notice: ReturnFailure) => void;
 type ReadingNotice =
   | "skipped"
   | "noPrevious"
@@ -298,6 +304,7 @@ export function useMessageNavigation(
   const current = useRef<{
     controller: AbortController;
     kind: "open" | "return" | "reading" | "saved-history";
+    restoreOnFailure?: RestoreDestination;
   } | null>(null);
   const counter = useRef(0);
   const beginRequest = () => ++counter.current;
@@ -436,9 +443,11 @@ export function useMessageNavigation(
     )
       return;
     if (current.current.kind === "reading") {
-      current.current.controller.abort();
+      const { controller, restoreOnFailure } = current.current;
       current.current = null;
-      setReadingNotice("offline");
+      controller.abort();
+      if (restoreOnFailure) restoreOnFailure("offline");
+      else setReadingNotice("offline");
     } else if (current.current.kind === "return") {
       current.current.controller.abort();
       current.current = null;
@@ -888,6 +897,66 @@ export function useMessageNavigation(
       if (current.current?.controller === task) current.current = null;
     }
   }
+  // The pane can miss after selection already replaced the linked channel.
+  // Restore the address through the normal guarded writes, never its old page.
+  async function restoreDestination(
+    fromTeam: string,
+    team: JoinedTeam,
+    post: Extract<TimelineRequest, { kind: "focus" }>["post"],
+    userId: string,
+    notice: ReturnFailure,
+  ) {
+    if (!connection) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    current.current = { kind: "saved-history", controller };
+    setReadingNotice("busy");
+    let sidebar: TeamSidebar | undefined;
+    try {
+      const restored = await selectTeam(
+        team,
+        signal,
+        () => {
+          if (!sidebar) return;
+          setPosition({
+            request: {
+              kind: "focus",
+              rid: connection.rid,
+              teamId: team.id,
+              requestId: beginRequest(),
+              post,
+            },
+            sidebar,
+            membership: "",
+          });
+          setReadingNotice(notice);
+        },
+        {
+          fromTeam,
+          channelId: post.channelId,
+          async verify() {
+            const access = await readSelectedVisitSidebar(
+              connection,
+              { teamId: team.id, channelId: post.channelId, userId },
+              signal,
+            );
+            if (access.kind !== "ready") return false;
+            sidebar = access.sidebar;
+            return true;
+          },
+        },
+      );
+      if (!restored && !signal.aborted) setReadingNotice(notice);
+    } catch (error) {
+      if (signal.aborted) return;
+      const issue = workspaceFailure(error, "storage");
+      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+      else setReadingNotice("failed");
+    } finally {
+      if (current.current?.controller === controller) current.current = null;
+    }
+  }
+
   // Either reader can lose its prepared window. Recover against the
   // selected team at mount, which may differ from the team we left.
   const retrySigned = useEffectEvent(
@@ -895,8 +964,10 @@ export function useMessageNavigation(
       origin: PublishedReadingOrigin,
       collapsedThreads: boolean,
       scope?: ChannelReturnScope,
+      restoreOnFailure?: RestoreDestination,
     ) => {
-      if (!navigator.onLine) {
+      if (!navigator.onLine || !online) {
+        if (restoreOnFailure) return restoreOnFailure("offline");
         setReadingNotice("offline");
         return;
       }
@@ -906,7 +977,13 @@ export function useMessageNavigation(
         return;
       }
       if (current.current?.kind === "saved-history") current.current = null;
-      void returnToReading(collapsedThreads, undefined, scope, team);
+      void returnToReading(
+        collapsedThreads,
+        undefined,
+        scope,
+        team,
+        restoreOnFailure,
+      );
     },
   );
   async function returnToReading(
@@ -914,6 +991,7 @@ export function useMessageNavigation(
     inbox?: ActiveInbox,
     scope?: ChannelReturnScope,
     signedFallback?: JoinedTeam,
+    restoreOnFailure?: RestoreDestination,
   ): Promise<void> {
     if (
       !connection ||
@@ -963,9 +1041,9 @@ export function useMessageNavigation(
       previous &&
       scope &&
       scope.teamId === directory.selectedTeam &&
-      !previous.inbox &&
+      !mounted &&
       !previous.collection &&
-      scope.channelId &&
+      (scope.channelId || previous.inbox) &&
       (previous.rootId ||
         scope.teamId !== previous.teamId ||
         scope.channelId !== previous.channelId)
@@ -980,6 +1058,7 @@ export function useMessageNavigation(
     const task = new AbortController();
     current.current = {
       controller: task,
+      restoreOnFailure,
       kind:
         !signedFallback && (channel || (mounted && !mounted.post))
           ? "saved-history"
@@ -989,6 +1068,22 @@ export function useMessageNavigation(
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
     let presented = false;
     let watch: ReturnType<typeof watchChannelReturn> | undefined;
+    // A refusal consumes the unavailable origin. A retryable failure keeps
+    // it. Both must leave the linked message visible unless navigation moved on.
+    function fail(notice: ReturnFailure) {
+      if (current.current?.controller !== task || task.signal.aborted) return;
+      if (
+        restoreOnFailure &&
+        !presented &&
+        counter.current === requestId &&
+        (notice === "unavailable" ||
+          publishedReading?.getSnapshot() === previous)
+      )
+        restoreOnFailure(
+          navigator.onLine || notice === "unavailable" ? notice : "offline",
+        );
+      else setReadingNotice(notice);
+    }
     let attemptSignal = task.signal;
     let consume: (() => boolean) | undefined;
     try {
@@ -1112,11 +1207,13 @@ export function useMessageNavigation(
         return;
       }
       if (result.kind !== "ready") {
-        if (result.kind === "offline") setReadingNotice("offline");
-        else if (result.kind === "unavailable") setReadingNotice("unavailable");
+        if (result.kind === "offline") fail("offline");
+        else if (result.kind === "unavailable") fail("unavailable");
+        else if (result.kind === "superseded" && restoreOnFailure)
+          fail("failed");
         else if (result.kind === "failed") {
           if (result.reason === "unauthorized") sessionIssue(result.reason);
-          else setReadingNotice("failed");
+          else fail("failed");
         }
         return;
       }
@@ -1125,7 +1222,7 @@ export function useMessageNavigation(
       attemptSignal = signal;
       consume = commit;
       function unavailable() {
-        if (commit()) setReadingNotice("unavailable");
+        if (commit()) fail("unavailable");
       }
       if (local && mounted && feed) {
         if (!mounted.post || (post.id === origin.rootId && !feed.hasRoot())) {
@@ -1162,14 +1259,14 @@ export function useMessageNavigation(
         );
         signal.throwIfAborted();
         if (!refreshed) {
-          setReadingNotice("failed");
+          fail("failed");
           return;
         }
         sidebar = await connection.readTeamSidebar(team.id);
         signal.throwIfAborted();
       }
       if (!sidebar) {
-        setReadingNotice("failed");
+        fail("failed");
         return;
       }
       if (!cached && channel && sourceTeam) {
@@ -1186,16 +1283,20 @@ export function useMessageNavigation(
         signal.throwIfAborted();
         if (access.kind === "unavailable") return unavailable();
         if (access.kind !== "ready") {
-          setReadingNotice("failed");
+          fail("failed");
           return;
         }
       } else if (
         !sidebar.data.channels.some(({ id }) => id === origin.channelId)
       )
         return unavailable();
-      let prepared: PreparedConversation | undefined = cached
-        ? { ...cached.prepared, takeSaved: watch?.take }
-        : undefined;
+      // Inbox returns only carry the thread window. The channel behind
+      // the list keeps its own reading position.
+      const channelWindow = (window?: PreparedConversation) =>
+        window && { ...window, takeSaved: watch?.take };
+      let prepared: PreparedConversation | undefined = channelWindow(
+        cached?.prepared,
+      );
       if (!prepared && !origin.inbox) {
         const result = await prepareFocusedConversation(
           connection,
@@ -1208,7 +1309,7 @@ export function useMessageNavigation(
         if (result.status === "unavailable" || result.status === "inaccessible")
           return unavailable();
         if (result.status !== "ready") {
-          setReadingNotice(result.status === "offline" ? "offline" : "failed");
+          fail(result.status === "offline" ? "offline" : "failed");
           return;
         }
         prepared = result;
@@ -1233,14 +1334,23 @@ export function useMessageNavigation(
         }
         signal.throwIfAborted();
         const { unavailable: reason, up, down } = reader.getSnapshot();
-        if (reason === "forbidden" || reason === "limited")
-          return unavailable();
         if (reason === "unauthorized" || reason === "session") {
           sessionIssue(reason);
           return;
         }
-        if (up.status === "error" || down.status === "error") {
-          setReadingNotice("failed");
+        if (
+          reason === "forbidden" ||
+          reason === "limited" ||
+          (origin.inbox &&
+            (reason === "deleted" || reader.isPostRestricted(post)))
+        )
+          return unavailable();
+        if (
+          up.status === "error" ||
+          down.status === "error" ||
+          (origin.inbox && !reader.hasPost(post.id))
+        ) {
+          fail("failed");
           return;
         }
       }
@@ -1252,15 +1362,7 @@ export function useMessageNavigation(
       const verifyTeam =
         channel && team.id !== fromTeam
           ? async () => {
-              // Read team selection and channel membership atomically. A
-              // retained sidebar alone cannot confirm a departed team.
-              const snapshot = await connection.readTeamSidebar(team.id, {
-                requireSelected: true,
-              });
-              signal.throwIfAborted();
-              if (!snapshot) return false;
-              const { selectionSettings, ...rooms } = snapshot;
-              const access = await readVisitSidebar(
+              const access = await readSelectedVisitSidebar(
                 connection,
                 {
                   teamId: team.id,
@@ -1268,8 +1370,6 @@ export function useMessageNavigation(
                   userId: channel.userId,
                 },
                 signal,
-                rooms,
-                selectionSettings ?? null,
               );
               if (access.kind !== "ready") {
                 refused = access.kind === "unavailable";
@@ -1302,7 +1402,7 @@ export function useMessageNavigation(
                 post = fresh.post;
                 threadRoot = fresh.seed.root;
                 acceptedSidebar = fresh.sidebar;
-                prepared = { ...fresh.prepared, takeSaved: watch.take };
+                prepared = channelWindow(fresh.prepared);
                 watch.holdThread(fresh.seed);
                 // Membership can change during the replacement read. Leave
                 // any further edits visible to the timeline handoff.
@@ -1319,15 +1419,46 @@ export function useMessageNavigation(
           () => {
             if (!commit()) return;
             presented = true;
+            if (current.current?.controller === task)
+              current.current.restoreOnFailure = undefined;
+            const destination =
+              origin.inbox &&
+              scope &&
+              position?.request.kind === "focus" &&
+              position.request.teamId === fromTeam &&
+              position.request.post.channelId === scope.channelId
+                ? position.request.post
+                : undefined;
+            const previousTeam =
+              destination && directory.teams.find(({ id }) => id === fromTeam);
             const rearm = cached?.seed && publishedReading.prepareRetry(origin);
-            const retry =
+            const recover =
               rearm &&
-              (() => {
+              ((reason: ThreadHandoffFailure = "missing") => {
                 if (counter.current !== requestId) return;
-                rearm();
-                if (publishedReading.getSnapshot() !== origin) return;
+                if (reason !== "refused") {
+                  rearm();
+                  if (publishedReading.getSnapshot() !== origin) return;
+                }
                 setPosition(null);
-                retrySigned(origin, collapsedThreads, scope);
+                const restore: RestoreDestination | undefined =
+                  destination && previousTeam && scope
+                    ? (notice) => {
+                        void restoreDestination(
+                          team.id,
+                          previousTeam,
+                          destination,
+                          scope.userId,
+                          notice,
+                        );
+                      }
+                    : undefined;
+                if (reason !== "missing") {
+                  const notice =
+                    reason === "refused" ? "unavailable" : "failed";
+                  if (restore) restore(notice);
+                  else setReadingNotice(notice);
+                } else retrySigned(origin, collapsedThreads, scope, restore);
               });
             setPosition({
               request: {
@@ -1337,8 +1468,8 @@ export function useMessageNavigation(
                 teamId: team.id,
                 post,
                 prepared:
-                  prepared && retry
-                    ? { ...prepared, onSavedMiss: retry }
+                  prepared && recover
+                    ? { ...prepared, onSavedMiss: recover }
                     : prepared,
               },
               sidebar: acceptedSidebar,
@@ -1348,7 +1479,7 @@ export function useMessageNavigation(
                 thread,
                 threadRoot,
                 fromHistory: !!cached,
-                retry,
+                recover,
                 savedWindow: watch,
               },
               ...(origin.collection?.kind === "saved-team" && {
@@ -1376,7 +1507,7 @@ export function useMessageNavigation(
           current.current?.controller === task
         ) {
           if (!navigator.onLine) {
-            setReadingNotice("offline");
+            fail("offline");
             return;
           }
           // The tentative selection has rolled back. The Back step remains
@@ -1394,16 +1525,15 @@ export function useMessageNavigation(
           );
           if (access.kind === "unavailable") return unavailable();
         }
-        setReadingNotice("failed");
+        fail("failed");
       }
     } catch (cause) {
       if (!attemptSignal.aborted && current.current?.controller === task) {
         const issue = workspaceFailure(cause, "network");
         if (issue === "unauthorized" || issue === "session")
           sessionIssue(issue);
-        else if (issue === "forbidden" && consume?.())
-          setReadingNotice("unavailable");
-        else setReadingNotice("failed");
+        else if (issue === "forbidden" && consume?.()) fail("unavailable");
+        else fail("failed");
       }
     } finally {
       if (!presented) {

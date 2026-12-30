@@ -51,6 +51,7 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { readingCollection } from "./published-reading-history.ts";
+import * as threadPane from "./ThreadPane.tsx";
 
 test.each([
   { kind: "all" },
@@ -604,6 +605,28 @@ function refuseRoot(account: ReturnType<typeof boot>["account"]) {
 
 test.each([
   { cross: false, status: 0 },
+  { cross: false, status: 0, saved: "offline" },
+  { cross: true, status: 0, saved: "offline" },
+  { cross: false, status: 0, saved: "slow" },
+  { cross: false, status: 0, saved: "verified edit" },
+  { cross: false, status: 0, saved: "verified edit after typing" },
+  { cross: true, status: 0, saved: "projection during recovery" },
+  { cross: true, status: 0, saved: "withheld projection during recovery" },
+  { cross: true, status: 0, saved: "superseded probe during recovery" },
+  { cross: true, status: 0, saved: "withheld local reply" },
+  { cross: true, status: 0, saved: "deleted local root" },
+  { cross: false, status: 0, saved: "deleted local root" },
+  { cross: false, status: 0, saved: "expired" },
+  { cross: true, status: 0, saved: "expired" },
+  { cross: true, status: 0, saved: "disconnect during recovery" },
+  { cross: true, status: 0, saved: "unreachable during recovery" },
+  { cross: true, status: 0, saved: "deleted during recovery" },
+  { cross: true, status: 0, saved: "superseded during recovery" },
+  { cross: false, status: 0, saved: "removed" },
+  { cross: false, status: 0, saved: "reopen" },
+  { cross: false, status: 404, saved: "withdrawn" },
+  { cross: true, status: 0, saved: "offline miss" },
+  { cross: true, status: 0, saved: "revoked", unread: "denied" },
   { cross: false, status: 0, probeResult: "storage failure" },
   { cross: false, status: 0, probeResult: "unrelated deletion" },
   { cross: false, status: 0, probeResult: "hidden elsewhere" },
@@ -620,8 +643,8 @@ test.each([
   { cross: true, status: 0, unread: "large first page" },
   { cross: true, status: 0, unread: "large second page" },
 ])(
-  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread, probe $probeResult)",
-  async ({ cross, status, unread, probeResult }) => {
+  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread, probe $probeResult, history $saved)",
+  async ({ cross, status, unread, probeResult, saved }) => {
     const { account, targetInfo } = boot({ cross });
     const inboxRoot = { ...root, channelId: cross ? other : design };
     const initial = {
@@ -762,6 +785,12 @@ test.each([
         account.notifyChannelHistoryChanged(design, undefined, [
           { ...destination, kind: "save", rootId: null, messageSource: null },
         ]);
+      if (returnAttempted && id === continued.id) {
+        if (saved === "deleted during recovery")
+          throw new ResponseError(new Response(null, { status: 404 }));
+        if (saved?.startsWith("superseded"))
+          throw new PostObservationSuperseded();
+      }
       if (returnAttempted && status && id === continued.id)
         throw new ResponseError(new Response(null, { status }));
       const post = posts.get(id);
@@ -927,9 +956,154 @@ test.each([
       account.readFollowedThreads.mock.calls
         .slice(beforeReturn)
         .map(([query]) => query.before);
+    // Keep the original signed fallback scenarios, including both cursors,
+    // a missing target and the list denying access after returning.
+    const refused =
+      saved === "withheld local reply" || saved === "deleted local root";
+    const offline =
+      refused ||
+      saved === "offline" ||
+      saved === "offline miss" ||
+      saved === "expired";
+    const edit = saved?.startsWith("verified edit");
+    const projectionRefused = saved?.endsWith("projection during recovery");
+    const superseded = saved?.startsWith("superseded");
+    const localProbe = saved === "superseded probe during recovery";
+    if (projectionRefused) {
+      const readPage = account.readThreadPage.getMockImplementation();
+      if (!readPage) throw Error("Missing page fixture");
+      account.readThreadPage.mockImplementation(async (...args) => {
+        account.readThreadWindow.mockResolvedValue({
+          kind: "unavailable",
+          reason:
+            saved === "withheld projection during recovery"
+              ? "reply"
+              : "deleted",
+        });
+        return readPage(...args);
+      });
+    }
+    const disconnect = saved === "disconnect during recovery";
+    const unreachable = saved === "unreachable during recovery";
+    if (unreachable)
+      account.readThreadPage.mockRejectedValueOnce(
+        new TypeError("Failed to fetch"),
+      );
+    if (disconnect) {
+      const readPage = account.readThreadPage.getMockImplementation();
+      if (!readPage) throw Error("Missing page fixture");
+      account.readThreadPage.mockImplementationOnce(async (...args) => {
+        await held.promise;
+        return readPage(...args);
+      });
+    }
+    const Pane = threadPane.ThreadPane;
+    const delayed =
+      refused || saved === "expired" || saved?.endsWith("during recovery")
+        ? vi.spyOn(threadPane, "ThreadPane").mockImplementation((props) => (
+            <Pane
+              {...props}
+              takeThreadSeed={
+                props.takeThreadSeed &&
+                (() => {
+                  account.readThreadWindow.mockResolvedValueOnce(
+                    refused || localProbe
+                      ? {
+                          kind: "unavailable",
+                          reason:
+                            localProbe || saved === "withheld local reply"
+                              ? "reply"
+                              : "deleted",
+                        }
+                      : { kind: "missing" },
+                  );
+                  return undefined;
+                })
+              }
+            />
+          ))
+        : undefined;
+    if (!saved || saved === "offline miss")
+      account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
+    if (edit || saved === "slow" || saved === "withdrawn") {
+      const readDestination =
+        account.readPostDestination.getMockImplementation();
+      if (!readDestination) throw Error("Missing destination fixture");
+      account.readPostDestination.mockImplementation(async (...args) => {
+        await held.promise;
+        return readDestination(...args);
+      });
+    }
+    const checks = account.readPostDestination.mock.calls.length;
+    const marks = account.markFollowedThreadRead.mock.calls.length;
+    if (offline) changeNetwork(false);
     returnAttempted = true;
-    fireEvent.click(await readingBack());
-    if (status) {
+    const back = await readingBack();
+    if (isMobile && offline) pressBack();
+    else fireEvent.click(back);
+    if (delayed) {
+      try {
+        if (disconnect) {
+          await waitFor(() =>
+            expect(account.readThreadPage.mock.calls.length).toBeGreaterThan(
+              returnPageStart,
+            ),
+          );
+          changeNetwork(false);
+          await act(async () => held.resolve());
+        }
+        await screen.findByText(
+          refused || projectionRefused || saved === "deleted during recovery"
+            ? "Message unavailable"
+            : unreachable || superseded
+              ? "Couldn’t go back"
+              : "Couldn’t go back: you’re offline",
+        );
+        expect(
+          screen.queryByRole("link", { name: "Second occurrence" }),
+        ).toBeNull();
+        expect(await screen.findByText(destination.message)).toBeTruthy();
+        expect((await account.readJoinedTeams())?.selectedTeam).toBe(
+          cross ? summer : winter,
+        );
+        if (
+          refused ||
+          projectionRefused ||
+          saved === "deleted during recovery"
+        ) {
+          expect(observedReadingHistory().getSnapshot()).toBeUndefined();
+          if (refused) {
+            expect(account.readPostDestination).toHaveBeenCalledTimes(checks);
+            changeNetwork(true);
+          }
+          return;
+        }
+        expect(observedReadingHistory().getSnapshot()?.postId).toBe(
+          continued.id,
+        );
+        if (superseded) return;
+        if (disconnect) {
+          changeNetwork(true);
+          return;
+        }
+      } finally {
+        delayed.mockRestore();
+      }
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Try again",
+          description: /Couldn’t go back/,
+        }),
+      );
+    }
+    if (saved === "offline miss") {
+      await screen.findByText("Couldn’t go back: you’re offline");
+      expect(screen.getByText(destination.message)).toBeTruthy();
+      expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+      expect(account.readPostDestination).toHaveBeenCalledTimes(checks);
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    }
+    if (status && !saved) {
       const note = await screen.findByText("Message unavailable", {
         exact: true,
       });
@@ -947,10 +1121,129 @@ test.each([
       expect(document.activeElement).toBe(link);
       expect(link.closest(".thread-feed")).toBeTruthy();
       const list = screen.queryByRole("button", { name: /Published root/ });
+      if (offline && cross) return;
       if (unread) expect(list).toBeNull();
       else expect(list?.closest("[hidden]")).toBeNull();
     });
     expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(home);
+    if (saved === "reopen") {
+      pressBack();
+      const row = await screen.findByRole("button", { name: /Published root/ });
+      await waitFor(() => expect(document.activeElement).toBe(row));
+      changeNetwork(false);
+      account.readThreadWindow.mockResolvedValue({
+        kind: "ready",
+        root: inboxRoot,
+        replies: [{ ...continued, message: "Ordinary discussion window" }],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      });
+      fireEvent.click(row);
+      expect(
+        await screen.findByText("Ordinary discussion window"),
+      ).toBeTruthy();
+      changeNetwork(true);
+      return;
+    }
+    if (saved === "removed") {
+      const field = await screen.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        replyField,
+      );
+      field.setSelectionRange(2, 8);
+      act(() =>
+        account.notifySourceChanged(inboxRoot.channelId, {
+          kind: "deleted",
+          postId: inboxRoot.id,
+          rootId: null,
+        }),
+      );
+      await waitFor(() => expect(field.readOnly).toBe(true));
+      expect(screen.getByRole("textbox", replyField)).toBe(field);
+      expect(field.value).toBe(replyDraft);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([2, 8]);
+      return;
+    }
+    if (saved === "withdrawn") {
+      await act(async () => held.resolve());
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("link", { name: "Second occurrence" }),
+        ).toBeNull(),
+      );
+      expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+        home,
+      );
+      return;
+    }
+    if (edit) {
+      const field = await screen.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        replyField,
+      );
+      const typing = saved === "verified edit after typing";
+      if (typing) field.focus();
+      const changed = {
+        ...continued,
+        message: "Edited source without the link",
+        updateAt: continued.updateAt + 1,
+      };
+      account.readThreadPage.mockResolvedValue({
+        kind: "page",
+        root: {
+          ...inboxRoot,
+          messageSource: undefined,
+          rootId: "",
+          deleteAt: 0,
+        },
+        replies: [{ ...changed, messageSource: undefined, deleteAt: 0 }],
+        next: null,
+      });
+      account.readThreadWindow.mockResolvedValue({
+        kind: "ready",
+        root: inboxRoot,
+        replies: [changed],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      });
+      await act(async () => held.resolve());
+      const text = await screen.findByText(changed.message);
+      expect(
+        document.activeElement === (typing ? field : text.closest("article")),
+      ).toBe(true);
+      if (!typing)
+        await screen.findByText(
+          "The link is gone because the message was edited",
+        );
+      return;
+    }
+    if (offline || saved === "slow") {
+      if (offline)
+        expect(account.readPostDestination).toHaveBeenCalledTimes(checks);
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(marks);
+      expect(account.readThreadWindow).toHaveBeenCalledWith(
+        expect.objectContaining({
+          teamId: winter,
+          channelId: inboxRoot.channelId,
+          rootId: root.id,
+          position: { kind: "around", postId: continued.id },
+        }),
+        expect.anything(),
+      );
+      expect(account.readThreadPage.mock.calls.length).toBe(returnPageStart);
+      expect(
+        (await screen.findByRole<HTMLTextAreaElement>("textbox", replyField))
+          .value,
+      ).toBe(replyDraft);
+      if (offline) changeNetwork(true);
+      else await act(async () => held.resolve());
+      await waitFor(() =>
+        expect(account.readThreadPage.mock.calls.length).toBeGreaterThan(
+          returnPageStart,
+        ),
+      );
+      return;
+    }
     if (!cross) {
       await waitFor(() =>
         expect(
@@ -980,6 +1273,12 @@ test.each([
               [winter, undefined],
               [summer, undefined],
               [winter, undefined],
+              ...(unreachable
+                ? [
+                    [summer, undefined],
+                    [winter, undefined],
+                  ]
+                : []),
               [winter, initial.id],
             ]
           : [[winter, undefined]],
@@ -991,7 +1290,11 @@ test.each([
     if (unread === "denied") {
       await act(async () => releasePage());
       expect(
-        await screen.findByText("This discussion is no longer available."),
+        await screen.findByText(
+          saved
+            ? "You don’t have access to this discussion"
+            : "This discussion is no longer available.",
+        ),
       ).toBeTruthy();
       expect(
         screen.queryByRole("link", { name: "Second occurrence" }),
@@ -1370,7 +1673,9 @@ test.each([
     expect(await pending).toEqual(
       change === "network"
         ? { kind: "failed", reason: "network" }
-        : { kind: change === "403" ? "unavailable" : "cancelled" },
+        : change === "source" || change === "root"
+          ? { kind: "superseded" }
+          : { kind: change === "403" ? "unavailable" : "cancelled" },
     );
     account.readPostAnchor.mockImplementation(readAnchor);
     if (change === "closed window") {
