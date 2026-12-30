@@ -23,6 +23,7 @@ export function usePublishedReadingReturn({
   online,
   chosen,
   collapsed,
+  dismissed,
   savedLatest,
   onVerified,
   onVerificationFailure,
@@ -37,6 +38,7 @@ export function usePublishedReadingReturn({
   online: boolean;
   chosen: string | null;
   collapsed?: boolean;
+  dismissed: boolean;
   savedLatest: boolean;
   onVerified: (requestId: number) => void;
   onVerificationFailure: (
@@ -65,7 +67,7 @@ export function usePublishedReadingReturn({
     },
   );
   const savedFocus =
-    linkPlacement?.fromHistory && (readingReady || savedLatest)
+    linkPlacement?.fromHistory && (readingReady || dismissed || savedLatest)
       ? focusRequest
       : undefined;
   const savedPost = savedFocus?.post;

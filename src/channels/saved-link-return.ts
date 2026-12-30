@@ -9,6 +9,7 @@ import { prepareFocusedConversation } from "./prepare-focused-conversation.ts";
 import type { PublishedReadingOrigin } from "./published-reading-history.ts";
 import { threadHistoryAccount } from "./read-saved-thread.ts";
 import {
+  recoverThreadProbe,
   type StoredThreadSeed,
   threadJumpPost,
 } from "./thread-reply-window.ts";
@@ -180,11 +181,12 @@ export async function savedLinkReturn(
       return { ...visit, post: anchor, prepared, seed: undefined } as const;
 
     const history = threadHistoryAccount(connection, teamId);
-    const local = await history.readJumpWindow(
-      { channelId, rootId, collapsedThreads },
-      signal,
-      { id: postId, lookup: "return" },
-    );
+    const local = await history
+      .readJumpWindow({ channelId, rootId, collapsedThreads }, signal, {
+        id: postId,
+        lookup: "return",
+      })
+      .catch(recoverThreadProbe);
     signal.throwIfAborted();
     if (
       blocked() ||

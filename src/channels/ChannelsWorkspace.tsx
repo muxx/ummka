@@ -4082,18 +4082,15 @@ export function ChannelsWorkspace({
       inbox.visible && selection && eventThread.current
         ? { ...eventThread.current, teamId: team.id }
         : undefined,
-      returnScope(),
+      directoryDenied
+        ? undefined
+        : {
+            userId,
+            teamId: team.id,
+            channelId: chosen,
+            access: channelHistoryAccess,
+          },
     );
-  }
-  function returnScope() {
-    return directoryDenied
-      ? undefined
-      : {
-          userId,
-          teamId: team.id,
-          channelId: chosen,
-          access: channelHistoryAccess,
-        };
   }
   const traversalLabel = resultBackLabel(language, traversalSource?.kind);
   // A list over the mounted timeline already owns its close and scroll restoration.
@@ -4315,6 +4312,9 @@ export function ChannelsWorkspace({
     online,
     chosen,
     collapsed: settings?.collapsedThreads,
+    dismissed:
+      closedRequest === focusRequest?.requestId &&
+      timeline.focus?.requestId === focusRequest?.requestId,
     savedLatest: Boolean(
       awaitingVerification && timeline.latestJump === "saved",
     ),
@@ -5689,12 +5689,7 @@ export function ChannelsWorkspace({
                         : visibleLinkPlacement?.savedWindow
                           ? (ready) => {
                               if (ready) setOpenedLink(focusRequest?.requestId);
-                              else if (focusRequest)
-                                readingReturn?.expired?.(
-                                  focusRequest.requestId,
-                                  settings.collapsedThreads,
-                                  returnScope(),
-                                );
+                              else visibleLinkPlacement.retry?.();
                             }
                           : undefined
                     }

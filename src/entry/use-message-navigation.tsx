@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -129,7 +130,7 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
-    retry?: () => boolean;
+    retry?: () => void;
     savedWindow?: Pick<
       ReturnType<typeof watchChannelReturn>,
       "takeThread" | "close"
@@ -242,11 +243,6 @@ export type MessageNavigation = {
     back: (
       collapsedThreads: boolean,
       inbox?: ActiveInbox,
-      scope?: ChannelReturnScope,
-    ) => void;
-    expired?: (
-      requestId: number,
-      collapsedThreads: boolean,
       scope?: ChannelReturnScope,
     ) => void;
     landed: (requestId: number, notice?: PublishedLinkLanding) => void;
@@ -892,6 +888,27 @@ export function useMessageNavigation(
       if (current.current?.controller === task) current.current = null;
     }
   }
+  // Either reader can lose its prepared window. Recover against the
+  // selected team at mount, which may differ from the team we left.
+  const retrySigned = useEffectEvent(
+    (
+      origin: PublishedReadingOrigin,
+      collapsedThreads: boolean,
+      scope?: ChannelReturnScope,
+    ) => {
+      if (!navigator.onLine) {
+        setReadingNotice("offline");
+        return;
+      }
+      const team = directory?.teams.find(({ id }) => id === origin.teamId);
+      if (!team) {
+        setReadingNotice("unavailable");
+        return;
+      }
+      if (current.current?.kind === "saved-history") current.current = null;
+      void returnToReading(collapsedThreads, undefined, scope, team);
+    },
+  );
   async function returnToReading(
     collapsedThreads: boolean,
     inbox?: ActiveInbox,
@@ -1306,12 +1323,11 @@ export function useMessageNavigation(
             const retry =
               rearm &&
               (() => {
-                if (counter.current !== requestId) return false;
+                if (counter.current !== requestId) return;
                 rearm();
-                if (publishedReading.getSnapshot() !== origin) return false;
+                if (publishedReading.getSnapshot() !== origin) return;
                 setPosition(null);
-                setReadingNotice("offline");
-                return true;
+                retrySigned(origin, collapsedThreads, scope);
               });
             setPosition({
               request: {
@@ -1549,25 +1565,6 @@ export function useMessageNavigation(
               : undefined,
           notice: readingNotice,
           back: returnToReading,
-          expired(id, collapsedThreads, scope) {
-            const saved = position?.readingReturn;
-            if (
-              position?.request.requestId !== id ||
-              !saved?.retry?.() ||
-              !navigator.onLine
-            )
-              return;
-            const team = directory?.teams.find(
-              ({ id }) => id === saved.origin.teamId,
-            );
-            if (!team) {
-              setReadingNotice("unavailable");
-              return;
-            }
-            if (current.current?.kind === "saved-history")
-              current.current = null;
-            void returnToReading(collapsedThreads, undefined, scope, team);
-          },
           landed(requestId: number, notice?: PublishedLinkLanding) {
             if (position?.request.requestId !== requestId) return;
             if (notice) setReadingNotice(notice);

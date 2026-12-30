@@ -201,6 +201,17 @@ export type StoredThreadSeed = {
 };
 // A root jump needs the start of the discussion, not a local tail containing
 // the same root. Check the same identity and edge for mounted and reopened links.
+// Failed storage probes can use the signed route. A denial or a newer
+// observation must still stop this navigation.
+export function recoverThreadProbe(error: unknown) {
+  if (
+    error instanceof PostObservationSuperseded ||
+    !mayKeepCache(workspaceFailure(error, "storage"))
+  )
+    throw error;
+  return { kind: "missing" as const };
+}
+
 export function threadJumpPost(
   seed: StoredThreadSeed,
   { channelId, rootId }: Pick<Scope, "channelId" | "rootId">,
@@ -1982,16 +1993,8 @@ export function openThreadReplyWindow(
         const local = await account
           .readJumpWindow?.(scope, signal, target)
           .catch((error: unknown) => {
-            // A failed probe says nothing about a link to another channel.
-            // Keep the normal routing path available unless access was denied.
-            if (
-              !target ||
-              !("lookup" in target) ||
-              error instanceof PostObservationSuperseded ||
-              !mayKeepCache(workspaceFailure(error, "storage"))
-            )
-              throw error;
-            return { kind: "missing" as const };
+            if (!target || !("lookup" in target)) throw error;
+            return recoverThreadProbe(error);
           });
         signal.throwIfAborted();
         // A miss publishes nothing. A refusal can describe the source
