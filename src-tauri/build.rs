@@ -47,7 +47,11 @@ fn prepare_linux_entry_art() {
 fn main() {
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
-        cc::Build::new()
+        let mut password = cc::Build::new();
+        if cfg!(feature = "ios-session-check") {
+            password.define("UMMKA_PASSWORD_PROBE", None);
+        }
+        password
             .file("native/ios/PasswordView.m")
             .flag("-fobjc-arc")
             .warnings_into_errors(true)

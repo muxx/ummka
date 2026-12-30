@@ -32,8 +32,8 @@ if [[ $# == 2 ]]; then
             "simctl delete") echo "delete $3" >> events ;;
             "xcresulttool export")
                 mkdir -p "$7"
-                echo '[{"attachments":[{"suggestedHumanReadableName":"PasswordEntry_1.png","exportedFileName":"id.png"}]}]' > "$7/manifest.json"
-                touch "$7/id.png" ;;
+                echo '[{"attachments":[{"suggestedHumanReadableName":"PasswordEntry_1.png","exportedFileName":"id.png"},{"suggestedHumanReadableName":"DarkPassword_1.png","exportedFileName":"dark.png"}]}]' > "$7/manifest.json"
+                touch "$7/id.png" "$7/dark.png" ;;
             "xcresulttool get")
                 if [[ $scenario == empty ]]; then
                     echo '{"result":"Passed","totalTestCount":0,"passedTests":0,"skippedTests":0}'

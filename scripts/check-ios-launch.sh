@@ -77,10 +77,12 @@ check_device() (
     echo "Verified native password entry, rejection, Back and sign-in on $type"
     xcrun xcresulttool export attachments --path "$result" --output-path "$tools/$type-images"
     mkdir -p artifacts/ios-launch
-    local image
-    image=$(jq -er 'first(.[].attachments[] | select(.suggestedHumanReadableName | startswith("PasswordEntry"))
-        | .exportedFileName)' "$tools/$type-images/manifest.json")
-    cp "$tools/$type-images/$image" "artifacts/ios-launch/$type-password.png"
+    local image name
+    for name in PasswordEntry DarkPassword; do
+        image=$(jq -er --arg name "$name" 'first(.[].attachments[] | select(.suggestedHumanReadableName | startswith($name))
+            | .exportedFileName)' "$tools/$type-images/manifest.json")
+        cp "$tools/$type-images/$image" "artifacts/ios-launch/$type-$name.png"
+    done
     check_sessions "$device"
 )
 

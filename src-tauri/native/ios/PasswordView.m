@@ -10,7 +10,7 @@ typedef void (^PasswordAction)(NSString *, NSString *);
 @property(nonatomic, strong) UIStackView *card;
 @property(nonatomic, strong) UIImageView *sky, *brand;
 @property(nonatomic, strong) UIButton *back, *eye, *submit;
-@property(nonatomic, strong) UILabel *error, *missingLogin, *missingPassword;
+@property(nonatomic, strong) UILabel *error, *missingLogin;
 @property(nonatomic, strong) UITextField *login, *password;
 @end
 
@@ -36,7 +36,7 @@ static CGFloat headerTop(CGRect safe, CGRect keyboard) {
     return CGRectGetMinY(safe);
 }
 
-#if TARGET_OS_SIMULATOR
+#if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
 bool UmmkaPasswordKeyboardCheck(void) {
     CGRect form = CGRectMake(0, 80, 820, 1080);
     CGRect middle = CGRectMake(360, 530, 320, 260);
@@ -179,13 +179,12 @@ bool UmmkaPasswordKeyboardCheck(void) {
                          style:UIFontTextStyleTitle3];
     title.accessibilityTraits |= UIAccessibilityTraitHeader;
     [self.card setCustomSpacing:14 afterView:title];
-    self.error = [self errorLabel];
     self.login = [self field:self.identifier type:UITextContentTypeUsername];
     self.missingLogin = [self errorLabel];
     self.login.keyboardType = UIKeyboardTypeEmailAddress;
     self.login.returnKeyType = UIReturnKeyNext;
     self.password = [self field:self.russian ? @"Пароль" : @"Password" type:UITextContentTypePassword];
-    self.missingPassword = [self errorLabel];
+    self.error = [self errorLabel];
     self.password.returnKeyType = UIReturnKeyGo;
     self.eye = [self icon:@"eye" title:@"" action:@selector(togglePassword)];
     self.password.rightView = self.eye;
@@ -268,15 +267,17 @@ bool UmmkaPasswordKeyboardCheck(void) {
         field.layer.borderColor = (field.isFirstResponder ? self.submit.tintColor : UIColor.secondaryLabelColor).CGColor;
         if (!field.isFirstResponder) continue;
         CGRect rect = [field convertRect:field.bounds toView:self.scroll];
-        UILabel *problem = field == self.login ? self.missingLogin : self.missingPassword;
-        if (problem.hidden) problem = self.error;
+        UILabel *problem = field == self.login ? self.missingLogin : self.error;
         if (!problem.hidden) {
             CGRect error = [problem convertRect:problem.bounds toView:self.scroll];
             CGRect both = CGRectUnion(rect, error);
-            if (both.size.height < height - 12) rect = both;
+            // Prioritize the start of the message when even this pair is
+            // taller than the viewport. The full card remains scrollable.
+            rect = both.size.height <= height ? both : error;
+            rect.size.height = MIN(rect.size.height, height);
         }
         CGFloat bottom = CGRectGetMaxY([self.submit convertRect:self.submit.bounds toView:self.scroll]);
-        if (bottom - rect.origin.y < height - 12) rect.size.height = bottom - rect.origin.y + 8;
+        if (bottom - rect.origin.y < height - 12) rect.size.height = MAX(rect.size.height, bottom - rect.origin.y + 8);
         [self.scroll scrollRectToVisible:rect animated:NO];
     }
 }
@@ -300,13 +301,13 @@ bool UmmkaPasswordKeyboardCheck(void) {
         [self.password becomeFirstResponder];
         return NO;
     } else if (field == self.password && !self.password.text.length) {
-        problem = self.missingPassword;
+        problem = self.error;
         problem.text = self.russian ? @"Введите пароль." : @"Enter your password.";
     } else {
         [self signIn];
         return NO;
     }
-    self.error.hidden = YES;
+    self.error.hidden = self.missingLogin.hidden = YES;
     problem.hidden = NO;
     [self.view setNeedsLayout];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, problem.text);
@@ -327,7 +328,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
 }
 
 - (void)edited {
-    self.error.hidden = self.missingLogin.hidden = self.missingPassword.hidden = YES;
+    self.error.hidden = self.missingLogin.hidden = YES;
     self.submit.enabled = !self.busy && self.password.text.length && [self hasLogin];
     NSString *title = self.busy ? (self.russian ? @"Входим…" : @"Signing in…") : (self.russian ? @"Войти" : @"Sign in");
     [self.submit setTitle:title forState:UIControlStateNormal];
@@ -384,6 +385,12 @@ bool UmmkaOpenPassword(UIView *view, NSString *attempt, NSString *server, NSStri
     page.russian = russian;
     page.action = action;
     page.overrideUserInterfaceStyle = (UIUserInterfaceStyle)appearance;
+#if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
+    if ([NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-login"]) {
+        page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryExtraExtraExtraLarge;
+    }
+#endif
     page.modalPresentationStyle = UIModalPresentationFullScreen;
     active = page;
     [root presentViewController:page animated:NO completion:nil];

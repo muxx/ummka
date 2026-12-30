@@ -170,6 +170,18 @@
     [login tap];
     [login typeText:@" boris "];
     [secret tap];
+    [secret typeText:@"fixture"];
+    [submit tap];
+    XCUIElement *rejected = app.staticTexts[@"Проверьте логин и пароль."];
+    XCTAssertTrue([rejected waitForExistenceWithTimeout:10]);
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+    XCTAssertGreaterThanOrEqual(CGRectGetMinY(secret.frame), CGRectGetMaxY(app.buttons[@"Назад"].frame));
+    XCTAssertGreaterThanOrEqual(CGRectGetMinY(rejected.frame), CGRectGetMaxY(secret.frame));
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(rejected.frame), CGRectGetMinY(keyboard.frame));
+    XCTAttachment *dark = [XCTAttachment attachmentWithScreenshot:app.screenshot];
+    dark.name = @"DarkPassword";
+    dark.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:dark];
     [secret typeText:@" valid "];
     [self expectPasswordResult];
     [submit tap];
