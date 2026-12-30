@@ -5704,6 +5704,7 @@ export function ChannelsWorkspace({
                     onLocalRead={(ready) => {
                       if (visibleLinkPlacement?.savedWindow) {
                         if (!ready && focusRequest) {
+                          if (selection) inbox.pause();
                           visibleLinkPlacement.retry?.();
                           return;
                         }

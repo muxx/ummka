@@ -51,6 +51,7 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { readingCollection } from "./published-reading-history.ts";
+import * as threadPane from "./ThreadPane.tsx";
 
 test.each([
   { kind: "all" },
@@ -607,6 +608,7 @@ test.each([
   { cross: false, status: 0, saved: "offline" },
   { cross: true, status: 0, saved: "offline" },
   { cross: false, status: 0, saved: "slow" },
+  { cross: false, status: 0, saved: "expired" },
   { cross: false, status: 404, saved: "withdrawn" },
   { cross: true, status: 0, saved: "offline miss" },
   { cross: true, status: 0, saved: "revoked", unread: "denied" },
@@ -935,7 +937,26 @@ test.each([
         .map(([query]) => query.before);
     // Keep the original signed fallback scenarios, including both cursors,
     // a missing target and the list denying access after returning.
-    const offline = saved === "offline" || saved === "offline miss";
+    const offline =
+      saved === "offline" || saved === "offline miss" || saved === "expired";
+    const Pane = threadPane.ThreadPane;
+    const delayed =
+      saved === "expired"
+        ? vi.spyOn(threadPane, "ThreadPane").mockImplementation((props) => (
+            <Pane
+              {...props}
+              takeThreadSeed={
+                props.takeThreadSeed &&
+                (() => {
+                  account.readThreadWindow.mockResolvedValueOnce({
+                    kind: "missing",
+                  });
+                  return undefined;
+                })
+              }
+            />
+          ))
+        : undefined;
     if (!saved || saved === "offline miss")
       account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
     if (saved === "slow" || saved === "withdrawn") {
@@ -954,6 +975,25 @@ test.each([
     const back = await readingBack();
     if (isMobile && offline) pressBack();
     else fireEvent.click(back);
+    if (delayed) {
+      try {
+        await screen.findByText("Couldn’t go back: you’re offline");
+        expect(
+          screen.queryByRole("link", { name: "Second occurrence" }),
+        ).toBeNull();
+        expect(observedReadingHistory().getSnapshot()?.postId).toBe(
+          continued.id,
+        );
+      } finally {
+        delayed.mockRestore();
+      }
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Try again",
+          description: /Couldn’t go back/,
+        }),
+      );
+    }
     if (saved === "offline miss") {
       await screen.findByText("Couldn’t go back: you’re offline");
       expect(screen.getByText(destination.message)).toBeTruthy();
