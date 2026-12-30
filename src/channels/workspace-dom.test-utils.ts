@@ -210,6 +210,13 @@ export function simulateBarCollapse() {
     const notify = bar && fits.get(bar);
     if (!bar || !notify) throw Error("Missing bar observer");
     bar.style.display = collapsed ? "none" : "flex";
-    act(() => notify());
+    const scene = bar.closest(".channels-frame");
+    const resized = scene && fits.get(scene);
+    if (!resized) throw Error("Missing frame observer");
+    act(() => {
+      notify();
+      // The pane observer also runs before React has moved the command.
+      if (collapsed) resized();
+    });
   };
 }

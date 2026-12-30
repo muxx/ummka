@@ -762,6 +762,10 @@ export function ChannelsFrame({
     const observer = new ResizeObserver(() => {
       const el = lastFocus.current;
       if (!el?.isConnected || el.getClientRects().length > 0) return;
+      // The bar can disappear one render before Back moves to the heading.
+      // Let the handoff above keep focus instead of focusing the editor.
+      if (targetPlatform === "ios" && el.matches(".channels-bar .global-back"))
+        return;
       const active = document.activeElement;
       if (active === document.body || scene.contains(active))
         focusVisiblePane();
