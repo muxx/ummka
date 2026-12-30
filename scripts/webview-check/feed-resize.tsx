@@ -81,9 +81,11 @@ async function checkFractionalGrowth(
     );
 }
 
+type Commit = (change?: "append" | (() => void)) => void;
+
 // Only the browser can reproduce a range clamp between two style changes.
 // Sample on successive frames, including the first one after resize delivery.
-async function resizeCards(pane: HTMLElement, commit: () => void) {
+async function resizeCards(pane: HTMLElement, commit: Commit) {
   const articles = pane.querySelectorAll("article[data-post-id]");
   const tail = articles[articles.length - 1];
   const cards = pane.querySelectorAll<HTMLElement>("[data-published-card]");
@@ -104,6 +106,7 @@ async function resizeCards(pane: HTMLElement, commit: () => void) {
     "reverse",
     "small",
     "commit",
+    "mutation",
     "delivered",
     "fraction",
   ]) {
@@ -149,11 +152,20 @@ async function resizeCards(pane: HTMLElement, commit: () => void) {
     void pane.scrollHeight;
     if (pane.scrollTop !== before)
       throw Error(`Intermediate clamp ${label} ${mode}`);
-    if (mode === "reverse" || mode === "small" || mode === "commit")
+    if (
+      mode === "reverse" ||
+      mode === "small" ||
+      mode === "commit" ||
+      mode === "mutation"
+    )
       reverseScroll(pane);
     const top = pane.scrollTop;
     if (manual && top >= bottom) throw Error(`No manual movement ${label}`);
-    second.style.paddingBottom = `${10 + growth}px`;
+    const grow = () => {
+      second.style.paddingBottom = `${10 + growth}px`;
+    };
+    if (mode === "mutation") commit(grow);
+    else grow();
     if (mode === "commit") commit();
     for (let i = 0; i < 3; i++) {
       await frame();
@@ -180,25 +192,28 @@ async function resizeCards(pane: HTMLElement, commit: () => void) {
 
 // An append can commit after the first reflow, before scroll or resize
 // delivery. Follow the actual tail, never the temporary overflow.
-async function appendDuringShrink(
-  pane: HTMLElement,
-  commit: (append?: boolean) => void,
-) {
+async function appendDuringShrink(pane: HTMLElement, commit: Commit) {
   for (const gap of [20, 40, 41]) {
     const card = pane.querySelector<HTMLElement>("[data-published-card]");
     if (!card) throw Error("Missing card for append");
+    // The native change can differ from 100 at fractional device scales.
+    // Measure the short end instead of subtracting CSS pixels from the tall one.
+    card.style.paddingBottom = "10px";
+    await frame();
+    await frame();
+    pane.scrollTop = pane.scrollHeight;
+    const shortEnd = pane.scrollTop;
     card.style.paddingBottom = "110px";
     await frame();
     await frame();
     pane.scrollTop = pane.scrollHeight;
     await frame();
     await frame();
-    const bottom = pane.scrollTop;
     card.style.paddingBottom = "10px";
     void pane.scrollHeight;
-    pane.scrollTop = bottom - 100 - gap;
+    pane.scrollTop = shortEnd - gap;
     const selected = pane.scrollTop;
-    commit(true);
+    commit("append");
     const samples = [];
     for (let i = 0; i < 3; i++) {
       await frame();
@@ -281,56 +296,67 @@ export async function checkFeedResize(host: HTMLElement) {
   const root = createRoot(container);
   try {
     for (const thread of [false, true]) {
-      const commit = (append = false) =>
+      const commit: Commit = (change) => {
+        const append = change === "append";
         flushSync(() =>
           root.render(
-            thread ? (
-              <ThreadFeed
-                paneVisible
-                reader={reader}
-                state={reader.getSnapshot()}
-                messages={append ? appendedReplies : replies}
-                label="Replies"
-                online={false}
-                locale="en"
-                outgoingTail={false}
-                placeOpeningAtEnd
-                newOpeningUnread={false}
-                canPageRemote={false}
-                waitingForMark={false}
-                openingAtUnread={false}
-                checkingSavedUnread={false}
-              >
-                {(append ? appendedReplies : replies).map((post) => (
-                  <div key={post.id} className="thread-reply">
-                    <article
-                      data-post-id={post.id}
-                      style={{ paddingBlock: 20 }}
-                    >
-                      {post.message}
-                      {post.cards.length > 0 && (
-                        <div data-published-card="0">Checks</div>
-                      )}
-                    </article>
-                  </div>
-                ))}
-              </ThreadFeed>
-            ) : (
-              <ChannelTimeline
-                channelId={channelId}
-                locale="en"
-                offline={false}
-                author={() => ({ name: "Ada Example" })}
-                page={{
-                  posts: (append ? appendedRows : rows).slice().reverse(),
-                  older: { kind: "end" },
-                  newer: { kind: "end" },
-                  firstInaccessiblePostTime: 0,
+            <>
+              {/* This ref runs after the snapshot and before either feed restores its position. */}
+              <span
+                hidden
+                ref={(node) => {
+                  if (node && typeof change === "function") change();
                 }}
               />
-            ),
+              {thread ? (
+                <ThreadFeed
+                  paneVisible
+                  reader={reader}
+                  state={reader.getSnapshot()}
+                  messages={append ? appendedReplies : replies}
+                  label="Replies"
+                  online={false}
+                  locale="en"
+                  outgoingTail={false}
+                  placeOpeningAtEnd
+                  newOpeningUnread={false}
+                  canPageRemote={false}
+                  waitingForMark={false}
+                  openingAtUnread={false}
+                  checkingSavedUnread={false}
+                >
+                  {(append ? appendedReplies : replies).map((post) => (
+                    <div key={post.id} className="thread-reply">
+                      <article
+                        data-post-id={post.id}
+                        style={{ paddingBlock: 20 }}
+                      >
+                        {post.message}
+                        {post.cards.length > 0 && (
+                          <div data-published-card="0">Checks</div>
+                        )}
+                      </article>
+                    </div>
+                  ))}
+                </ThreadFeed>
+              ) : (
+                <ChannelTimeline
+                  channelId={channelId}
+                  locale="en"
+                  offline={false}
+                  author={() => ({ name: "Ada Example" })}
+                  page={{
+                    posts: (append ? appendedRows : rows).slice().reverse(),
+                    older: { kind: "end" },
+                    newer: { kind: "end" },
+                    firstInaccessiblePostTime: 0,
+                  }}
+                />
+              )}
+            </>,
           ),
         );
+      };
       commit();
       const pane = container.querySelector<HTMLElement>(".timeline-scroll");
       if (!pane) throw Error("Missing resize pane");

@@ -346,6 +346,17 @@ export function isTimelineAtEnd(pane: HTMLElement) {
   return pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
 }
 
+// A gesture uses the range the reader could actually scroll, including
+// retained overflow if React has not committed the second card yet.
+export function hasManualTimelineGap(pane: HTMLElement) {
+  return (
+    !isTimelineAtEnd(pane) ||
+    pane.scrollTop <
+      (clampedTimelineOffset(pane, pane.scrollHeight, "scrollable") ??
+        pane.scrollHeight - pane.clientHeight)
+  );
+}
+
 // Only new arrivals use the wider gap. Keep it in the same CSS pixels as
 // the message rows, independent of screen density and WebView zoom.
 export function isWithinFollowDistance(pane: HTMLElement) {

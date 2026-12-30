@@ -145,6 +145,7 @@ import {
   captureReceiptPosition,
   consumeTimelineScroll,
   focusOutsideTimelinePost,
+  hasManualTimelineGap,
   isReadingVisible,
   isTimelineAtEnd,
   isTimelineScrollPosition,
@@ -3446,7 +3447,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const place: FeedPlace = {
       top: pane.scrollTop,
       atEnd,
-      manualGap: atEnd && this.userNavigated && !withinEndDistance(pane, 0),
+      manualGap: atEnd && this.userNavigated && hasManualTimelineGap(pane),
     };
     // Focus can reveal the row before the first placement frame. That
     // transient offset is not a reading anchor if input cancels placement.
