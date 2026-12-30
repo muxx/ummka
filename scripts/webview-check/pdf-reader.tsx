@@ -128,6 +128,7 @@ function markedPageTwo(
   const mark = canvas.getContext("2d")?.getImageData(x, y, 1, 1).data;
   if (mark?.[0] !== 255 || mark[1] !== 0 || mark[2] !== 0 || mark[3] !== 255)
     throw Error("Expected the actual red mark of rotated page 2");
+  return { x, y };
 }
 
 export async function checkVisiblePdfReader(
@@ -290,20 +291,30 @@ export async function checkVisiblePdfReader(
             throw Error("Missing on-paper samples in one scroll direction");
           if (parallel !== 1)
             throw Error("The PDF rendered more than one native region at once");
+          if (canvas.width > 512) {
+            // Erase one known pixel after the last preview. Only the sharp
+            // raster at this offset can restore it once the renderer resumes.
+            const { x, y } = markedPageTwo(inside, canvas);
+            canvas.getContext("2d")?.clearRect(x, y, 1, 1);
+          }
+          heldTile = undefined;
+          release();
+          await waitFor(
+            () => {
+              if (drawing !== 0)
+                throw Error("PDF is still rendering after scroll");
+              markedPageTwo(inside, canvas);
+            },
+            { timeout: 9000 },
+          );
+          if (Math.abs(region.scrollTop - start - 12) > 1)
+            throw Error("The settled PDF lost its scroll position");
+          checkFilter();
         } finally {
           region.scrollTop = start;
           heldTile = undefined;
           release();
         }
-        await waitFor(
-          () => {
-            if (drawing !== 0)
-              throw Error("PDF is still rendering after scroll");
-            markedPageTwo(inside, canvas);
-          },
-          { timeout: 9000 },
-        );
-        checkFilter();
         console.log(
           "Verified overlapping PDF pixels on four native scroll frames",
         );
