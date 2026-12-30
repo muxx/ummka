@@ -134,7 +134,7 @@ export async function checkVisiblePdfReader(
   signed: Connection,
   mode: "scroll" | "static" | "double-density" | "zoomed",
 ) {
-  const checkScroll = mode === "scroll";
+  const checkScroll = mode === "scroll" || mode === "double-density";
   const mount = document.body.appendChild(document.createElement("div"));
   const root = createRoot(mount);
   const ui = within(mount);
@@ -204,26 +204,23 @@ export async function checkVisiblePdfReader(
       const canvas = dialog.querySelector("canvas");
       if (!canvas) throw Error("Missing visible PDF surface");
       await waitFor(() => markedPageTwo(inside, canvas), { timeout: 9000 });
-      const surface = canvas.getBoundingClientRect();
-      const ratio = window.devicePixelRatio;
-      const exact =
-        import.meta.env.UMMKA_PLATFORM !== "linux" &&
-        Number.isInteger(ratio) &&
-        surface.width * ratio === canvas.width &&
-        surface.height * ratio === canvas.height;
-      const filter = getComputedStyle(canvas).imageRendering;
-      if (mode === "zoomed") {
-        if (filter !== "auto")
-          throw Error("The PDF lost interpolation at 125% interface zoom");
-        return;
-      }
-      if (filter !== (exact ? "pixelated" : "auto"))
-        throw Error(`Unexpected PDF filter ${filter} at density ${ratio}`);
-      if (mode === "double-density") {
-        if (ratio !== 2 || !exact)
+      const checkFilter = () => {
+        const surface = canvas.getBoundingClientRect();
+        const ratio = window.devicePixelRatio;
+        const exact =
+          mode !== "zoomed" &&
+          import.meta.env.UMMKA_PLATFORM !== "linux" &&
+          Number.isInteger(ratio) &&
+          surface.width * ratio === canvas.width &&
+          surface.height * ratio === canvas.height;
+        if (mode === "double-density" && (ratio !== 2 || !exact))
           throw Error("Missing the 2× Android PDF pixel check");
-        return;
-      }
+        const filter = getComputedStyle(canvas).imageRendering;
+        if (filter !== (exact ? "pixelated" : "auto"))
+          throw Error(`Unexpected PDF filter ${filter} at density ${ratio}`);
+      };
+      checkFilter();
+      if (mode === "zoomed") return;
       samples.push(performance.now() - start);
       if (canvas.width * canvas.height > 4_194_304)
         throw Error("PDF surface exceeded the viewport limit");
@@ -258,6 +255,7 @@ export async function checkVisiblePdfReader(
               ),
             );
             markedPageTwo(inside, canvas);
+            checkFilter();
             if (Math.abs(canvas.getBoundingClientRect().top - top) > 1)
               throw Error("The PDF scrolled its backing out of view");
             // Both sides of the newly exposed edge must have pixels even
@@ -297,6 +295,15 @@ export async function checkVisiblePdfReader(
           heldTile = undefined;
           release();
         }
+        await waitFor(
+          () => {
+            if (drawing !== 0)
+              throw Error("PDF is still rendering after scroll");
+            markedPageTwo(inside, canvas);
+          },
+          { timeout: 9000 },
+        );
+        checkFilter();
         console.log(
           "Verified overlapping PDF pixels on four native scroll frames",
         );
@@ -306,7 +313,19 @@ export async function checkVisiblePdfReader(
         );
       }
       if (round === 0) {
+        const width = canvas.width;
         fireEvent.click(inside.getByRole("button", { name: "Zoom in" }));
+        if (mode === "double-density") {
+          await waitFor(
+            () => {
+              if (canvas.width <= width)
+                throw Error("Missing zoomed 2× PDF frame");
+              markedPageTwo(inside, canvas);
+            },
+            { timeout: 9000 },
+          );
+          checkFilter();
+        }
       }
       await inside.findByRole("button", { name: "Zoom 125 %, Fit to width" });
       if (round === 1) {
