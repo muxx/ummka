@@ -50,9 +50,9 @@ import { compareReplies, linkedReplyPlacement } from "./thread-page-policy.ts";
 import { timelinePreparation } from "./timeline-paging.ts";
 import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
+  canRetryHistoryProbe,
   type HistoryPageFailure,
   historyPageFailure,
-  mayKeepCache,
   workspaceFailure,
 } from "./workspace-data.ts";
 
@@ -199,19 +199,13 @@ export type StoredThreadSeed = {
   up: RetainedEdge;
   down: RetainedEdge;
 };
-// A root jump needs the start of the discussion, not a local tail containing
-// the same root. Check the same identity and edge for mounted and reopened links.
-// Failed storage probes can use the signed route. A denial or a newer
-// observation must still stop this navigation.
 export function recoverThreadProbe(error: unknown) {
-  if (
-    error instanceof PostObservationSuperseded ||
-    !mayKeepCache(workspaceFailure(error, "storage"))
-  )
-    throw error;
+  if (!canRetryHistoryProbe(error)) throw error;
   return { kind: "missing" as const };
 }
 
+// A root jump needs the start of the discussion, not a local tail containing
+// the same root. Check the same identity and edge for mounted and reopened links.
 export function threadJumpPost(
   seed: StoredThreadSeed,
   { channelId, rootId }: Pick<Scope, "channelId" | "rootId">,

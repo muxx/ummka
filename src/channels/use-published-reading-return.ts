@@ -23,7 +23,7 @@ export function usePublishedReadingReturn({
   online,
   chosen,
   collapsed,
-  dismissed,
+  surfaceReady,
   savedLatest,
   onVerified,
   onVerificationFailure,
@@ -38,7 +38,7 @@ export function usePublishedReadingReturn({
   online: boolean;
   chosen: string | null;
   collapsed?: boolean;
-  dismissed: boolean;
+  surfaceReady: boolean;
   savedLatest: boolean;
   onVerified: (requestId: number) => void;
   onVerificationFailure: (
@@ -66,8 +66,10 @@ export function usePublishedReadingReturn({
         readingReturn?.landed(requestId, "unavailable");
     },
   );
+  // Verify the visible channel even when the reply is refused or dismissed.
+  // Only link focus needs a mounted pane.
   const savedFocus =
-    linkPlacement?.fromHistory && (readingReady || dismissed || savedLatest)
+    linkPlacement?.fromHistory && (surfaceReady || savedLatest)
       ? focusRequest
       : undefined;
   const savedPost = savedFocus?.post;

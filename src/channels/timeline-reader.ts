@@ -43,6 +43,7 @@ import {
 } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
+  canRetryHistoryProbe,
   channelPageSize,
   type EdgeResult,
   type HistoryPageFailure,
@@ -1399,6 +1400,7 @@ export function createTimelineReader(
           snapshotRevision = historyRevision;
           return true;
         }
+        const recover = prepared?.onSavedMiss;
         const readFocus = (allowNetwork: boolean) =>
           prepareFocusedConversation(
             account,
@@ -1409,7 +1411,10 @@ export function createTimelineReader(
             undefined,
             permittedPage,
             overtaken,
-          );
+          ).catch((error: unknown) => {
+            if (!recover || !canRetryHistoryProbe(error)) throw error;
+            return { status: online ? "storage" : "offline" } as const;
+          });
         let result =
           (handoff === "expired" ? undefined : prepared) ??
           (await readFocus(online));
@@ -1457,7 +1462,8 @@ export function createTimelineReader(
           });
         } else {
           // A missing root window prevents the pane from mounting at all.
-          if (result.status === "offline") target.prepared?.onSavedMiss?.();
+          if (result.status === "offline" || result.status === "storage")
+            recover?.();
           clearPage(
             result.status,
             result.status === "inaccessible"

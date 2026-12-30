@@ -77,6 +77,16 @@ export function mayKeepCache(failure: Failure) {
   return failure === "network" || failure === "storage";
 }
 
+// Failed storage probes can use the signed route. A denial or a newer
+// observation must still stop this navigation.
+export function canRetryHistoryProbe(error: unknown) {
+  return (
+    !(error instanceof PostObservationSuperseded) &&
+    !(error instanceof Error && error.name === "AbortError") &&
+    mayKeepCache(workspaceFailure(error, "storage"))
+  );
+}
+
 // Each observer belongs to one account and route. A superseding screen aborts its own observer.
 export async function observeWorkspaceRead<T, Confirmation = unknown>({
   signal,

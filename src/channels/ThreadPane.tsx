@@ -176,7 +176,11 @@ import type {
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
-import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
+import {
+  canRetryHistoryProbe,
+  mayKeepCache,
+  workspaceFailure,
+} from "./workspace-data.ts";
 import "./thread-pane.css";
 
 const copy = {
@@ -544,7 +548,9 @@ export function ThreadPane(props: Props) {
     function failed(error: unknown, at: number) {
       if (!accept(at)) return;
       unwatch();
-      openingError(error);
+      if (initial.takeThreadSeed && canRetryHistoryProbe(error))
+        publishLocalRead(false);
+      else openingError(error);
     }
     function accept(at: number) {
       if (controller.signal.aborted) return false;
