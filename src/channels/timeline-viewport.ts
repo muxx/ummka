@@ -157,7 +157,9 @@ export function isTimelineRangeClamp(
     (maxTop === previous.maxTop &&
       previous.extent !== undefined &&
       timelineExtent(pane) < previous.extent);
-  return shrank && clampedTimelineOffset(pane, previous.top) === top;
+  return (
+    shrank && clampedTimelineOffset(pane, previous.top, "scrollable") === top
+  );
 }
 
 // A CSS zoom change can round the same scroll offset to a different

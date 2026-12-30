@@ -107,6 +107,7 @@ async function resizeCards(pane: HTMLElement, commit: Commit) {
     "small",
     "commit",
     "mutation",
+    "coincident",
     "delivered",
     "fraction",
   ]) {
@@ -148,7 +149,10 @@ async function resizeCards(pane: HTMLElement, commit: Commit) {
       first.getBoundingClientRect().top <= pane.getBoundingClientRect().top
     )
       throw Error("Expected both cards below the reading anchor");
-    first.style.paddingBottom = "10px";
+    // With a one-pixel shrink the reversal can land exactly at the
+    // natural end, while the retained range still allows another step.
+    const shrink = mode === "coincident" ? 1 : 100;
+    first.style.paddingBottom = `${110 - shrink}px`;
     void pane.scrollHeight;
     if (pane.scrollTop !== before)
       throw Error(`Intermediate clamp ${label} ${mode}`);
@@ -156,7 +160,8 @@ async function resizeCards(pane: HTMLElement, commit: Commit) {
       mode === "reverse" ||
       mode === "small" ||
       mode === "commit" ||
-      mode === "mutation"
+      mode === "mutation" ||
+      mode === "coincident"
     )
       reverseScroll(pane);
     const top = pane.scrollTop;
@@ -164,12 +169,12 @@ async function resizeCards(pane: HTMLElement, commit: Commit) {
     const grow = () => {
       second.style.paddingBottom = `${10 + growth}px`;
     };
-    if (mode === "mutation") commit(grow);
+    if (mode === "mutation" || mode === "coincident") commit(grow);
     else grow();
     if (mode === "commit") commit();
     for (let i = 0; i < 3; i++) {
       await frame();
-      if (Math.abs(pane.scrollHeight - extent - (growth - 100)) > 1)
+      if (Math.abs(pane.scrollHeight - extent - (growth - shrink)) > 1)
         throw Error(`Wrong resize ${label}`);
       if (!manual) end();
       else if (pane.scrollTop !== top)
@@ -184,7 +189,7 @@ async function resizeCards(pane: HTMLElement, commit: Commit) {
     await frame();
     second.style.paddingBottom = "10px";
     await frame();
-    if (Math.abs(pane.scrollHeight - extent + 100) > 1)
+    if (Math.abs(pane.scrollHeight - extent + shrink) > 1)
       throw Error(`Stale scroll range ${label}`);
     end();
   }
@@ -193,6 +198,9 @@ async function resizeCards(pane: HTMLElement, commit: Commit) {
 // An append can commit after the first reflow, before scroll or resize
 // delivery. Follow the actual tail, never the temporary overflow.
 async function appendDuringShrink(pane: HTMLElement, commit: Commit) {
+  // Keep the synthetic reply text on a stable line grid. The Android
+  // system font can put the short end exactly between device pixels.
+  pane.style.lineHeight = "22px";
   for (const gap of [20, 40, 41]) {
     const card = pane.querySelector<HTMLElement>("[data-published-card]");
     if (!card) throw Error("Missing card for append");
@@ -223,12 +231,13 @@ async function appendDuringShrink(pane: HTMLElement, commit: Commit) {
     const expected = gap <= 40 ? pane.scrollTop : selected;
     if (samples.some((top) => top !== expected))
       throw Error(
-        `Append ${pane.className} gap ${gap}: ${samples} vs ${expected}`,
+        `Append ${pane.className} gap ${gap} (end ${shortEnd}, selected ${selected}): ${samples} vs ${expected}`,
       );
     commit();
     await frame();
     await frame();
   }
+  pane.style.removeProperty("line-height");
 }
 
 export async function checkFeedResize(host: HTMLElement) {

@@ -85,11 +85,16 @@ test.each([true, false])(
       .closest<HTMLElement>(".thread-feed");
     if (!feed) throw Error("Missing reopened thread feed");
     let top = 0;
+    const clamp = (value: number) =>
+      Math.min(value, feed.scrollHeight - feed.clientHeight);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_, requested) => clamp(requested),
+    );
     Object.defineProperties(feed, {
       scrollTop: {
         get: () => top,
         set: (value: number) => {
-          top = Math.min(value, feed.scrollHeight - feed.clientHeight);
+          top = clamp(value);
         },
       },
       clientHeight: { get: () => 300 },
