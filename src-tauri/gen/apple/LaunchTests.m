@@ -6,6 +6,25 @@
 
 @implementation LaunchTests
 
+- (void)stopApp:(XCUIApplication *)app {
+    [app terminate];
+    XCTAssertTrue([app waitForState:XCUIApplicationStateNotRunning timeout:10]);
+}
+
+- (XCUIApplication *)sessionProbe {
+    XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
+    // launch implicitly terminates a running instance. Never start a test
+    // by shutting down the previous test's process.
+    XCTAssertEqual(app.state, XCUIApplicationStateNotRunning);
+    __weak LaunchTests *test = self;
+    [self addTeardownBlock:^{
+        if (app.state != XCUIApplicationStateNotRunning) {
+            [test stopApp:app];
+        }
+    }];
+    return app;
+}
+
 - (void)testServerAddressAfterRelaunch {
     self.continueAfterFailure = NO;
     // The test runner has no host target. Exercise the package installed by simctl.
@@ -49,15 +68,13 @@
         // Negative control: finding a field alone cannot satisfy the value check.
         XCUIElement *absent = [fields matchingPredicate:[NSPredicate predicateWithFormat:@"value == %@", @"absent.example.test"]].firstMatch;
         XCTAssertFalse([absent waitForExistenceWithTimeout:0.3]);
-        [app terminate];
-        XCTAssertTrue([app waitForState:XCUIApplicationStateNotRunning timeout:10]);
+        [self stopApp:app];
     }
 }
 
-
 - (void)testWebViewMultilineText {
     self.continueAfterFailure = NO;
-    XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
+    XCUIApplication *app = [self sessionProbe];
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"keyboard"};
     [app launch];
     XCUIElement *field = app.textViews[@"Keyboard probe"];
@@ -66,13 +83,11 @@
     XCTAssertTrue([app.keyboards.firstMatch waitForExistenceWithTimeout:15]);
     [app typeText:@"1\n2"];
     XCTAssertTrue([app.textViews[@"Two lines"] waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
-    [app terminate];
-    XCTAssertTrue([app waitForState:XCUIApplicationStateNotRunning timeout:10]);
 }
 
 - (void)testSystemBrowser {
     self.continueAfterFailure = NO;
-    XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
+    XCUIApplication *app = [self sessionProbe];
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"browser"};
     [app launch];
     XCUIApplication *system = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
@@ -91,23 +106,33 @@
     XCTAssertEqual(notify_post("app.ummka.check.gone"), NOTIFY_STATUS_OK);
     XCTAssertTrue([alert waitForExistenceWithTimeout:20]);
     XCTAssertTrue([alert.debugDescription containsString:@"127.0.0.1"]);
+    // Dismissal can precede the cancellation callback and its receipt.
+    [self expectProbeResult];
     [alert.buttons[@"Cancel"] tap];
     XCTAssertTrue([alert waitForNonExistenceWithTimeout:15]);
+    [self waitForExpectationsWithTimeout:20 handler:nil];
 }
 
-- (void)expectPasswordResult {
-    XCTestExpectation *done = [self expectationWithDescription:@"Password probe finished"];
-    int token;
-    XCTAssertEqual(notify_register_dispatch("app.ummka.check.password-finished", &token,
+- (void)expectProbeResult {
+    XCTestExpectation *done = [self expectationWithDescription:@"Session probe finished"];
+    __block int token = NOTIFY_TOKEN_INVALID;
+    XCTAssertEqual(notify_register_dispatch("app.ummka.check.finished", &token,
         dispatch_get_main_queue(), ^(int registration) {
+            if (token == NOTIFY_TOKEN_INVALID) return;
             notify_cancel(registration);
+            token = NOTIFY_TOKEN_INVALID;
             [done fulfill];
         }), NOTIFY_STATUS_OK);
+    // A failed assertion before the callback must not leak into the next test.
+    [self addTeardownBlock:^{
+        if (token != NOTIFY_TOKEN_INVALID) notify_cancel(token);
+        token = NOTIFY_TOKEN_INVALID;
+    }];
 }
 
 - (void)testNativePassword {
     self.continueAfterFailure = NO;
-    XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
+    XCUIApplication *app = [self sessionProbe];
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password"};
     [app launch];
     XCUIElement *login = app.textFields[@"Почта или имя пользователя"];
@@ -224,11 +249,11 @@
     XCTAssertTrue([secret waitForExistenceWithTimeout:10]);
     XCTAssertEqualObjects(login.value, @" boris");
     XCTAssertFalse(submit.enabled);
-    [self expectPasswordResult];
+    [self expectProbeResult];
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
-    [app terminate];
+    [self stopApp:app];
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-switch"};
     [app launch];
     XCTAssertTrue([login waitForExistenceWithTimeout:60]);
@@ -248,7 +273,7 @@
         XCTAssertGreaterThanOrEqual(CGRectGetMinY(item.frame), top - 1);
         XCTAssertLessThanOrEqual(CGRectGetMaxY(item.frame), top + 241);
     }
-    [self expectPasswordResult];
+    [self expectProbeResult];
     XCTAssertEqual(notify_post("app.ummka.check.switch"), NOTIFY_STATUS_OK);
     XCTAssertTrue([code waitForNonExistenceWithTimeout:10]);
     XCTAssertEqual(notify_post("app.ummka.check.reopen"), NOTIFY_STATUS_OK);
@@ -261,7 +286,7 @@
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
-    [app terminate];
+    [self stopApp:app];
 
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-login"};
     [app launch];
@@ -282,7 +307,7 @@
     dark.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:dark];
     [secret typeText:@" valid "];
-    [self expectPasswordResult];
+    [self expectProbeResult];
     [submit tap];
     XCTAssertTrue([code waitForExistenceWithTimeout:10]);
     XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
@@ -321,7 +346,7 @@
     }
     XCTAssertTrue([code waitForNonExistenceWithTimeout:20]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
-    [app terminate];
+    [self stopApp:app];
 
     if (phone) XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
     // Start from the regular WebView. Only the config and license HTTP
