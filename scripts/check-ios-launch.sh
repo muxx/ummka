@@ -72,6 +72,10 @@ check_device() (
     echo "Verified server address before and after relaunch on $type"
     local data
     data=$(xcrun simctl get_app_container "$device" io.github.muxx.ummka.dev.keychain data)
+    local family=iphone
+    if [[ $type == *iPad* ]]; then family=ipad; fi
+    grep -Fxq passed "$data/tmp/session-$family" || return 1
+    echo "Verified $family channel header mode in WKWebView"
     grep -Fxq passed "$data/tmp/session-password" || return 1
     grep -Fxq passed "$data/tmp/session-password-login" || return 1
     grep -Fxq passed "$data/tmp/session-password-switch" || return 1

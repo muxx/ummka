@@ -48,6 +48,11 @@ if [[ $# == 2 ]]; then
     xcodebuild() {
         mkdir -p "$device/tmp"
         if [[ $scenario != browser-error ]]; then echo passed > "$device/tmp/session-browser"; fi
+        if [[ $device == *iPad* && $scenario != wrong-family ]]; then
+            echo passed > "$device/tmp/session-ipad"
+        else
+            echo passed > "$device/tmp/session-iphone"
+        fi
         if [[ $scenario != password-error ]]; then
             echo passed > "$device/tmp/session-password"
             echo passed > "$device/tmp/session-password-login"
@@ -83,6 +88,7 @@ verify passed 0 "${phone_ok[@]}" "${pad_ok[@]}"
 verify denied 1 "save $phone" "stop $phone" "restore $phone" "capture $phone" "delete $phone"
 verify browser-error 1 "capture $phone" "delete $phone"
 verify password-error 1 "capture $phone" "delete $phone"
+verify wrong-family 1 "${phone_ok[@]}" "capture $pad" "delete $pad"
 verify empty 1 "capture $phone" "delete $phone"
 verify skipped 1 "capture $phone" "delete $phone"
 verify failed 65 "${phone_ok[@]}" "capture $pad" "delete $pad"

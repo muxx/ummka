@@ -618,6 +618,21 @@ pub fn run() {
         .or_else(|_| std::env::var("DESKTOP_STARTUP_ID"))
         .unwrap_or_default();
     let builder = Builder::default();
+    #[cfg(target_os = "ios")]
+    let builder = {
+        use objc2_ui_kit::{UIDevice, UIUserInterfaceIdiom};
+        // A narrow iPad window and an iPhone can have identical CSS dimensions.
+        let main = objc2::MainThreadMarker::new().expect("UIKit entry on main thread");
+        if UIDevice::currentDevice(main).userInterfaceIdiom() == UIUserInterfaceIdiom::Pad {
+            builder.plugin(
+                tauri::plugin::Builder::<tauri::Wry>::new("ipad")
+                    .js_init_script("window.__UMMKA_IPAD__ = true;")
+                    .build(),
+            )
+        } else {
+            builder
+        }
+    };
     // Only the native entry point runs on AppKit's main thread.
     #[cfg(target_os = "macos")]
     let builder = builder.menu(zoom_menu::menu);

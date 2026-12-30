@@ -17,6 +17,7 @@ import {
 } from "../appearance/android-screen-motion.ts";
 import {
   isAndroid,
+  isIPad,
   isMobile,
   targetPlatform,
   usesMacOSOverlay,
@@ -765,12 +766,19 @@ export function ChannelsFrame({
         </button>
       );
   const spelling = useDeviceSpelling();
+  const pad = isIPad();
+  const phone = isMobile && !pad;
+  // The iPad header has a dedicated list button even in a draft.
+  const listBack = pad ? undefined : conversationBack;
+  // Keep the opener mounted under the drawer so dismissal restores focus.
+  const replaceList = globalBack && ((phone && !drawerOpen) || listBack);
   return (
     <div
       ref={root}
       className="channels-frame"
       spellCheck={isMobile ? undefined : (spelling ?? undefined)}
       data-android={isAndroid || undefined}
+      data-ipad={pad || undefined}
       data-mobile={isMobile || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
@@ -811,7 +819,7 @@ export function ChannelsFrame({
               height="22"
             />
           )}
-          {isAndroid && (
+          {phone && (
             <button
               ref={bearRef}
               type="button"
@@ -1017,18 +1025,18 @@ export function ChannelsFrame({
                 data-inbox={inboxPlaceholder ? "" : undefined}
               >
                 {compact && visiblePage === "conversation" && globalBack}
-                {!(globalBack && (isMobile || conversationBack)) && (
+                {!replaceList && (
                   <button
                     type="button"
                     className="channels-mobile-back channels-icon-action"
-                    aria-label={conversationBack?.label ?? labels.navigation}
+                    aria-label={listBack?.label ?? labels.navigation}
                     onClick={(event) =>
-                      conversationBack
-                        ? conversationBack.run()
+                      listBack
+                        ? listBack.run()
                         : onNavigation(event.currentTarget)
                     }
                   >
-                    {conversationBack ? (
+                    {listBack ? (
                       <Chevron direction="back" />
                     ) : (
                       <ChannelListIcon />

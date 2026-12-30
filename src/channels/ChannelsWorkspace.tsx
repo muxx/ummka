@@ -5518,7 +5518,7 @@ export function ChannelsWorkspace({
             dismissDrawer();
             return;
           }
-          if (isAndroid && compact) {
+          if (isMobile && compact) {
             openChannelDrawer(opener);
             return;
           }

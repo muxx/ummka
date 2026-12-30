@@ -8,6 +8,7 @@ import "./workspace-dom.test-utils.ts";
 vi.mock("../build-platform.ts", () => ({
   targetPlatform: "darwin",
   isAndroid: false,
+  isIPad: () => false,
   isMobile: false,
   usesMacOSOverlay: true,
 }));
