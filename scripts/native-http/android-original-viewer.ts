@@ -189,24 +189,20 @@ async function waitControl(
       .map((row) => row.trim().split(/\s+/u))
       .find(([, name]) => name === source)?.[0];
     if (pid) {
+      // The chooser takes over after the full browser suite. Filter on the
+      // emulator so each poll doesn't replay the WebView's history over ADB.
+      assert.match(pid, /^\d+$/u);
       const js = await adb(
+        "shell",
         "logcat",
         "-d",
         `--pid=${pid}`,
+        "-e",
+        "'UMMKA_WEBVIEW_CHECK FAIL|WebView check stopped at'",
         "-s",
         "RustStdoutStderr:I",
       );
-      if (js.includes("UMMKA_WEBVIEW_CHECK FAIL"))
-        throw Error(
-          js
-            .split(/\r?\n/u)
-            .filter(
-              (line) =>
-                line.includes("UMMKA_WEBVIEW_CHECK FAIL") ||
-                line.includes("WebView check stopped at"),
-            )
-            .join("\n"),
-        );
+      if (js.includes("UMMKA_WEBVIEW_CHECK FAIL")) throw Error(js.trim());
     }
     const focus = (await adb("shell", "dumpsys", "window"))
       .split(/\r?\n/u)

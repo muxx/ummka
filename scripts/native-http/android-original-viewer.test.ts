@@ -165,6 +165,41 @@ test("shutdown needs both watcher receipts in order from the same process", asyn
   }
 });
 
+test("the viewer asks the device for only the current WebView failure and its context", async () => {
+  const commands: string[][] = [];
+  const run = viewer(commands, () => Error("Unexpected snapshot"));
+  const failure =
+    "WebView check stopped at opening file\nUMMKA_WEBVIEW_CHECK FAIL";
+  const adb = async (...args: string[]) => {
+    if (args.join(" ") === "shell ps -A -o PID,NAME")
+      return `PID NAME\n22 ${app}.viewer\n2864 ${app}\n`;
+    if (args.includes("logcat")) {
+      assert.deepEqual(args, [
+        "shell",
+        "logcat",
+        "-d",
+        "--pid=2864",
+        "-e",
+        "'UMMKA_WEBVIEW_CHECK FAIL|WebView check stopped at'",
+        "-s",
+        "RustStdoutStderr:I",
+      ]);
+      return failure;
+    }
+    return run(...args);
+  };
+  await assert.rejects(
+    checkAndroidViewerGrant(adb, app, `${app}/.MainActivity`, "2864"),
+    { message: failure },
+  );
+  assert.deepEqual(
+    commands
+      .filter((args) => args[2] === "broadcast")
+      .map((args) => args.at(-1)),
+    ["ready", "stop"],
+  );
+});
+
 test("an offline cleanup retains the original viewer failure", async () => {
   const commands: string[][] = [];
   const offline = Error("adb: device offline");
