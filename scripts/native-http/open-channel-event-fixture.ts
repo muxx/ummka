@@ -1290,6 +1290,13 @@ export function openChannelEventFixture(
         remove(post);
         emit("post_deleted", post);
       } else if (op === "revoke") {
+        // The signed observer can reconnect after root deletion. Hold both
+        // the HTTP denial and its trigger until the observer is listening.
+        await until(
+          () => socket?.writable,
+          () =>
+            `No signed socket for channel refusal (seq ${seq}, connections ${socketConnects.join(", ")})`,
+        );
         channelDenied = true;
         emit("posted", row(refusalPost, "Now outside the old membership"));
         console.log("Channel refusal event", {

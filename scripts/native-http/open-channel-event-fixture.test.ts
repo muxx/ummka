@@ -86,7 +86,31 @@ function captureSignedFrames(
     "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
   };
   assert(fixture.upgrade(req, socket));
+  return socket;
 }
+
+test("the channel refusal reaches a replacement signed socket if the first one closes", async (t) => {
+  const fixture = openChannelEventFixture();
+  await fixture.control("event-window-begin");
+  const path = "/team/chat/secondary/api/v4";
+  const first: Buffer[] = [];
+  const original = captureSignedFrames(t, fixture, path, first);
+  original.destroy();
+  await once(original, "close");
+
+  const revoke = fixture.control("event-window-revoke");
+  const replacement: Buffer[] = [];
+  captureSignedFrames(t, fixture, path, replacement);
+  await revoke;
+  // The initial history sweep still holds hello. Each socket writes the
+  // upgrade, and only the replacement receives the refusal trigger.
+  assert.equal(first.length, 1);
+  assert.equal(replacement.length, 2);
+  const frame = replacement[1];
+  const event = JSON.parse(frame.toString("utf8", frame[1] === 126 ? 4 : 2));
+  assert.equal(event.event, "posted");
+  assert.equal(event.seq, 1);
+});
 
 test("keeps the signed root deletion ahead of an overlapping thread read in the focus fixture", async (t) => {
   const fixture = openChannelEventFixture();
