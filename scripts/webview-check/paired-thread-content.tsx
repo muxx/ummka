@@ -330,6 +330,7 @@ async function renderPair(
     down: { status: "end" as const },
     savedAuthorsPrepared: true,
   };
+  const dispatched: string[] = [];
   const completed: string[] = [];
   const nativeReader =
     native &&
@@ -340,6 +341,7 @@ async function renderPair(
         // Any background repair would mask a failed join.
         completeThreadHistory: async () => {},
         async readThreadPage(query, signal) {
+          dispatched.push(query.direction);
           const page = await native.account.readThreadPage(query, signal);
           await (query.direction === "up" ? gateUp : gateDown).wait;
           completed.push(query.direction);
@@ -664,6 +666,8 @@ async function renderPair(
     await frames.nextPair();
     capture();
     if (failure) throw failure;
+    if (native && dispatched.slice().sort().join() !== "down,up")
+      throw Error("Unexpected notification page requests " + dispatched);
     const { up, down } = reader.getSnapshot();
     if (
       up.status !== "end" ||

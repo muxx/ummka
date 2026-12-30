@@ -96,6 +96,7 @@ export function threadRevisitFixture(
         pair.responses.get(second)?.();
         pair = undefined;
       } else if (query.step === "revisit-end") {
+        assert(!pair, "Unexpected pending request after the last page pair");
         assert.deepEqual(served, [
           "g-up",
           "g-down",
