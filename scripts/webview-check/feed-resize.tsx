@@ -178,6 +178,44 @@ async function resizeCards(pane: HTMLElement, commit: () => void) {
   }
 }
 
+// An append can commit after the first reflow, before scroll or resize
+// delivery. Follow the actual tail, never the temporary overflow.
+async function appendDuringShrink(
+  pane: HTMLElement,
+  commit: (append?: boolean) => void,
+) {
+  for (const gap of [20, 40, 41]) {
+    const card = pane.querySelector<HTMLElement>("[data-published-card]");
+    if (!card) throw Error("Missing card for append");
+    card.style.paddingBottom = "110px";
+    await frame();
+    await frame();
+    pane.scrollTop = pane.scrollHeight;
+    await frame();
+    await frame();
+    const bottom = pane.scrollTop;
+    card.style.paddingBottom = "10px";
+    void pane.scrollHeight;
+    pane.scrollTop = bottom - 100 - gap;
+    const selected = pane.scrollTop;
+    commit(true);
+    const samples = [];
+    for (let i = 0; i < 3; i++) {
+      await frame();
+      samples.push(pane.scrollTop);
+    }
+    pane.scrollTop = pane.scrollHeight;
+    const expected = gap <= 40 ? pane.scrollTop : selected;
+    if (samples.some((top) => top !== expected))
+      throw Error(
+        `Append ${pane.className} gap ${gap}: ${samples} vs ${expected}`,
+      );
+    commit();
+    await frame();
+    await frame();
+  }
+}
+
 export async function checkFeedResize(host: HTMLElement) {
   const channelId = "g".repeat(26);
   const parent: LocalPost = {
@@ -206,6 +244,16 @@ export async function checkFeedResize(host: HTMLElement) {
         : [],
   }));
   const replies = rows.map((post) => ({ ...post, rootId: parent.id }));
+  const arrival = {
+    ...parent,
+    id: "n".repeat(26),
+    message: "New arrival",
+    createAt: 21 * 60000,
+    updateAt: 21 * 60000,
+    cards: [],
+  };
+  const appendedRows = [...rows, arrival];
+  const appendedReplies = [...replies, { ...arrival, rootId: parent.id }];
   const reader = openThreadReplyWindow(
     {
       lifetime: new AbortController().signal,
@@ -233,7 +281,7 @@ export async function checkFeedResize(host: HTMLElement) {
   const root = createRoot(container);
   try {
     for (const thread of [false, true]) {
-      const commit = () =>
+      const commit = (append = false) =>
         flushSync(() =>
           root.render(
             thread ? (
@@ -241,7 +289,7 @@ export async function checkFeedResize(host: HTMLElement) {
                 paneVisible
                 reader={reader}
                 state={reader.getSnapshot()}
-                messages={replies}
+                messages={append ? appendedReplies : replies}
                 label="Replies"
                 online={false}
                 locale="en"
@@ -253,7 +301,7 @@ export async function checkFeedResize(host: HTMLElement) {
                 openingAtUnread={false}
                 checkingSavedUnread={false}
               >
-                {replies.map((post) => (
+                {(append ? appendedReplies : replies).map((post) => (
                   <div key={post.id} className="thread-reply">
                     <article
                       data-post-id={post.id}
@@ -274,7 +322,7 @@ export async function checkFeedResize(host: HTMLElement) {
                 offline={false}
                 author={() => ({ name: "Ada Example" })}
                 page={{
-                  posts: rows.slice().reverse(),
+                  posts: (append ? appendedRows : rows).slice().reverse(),
                   older: { kind: "end" },
                   newer: { kind: "end" },
                   firstInaccessiblePostTime: 0,
@@ -289,6 +337,7 @@ export async function checkFeedResize(host: HTMLElement) {
       pane.style.overflowY = "scroll";
       for (const zoom of [1, 1.25]) {
         pane.style.zoom = String(zoom);
+        if (zoom === 1) await appendDuringShrink(pane, commit);
         await resizeCards(pane, commit);
       }
     }

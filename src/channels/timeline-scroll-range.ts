@@ -19,6 +19,27 @@ export function timelineZoom(element: HTMLElement) {
   return scale;
 }
 
+function markerHeight(start: Element, end: Element, zoom: number) {
+  return (
+    (end.getBoundingClientRect().bottom - start.getBoundingClientRect().top) /
+    zoom
+  );
+}
+
+// An append or scroll can arrive between reflow and resize delivery.
+// scrollHeight then includes the previous extent, unlike the flow markers.
+export function hasRetainedOverflow(pane: HTMLElement) {
+  const start = pane.firstElementChild,
+    end = pane.lastElementChild;
+  if (!(start instanceof HTMLElement) || !end) return false;
+  const previous = Number.parseFloat(
+    start.style.getPropertyValue("--timeline-extent"),
+  );
+  return (
+    previous > 0 && markerHeight(start, end, timelineZoom(pane)) < previous
+  );
+}
+
 // CSSOM rounds scrollHeight and clientHeight independently. Let the same
 // engine clamp the old offset without ever writing to the reader’s viewport.
 export function clampedTimelineOffset(pane: HTMLElement, previous: number) {
@@ -30,8 +51,7 @@ export function clampedTimelineOffset(pane: HTMLElement, previous: number) {
   const box = pane.getBoundingClientRect();
   const style = getComputedStyle(pane);
   const height =
-    (last.getBoundingClientRect().bottom - first.getBoundingClientRect().top) /
-      zoom +
+    markerHeight(first, last, zoom) +
     Number.parseFloat(style.paddingTop) +
     Number.parseFloat(style.paddingBottom);
   const probe = document.createElement("div");
@@ -62,8 +82,7 @@ export function syncTimelineExtent(pane: HTMLElement) {
   const end = pane.lastElementChild;
   if (!(start instanceof HTMLElement) || !end) return;
   const height = pane.hasAttribute("data-reading-end")
-    ? (end.getBoundingClientRect().bottom - start.getBoundingClientRect().top) /
-      timelineZoom(pane)
+    ? markerHeight(start, end, timelineZoom(pane))
     : 0;
   // Rounded CSSOM heights can match even with a nonzero scroll range.
   const value = height > 0 ? `${height}px` : "";

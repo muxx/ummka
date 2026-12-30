@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import {
   clampedTimelineOffset,
+  hasRetainedOverflow,
   syncTimelineExtent,
   timelineZoom,
 } from "./timeline-scroll-range.ts";
@@ -366,8 +367,10 @@ export function withinEndDistance(
   const limit = threshold / (physicalScale ?? 1);
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
   const uncertainty = rangeProbeTolerance(pane);
-  if (Math.abs(distance - limit) > uncertainty) return distance <= limit;
-  // Only the cutoff needs the engine's exact maximum. The real pane stays put.
+  if (distance < limit - uncertainty) return true;
+  if (distance > limit + uncertainty && !hasRetainedOverflow(pane))
+    return false;
+  // At the cutoff or during a shrink, probe the natural maximum offscreen.
   const maximum = clampedTimelineOffset(pane, pane.scrollHeight);
   const exact = maximum === undefined ? distance : maximum - pane.scrollTop;
   if (physicalScale !== undefined)
