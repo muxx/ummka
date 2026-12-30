@@ -122,6 +122,19 @@
             XCTAssertTrue(control.hittable);
         }
     }
+
+    [XCUIDevice.sharedDevice pressButton:XCUIDeviceButtonHome];
+    NSPredicate *background = [NSPredicate predicateWithBlock:^BOOL(XCUIApplication *target, NSDictionary *bindings) {
+        XCUIApplicationState state = target.state;
+        return state == XCUIApplicationStateRunningBackground ||
+               state == XCUIApplicationStateRunningBackgroundSuspended;
+    }];
+    [self expectationForPredicate:background evaluatedWithObject:app handler:nil];
+    [self waitForExpectationsWithTimeout:15 handler:nil];
+    [app activate];
+    XCUIElement *resumed = app.textViews[@"Resumed two lines"];
+    XCTAssertTrue([resumed waitForExistenceWithTimeout:15], @"%@", app.debugDescription);
+    XCTAssertTrue(resumed.hittable);
 }
 
 - (void)testSystemBrowser {

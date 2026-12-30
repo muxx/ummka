@@ -46,7 +46,7 @@ check_sessions() {
         fi
         xcrun simctl terminate "$device" "$id"
     done
-    echo "Verified Keychain, offline history and system browser cancellation on $type"
+    echo "Verified Keychain, offline channel and thread drafts, empty outgoing queues and system browser cancellation on $type"
 }
 
 check_device() (
@@ -70,7 +70,7 @@ check_device() (
     xcrun xcresulttool get test-results summary --path "$result" | jq -e '
         .result == "Passed" and .totalTestCount == 4 and .passedTests == 4 and .skippedTests == 0
     ' >/dev/null || { echo "Missing or unsuccessful launch test on $type" >&2; exit 1; }
-    echo "Verified multiline text, keyboard clearance and dismissal in WKWebView on $type"
+    echo "Verified multiline text, keyboard clearance, dismissal and background return in WKWebView on $type"
     echo "Verified server address before and after relaunch on $type"
     local data
     data=$(xcrun simctl get_app_container "$device" io.github.muxx.ummka.dev.keychain data)

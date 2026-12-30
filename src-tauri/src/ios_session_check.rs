@@ -82,7 +82,18 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 const button = document.createElement('button');
                 button.textContent = 'Dismiss keyboard probe';
                 button.style.cssText = 'width:100%;height:44px';
-                button.onclick = () => field.blur();
+                button.onclick = () => {
+                    field.blur();
+                    // A fresh document or a missing transition cannot pass the resume check.
+                    let paused = false;
+                    document.addEventListener('visibilitychange', () => {
+                        if (document.hidden) {
+                            paused = field.value === '1\n2';
+                        } else if (paused && field.value === '1\n2') {
+                            field.setAttribute('aria-label', 'Resumed two lines');
+                        }
+                    });
+                };
                 box.append(field, button);
                 frame.append(box);
                 const workspace = document.createElement('div');
