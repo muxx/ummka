@@ -36,6 +36,7 @@ import type { TimelinePlace } from "../channels/timeline-viewport.ts";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import {
+  readSelectedVisitSidebar,
   readVisit,
   readVisitSidebar,
   type WorkspaceVisit,
@@ -888,6 +889,65 @@ export function useMessageNavigation(
       if (current.current?.controller === task) current.current = null;
     }
   }
+  // The pane can miss after selection already replaced the linked channel.
+  // Restore the address through the normal guarded writes, never its old page.
+  async function restoreDestination(
+    fromTeam: string,
+    team: JoinedTeam,
+    post: Extract<TimelineRequest, { kind: "focus" }>["post"],
+    userId: string,
+  ) {
+    if (!connection) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    current.current = { kind: "saved-history", controller };
+    setReadingNotice("busy");
+    let sidebar: TeamSidebar | undefined;
+    try {
+      const restored = await selectTeam(
+        team,
+        signal,
+        () => {
+          if (!sidebar) return;
+          setPosition({
+            request: {
+              kind: "focus",
+              rid: connection.rid,
+              teamId: team.id,
+              requestId: beginRequest(),
+              post,
+            },
+            sidebar,
+            membership: "",
+          });
+          setReadingNotice("offline");
+        },
+        {
+          fromTeam,
+          channelId: post.channelId,
+          async verify() {
+            const access = await readSelectedVisitSidebar(
+              connection,
+              { teamId: team.id, channelId: post.channelId, userId },
+              signal,
+            );
+            if (access.kind !== "ready") return false;
+            sidebar = access.sidebar;
+            return true;
+          },
+        },
+      );
+      if (!restored && !signal.aborted) setReadingNotice("offline");
+    } catch (error) {
+      if (signal.aborted) return;
+      const issue = workspaceFailure(error, "storage");
+      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+      else setReadingNotice("failed");
+    } finally {
+      if (current.current?.controller === controller) current.current = null;
+    }
+  }
+
   // Either reader can lose its prepared window. Recover against the
   // selected team at mount, which may differ from the team we left.
   const retrySigned = useEffectEvent(
@@ -1256,15 +1316,7 @@ export function useMessageNavigation(
       const verifyTeam =
         channel && team.id !== fromTeam
           ? async () => {
-              // Read team selection and channel membership atomically. A
-              // retained sidebar alone cannot confirm a departed team.
-              const snapshot = await connection.readTeamSidebar(team.id, {
-                requireSelected: true,
-              });
-              signal.throwIfAborted();
-              if (!snapshot) return false;
-              const { selectionSettings, ...rooms } = snapshot;
-              const access = await readVisitSidebar(
+              const access = await readSelectedVisitSidebar(
                 connection,
                 {
                   teamId: team.id,
@@ -1272,8 +1324,6 @@ export function useMessageNavigation(
                   userId: channel.userId,
                 },
                 signal,
-                rooms,
-                selectionSettings ?? null,
               );
               if (access.kind !== "ready") {
                 refused = access.kind === "unavailable";
@@ -1323,6 +1373,16 @@ export function useMessageNavigation(
           () => {
             if (!commit()) return;
             presented = true;
+            const destination =
+              origin.inbox &&
+              scope &&
+              position?.request.kind === "focus" &&
+              position.request.teamId === fromTeam &&
+              position.request.post.channelId === scope.channelId
+                ? position.request.post
+                : undefined;
+            const previousTeam =
+              destination && directory.teams.find(({ id }) => id === fromTeam);
             const rearm = cached?.seed && publishedReading.prepareRetry(origin);
             const retry =
               rearm &&
@@ -1331,6 +1391,15 @@ export function useMessageNavigation(
                 rearm();
                 if (publishedReading.getSnapshot() !== origin) return;
                 setPosition(null);
+                if (!navigator.onLine && destination && previousTeam && scope) {
+                  void restoreDestination(
+                    team.id,
+                    previousTeam,
+                    destination,
+                    scope.userId,
+                  );
+                  return;
+                }
                 retrySigned(origin, collapsedThreads, scope);
               });
             setPosition({

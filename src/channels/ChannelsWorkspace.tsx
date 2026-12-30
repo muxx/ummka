@@ -4300,7 +4300,14 @@ export function ChannelsWorkspace({
     serverUrl,
     userId,
   ]);
-  const linkPlacement = position?.readingReturn;
+  // A deletion or an ordinary row selection can reuse the same root ID.
+  // Only the selection resumed by Back owns the saved post and its retry.
+  const linkPlacement =
+    readingInbox &&
+    position?.readingReturn?.fromHistory &&
+    !selection?.resumedLink
+      ? undefined
+      : position?.readingReturn;
   const visibleLinkPlacement =
     focusRequest?.requestId !== closedRequest &&
     linkPlacement?.threadRoot?.id === threadRootId

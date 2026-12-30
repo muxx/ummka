@@ -609,6 +609,9 @@ test.each([
   { cross: true, status: 0, saved: "offline" },
   { cross: false, status: 0, saved: "slow" },
   { cross: false, status: 0, saved: "expired" },
+  { cross: true, status: 0, saved: "expired" },
+  { cross: false, status: 0, saved: "removed" },
+  { cross: false, status: 0, saved: "reopen" },
   { cross: false, status: 404, saved: "withdrawn" },
   { cross: true, status: 0, saved: "offline miss" },
   { cross: true, status: 0, saved: "revoked", unread: "denied" },
@@ -984,6 +987,10 @@ test.each([
         expect(observedReadingHistory().getSnapshot()?.postId).toBe(
           continued.id,
         );
+        expect(await screen.findByText(destination.message)).toBeTruthy();
+        expect((await account.readJoinedTeams())?.selectedTeam).toBe(
+          cross ? summer : winter,
+        );
       } finally {
         delayed.mockRestore();
       }
@@ -1024,6 +1031,44 @@ test.each([
       else expect(list?.closest("[hidden]")).toBeNull();
     });
     expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(home);
+    if (saved === "reopen") {
+      pressBack();
+      const row = await screen.findByRole("button", { name: /Published root/ });
+      await waitFor(() => expect(document.activeElement).toBe(row));
+      changeNetwork(false);
+      account.readThreadWindow.mockResolvedValue({
+        kind: "ready",
+        root: inboxRoot,
+        replies: [{ ...continued, message: "Ordinary discussion window" }],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      });
+      fireEvent.click(row);
+      expect(
+        await screen.findByText("Ordinary discussion window"),
+      ).toBeTruthy();
+      changeNetwork(true);
+      return;
+    }
+    if (saved === "removed") {
+      const field = await screen.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        replyField,
+      );
+      field.setSelectionRange(2, 8);
+      act(() =>
+        account.notifySourceChanged(inboxRoot.channelId, {
+          kind: "deleted",
+          postId: inboxRoot.id,
+          rootId: null,
+        }),
+      );
+      await waitFor(() => expect(field.readOnly).toBe(true));
+      expect(screen.getByRole("textbox", replyField)).toBe(field);
+      expect(field.value).toBe(replyDraft);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([2, 8]);
+      return;
+    }
     if (saved === "withdrawn") {
       await act(async () => held.resolve());
       await waitFor(() =>

@@ -273,6 +273,7 @@ export function fixture({
     notifyChannelHistoryChanged: changes.notify,
     notifyReaction: changes.notifyReaction,
     notifyAccess: changes.notifyAccess,
+    notifySourceChanged: changes.sourceChanged,
     rid: 9,
     close: vi.fn().mockResolvedValue(undefined),
     signOutOnDevice: vi.fn().mockResolvedValue("removed"),
