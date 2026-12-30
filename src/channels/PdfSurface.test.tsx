@@ -419,3 +419,51 @@ test("End never commits cached pages at the old offset while the last page is bl
   expect(output.drawImage).toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
 });
+
+test("Retina slides present sharp pixels directly until a zoom step exceeds the raster budget", async () => {
+  const { doc, fail, renderPageRegion } = fixture();
+  const width = 1479,
+    height = 757;
+  const sizes = new Map(
+    Array.from(
+      { length: 10 },
+      (_, i) => [i + 1, { number: i + 1, width: 960, height: 540 }] as const,
+    ),
+  );
+  function slide(zoom: number) {
+    const layout = pageLayout(doc.pages, 1, sizes, width, height, zoom);
+    return (
+      <PdfSurface
+        document={doc}
+        layout={layout}
+        viewport={{ width, height, x: 0, y: layout.papers[2].top - 26.5 }}
+        fail={fail}
+      />
+    );
+  }
+  const ui = render(slide(1));
+  const canvas = ui.container.querySelector("canvas");
+  for (const [zoom, ratio, exact] of [
+    [1, 2, true],
+    [1.5, 2, true],
+    [2, 2, false],
+    [1, 1.5, false],
+    [1, 2, true],
+  ] as const) {
+    vi.stubGlobal("devicePixelRatio", ratio);
+    renderPageRegion.mockClear();
+    ui.rerender(slide(zoom));
+    await act(async () => {});
+    expect(canvas?.style.imageRendering).toBe(exact ? "pixelated" : "");
+    if (exact) {
+      expect(canvas?.width).toBe(660 * zoom * ratio);
+      expect(canvas?.height).toBe(height * ratio);
+      expect(
+        renderPageRegion.mock.calls.some(
+          ([page, r]) => page === 3 && r.pageWidth === canvas?.width,
+        ),
+      ).toBe(true);
+    }
+  }
+  expect(fail).not.toHaveBeenCalled();
+});

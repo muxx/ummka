@@ -203,6 +203,15 @@ export async function checkVisiblePdfReader(
       const canvas = dialog.querySelector("canvas");
       if (!canvas) throw Error("Missing visible PDF surface");
       await waitFor(() => markedPageTwo(inside, canvas), { timeout: 9000 });
+      const surface = canvas.getBoundingClientRect();
+      const ratio = window.devicePixelRatio;
+      if (
+        Number.isInteger(ratio) &&
+        surface.width * ratio === canvas.width &&
+        surface.height * ratio === canvas.height &&
+        getComputedStyle(canvas).imageRendering !== "pixelated"
+      )
+        throw Error("The WebView can resample a device-resolution PDF");
       samples.push(performance.now() - start);
       if (canvas.width * canvas.height > 4_194_304)
         throw Error("PDF surface exceeded the viewport limit");

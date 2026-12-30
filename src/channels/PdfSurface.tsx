@@ -113,6 +113,12 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
     element.style.width = `${canvasWidth / scale}px`;
     element.style.height = `${canvasHeight / scale}px`;
     element.style.left = `${offset}px`;
+    // WebKit can filter an already sharp 2× raster through a half-size
+    // image. Skip interpolation only for a one-to-one device pixel mapping.
+    element.style.imageRendering =
+      Number.isInteger(scale) && scale === window.devicePixelRatio
+        ? "pixelated"
+        : "";
     const context = contextOf(element);
     if (shown && sameGeometry(shown, frame)) {
       shiftPixels(
