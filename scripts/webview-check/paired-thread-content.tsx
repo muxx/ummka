@@ -629,6 +629,20 @@ async function renderPair(
       capture();
       if (failure) throw failure;
     }
+    if (native && first === "down") {
+      // Hold the older response until the delayed edge has been painted.
+      await waitFor(
+        () => {
+          if (failure) throw failure;
+          if (!gap()?.querySelector(".page-edge__progress"))
+            throw Error("Missing progress for a slow notification gap");
+        },
+        { timeout: 3000 },
+      );
+      await frames.nextPair();
+      capture();
+      if (failure) throw failure;
+    }
     if (native) await native.release();
     gateUp.release();
     gateDown.release();

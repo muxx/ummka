@@ -162,6 +162,7 @@ import {
   withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import {
   OwnPublishedPost,
@@ -1524,6 +1525,18 @@ export function ThreadContent({
   const own = useContext(OwnPublishedPost);
   const menu = useContext(PostActionScope);
   const paneVisible = useContext(PaneVisible);
+  // Publish a slow gap through ThreadFeed so it captures the current anchor
+  // before the progress row changes the height above the linked reply.
+  const checkingLink =
+    !!state.earlier &&
+    !!post.rootId &&
+    online &&
+    mayOpen &&
+    initialReplyRead(state.up) &&
+    !reader.hasLocalEdge("up");
+  const showLinkProgress = useDelayedVisibility(
+    paneVisible && checkingLink ? state.up : false,
+  );
   const reactions = useContext(PublishedReactions);
   const readerOpener = useContext(PublishedReaderWindow)?.opener;
   const formOrigin = own?.form?.kind === "edit" ? undefined : own?.form?.origin;
@@ -1903,7 +1916,7 @@ export function ThreadContent({
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
-      checkingLink={!!state.earlier && !!post.rootId && canPageRemote}
+      linkProgress={checkingLink ? showLinkProgress : undefined}
       gap={
         !!state.earlier ||
         !!afterStart ||
@@ -2370,6 +2383,7 @@ function initialReplyRead(edge: WindowState[Direction]) {
 }
 
 function ThreadEdge({
+  linkProgress,
   reader,
   direction,
   edge,
@@ -2377,11 +2391,10 @@ function ThreadEdge({
   canPageRemote,
   locale,
   gap = false,
-  checkingLink = false,
   hold = false,
 }: {
+  linkProgress?: boolean;
   hold?: boolean;
-  checkingLink?: boolean;
   reader: Reader;
   direction: Direction;
   edge: WindowState[Direction];
@@ -2482,6 +2495,18 @@ function ThreadEdge({
   // An initial read around an available post can have two requests.
   // Only an actual gap needs an inline progress indicator.
   if (!gap && initialReplyRead(edge)) return null;
+  if (linkProgress !== undefined)
+    return linkProgress ? (
+      <PageEdge
+        surface="history"
+        data-thread-edge={direction}
+        description={text.gap}
+        loading
+        progress={workspaceCopy[locale].loadingHistory}
+      />
+    ) : (
+      <div data-thread-edge={direction} aria-hidden="true" />
+    );
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move
   // to the adjacent reply or back to the retry button.
@@ -2504,7 +2529,6 @@ function ThreadEdge({
   return (
     <HistoryPageEdge
       marker={marker}
-      deferPending={checkingLink && initialReplyRead(edge)}
       direction={direction}
       locale={locale}
       description={description}

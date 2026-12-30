@@ -76,7 +76,6 @@ export function HistoryPageEdge({
   description,
   request,
   gapId,
-  deferPending = false,
   failed = false,
   action,
 }: {
@@ -86,7 +85,6 @@ export function HistoryPageEdge({
   description?: string;
   request?: object;
   gapId?: string;
-  deferPending?: boolean;
   failed?: boolean;
   action?: PageAction;
 }) {
@@ -111,10 +109,6 @@ export function HistoryPageEdge({
     setReady(delayed ? request : undefined);
   }, [delayed, request]);
   const progress = (delayed && ready === request) || (visible && retrying);
-  // A saved fragment may meet the linked reply on this very request.
-  // Keep the boundary identifiable without flashing a disabled page action.
-  if (deferPending && request && !retrying && !progress)
-    return <div ref={marker} data-thread-edge={direction} aria-hidden="true" />;
   const text = workspaceCopy[locale];
   return (
     <PageEdge
