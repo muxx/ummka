@@ -102,7 +102,10 @@ import {
   ThreadMentionAuthors,
   threadAuthors,
 } from "./thread-mention-authors.ts";
-import { threadOpeningPosition } from "./thread-opening-position.ts";
+import {
+  ThreadOpening,
+  type ThreadOpeningProps,
+} from "./thread-opening-position.ts";
 import { compareReplies } from "./thread-page-policy.ts";
 import {
   confirmedReplyOffset,
@@ -2551,7 +2554,7 @@ function ThreadEdge({
   );
 }
 
-type FeedProps = {
+type FeedProps = ThreadOpeningProps & {
   restoreLinkFocus?: Props["restoreLinkFocus"];
   olderRetryAfter?: string;
   paneVisible: boolean;
@@ -2562,25 +2565,16 @@ type FeedProps = {
   locale: EntryLanguage;
   measureEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
-  openingPreview?: { postId?: string };
   releaseOlder?: () => void;
   membershipAt?: number;
   outgoingTail: boolean;
   messages: readonly TimelineMessage[];
   timeZone?: string;
   state: WindowState;
-  focusedId?: string;
   dialogOrigin?: HTMLElement;
-  arrivalRequest?: number | { id: string };
-  firstUnread?: string;
-  placeOpeningAtEnd: boolean;
-  newOpeningUnread: boolean;
   canPageRemote: boolean;
-  waitingForMark: boolean;
-  openingAtUnread: boolean;
   checkingSavedUnread: boolean;
   liveUnread?: LiveUnread;
-  retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
   label: string;
   children: ReactNode;
@@ -2895,14 +2889,11 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   }
   private readonly centering = new PostCentering();
   private clearArrival?: () => void;
-  private lastArrival?: FeedProps["arrivalRequest"];
+  private readonly opening = new ThreadOpening();
   private lastCorrection?: TimelineScrollCorrection;
 
-  private positionOpeningReply = true;
-  private placedUnread = false;
   private clippedUnread?: { id: string; range: number };
   private acceptedReply?: { postId: string; pendingId?: string };
-  private userNavigated = false;
   isShortOpening() {
     const { state } = this.props;
     const pane = this.pane.current;
@@ -2922,7 +2913,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.centering.cancel();
     this.clearArrival?.();
     this.clearArrival = undefined;
-    this.positionOpeningReply = false;
+    this.opening.stop();
     this.lastCorrection = undefined;
     this.readingPlace = undefined;
   }
@@ -2962,9 +2953,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.savedPreview = undefined;
     this.confirmedOnReturn = undefined;
     this.clippedUnread = undefined;
-    this.userNavigated = true;
+    this.opening.readerMoved();
     this.jumping?.abort();
-    this.positionOpeningReply = false;
     this.acceptedReply = undefined;
   };
 
@@ -3034,7 +3024,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         this.props.onEnd &&
         !this.jumping &&
         last &&
-        (this.userNavigated ||
+        (this.opening.userNavigated ||
           (this.props.measureEnd && pane.clientHeight > 0)) &&
         // A temporary range clamp must not turn a saved reading
         // position into an end receipt.
@@ -3069,15 +3059,10 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       : "";
     if (!pane.querySelector(post + pending)) return;
     this.acceptedReply = undefined;
-    this.positionOpeningReply = false;
+    this.opening.stop();
     this.lastCorrection = undefined;
     setTimelineScrollTop(pane, pane.scrollHeight);
     return true;
-  }
-
-  private get pendingArrival() {
-    const { arrivalRequest } = this.props;
-    return arrivalRequest !== undefined && this.lastArrival !== arrivalRequest;
   }
 
   // Distinguish a position at the end from a specific row. Fall back
@@ -3087,26 +3072,19 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     mount: boolean,
     keptId?: string,
   ): "end" | "target" | undefined {
-    const { retainedPlace, openingPreview, state } = this.props;
-    const action = threadOpeningPosition(this.props, {
-      active: this.positionOpeningReply,
-      arrival: mount ? !retainedPlace : this.pendingArrival,
-      retained: !!retainedPlace,
-      placedUnread: this.placedUnread,
-      keptId,
-    });
+    const { openingPreview, state } = this.props;
+    const action = this.opening.next(this.props, mount, keptId);
     switch (action) {
       case "restore":
         return;
       case "link":
         this.clippedUnread = undefined;
-        this.positionOpeningReply = true;
         return this.centerOpeningReply() ? "target" : undefined;
       case "keepUnread":
       case "unread": {
         const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
         if (!marker) return;
-        this.placedUnread = true;
+        this.opening.unreadPlaced();
         if (action === "keepUnread") return;
         this.landUnread(pane, marker, threadUnreadInset(pane, marker));
         return "target";
@@ -3128,8 +3106,6 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         return target ? "target" : "end";
       }
       case "end":
-        this.positionOpeningReply =
-          this.props.waitingForMark || this.props.openingAtUnread;
         setTimelineScrollTop(pane, pane.scrollHeight);
         return "end";
     }
@@ -3170,7 +3146,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.rememberPlace();
       this.observeUnread();
     });
-    this.lastArrival = this.props.arrivalRequest;
+    this.opening.linkPlaced(this.props.arrivalRequest);
     this.clearArrival = showPostArrival(row);
     return true;
   }
@@ -3179,7 +3155,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   // offset without a gesture. Wheel, touch, keys and scrollbar presses release
   // the link directly, even before the browser delivers the scroll event.
   private get openingLink() {
-    return this.positionOpeningReply && this.props.focusedId;
+    return this.opening.active && this.props.focusedId;
   }
 
   private awaitingContext({ up, down } = this.props.state) {
@@ -3229,10 +3205,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     id: string,
     place: FeedPlace,
   ): FeedSnapshot["openingAnchor"] {
-    if (
-      pane.scrollTop <= 0 ||
-      (this.positionOpeningReply && isTimelineAtEnd(pane))
-    )
+    if (pane.scrollTop <= 0 || (this.opening.active && isTimelineAtEnd(pane)))
       return;
     const row = this.postRow(pane, id);
     if (!row) return;
@@ -3245,8 +3218,13 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const grouped = row.hasAttribute("data-continuation");
     // After a scroll only adjust the reader's own leading anchor. Do not
     // bring the marker back or replace an anchor inside a card.
-    if (!this.positionOpeningReply) {
-      if (!this.userNavigated || !grouped || place.id !== id || place.fragment)
+    if (!this.opening.active) {
+      if (
+        !this.opening.userNavigated ||
+        !grouped ||
+        place.id !== id ||
+        place.fragment
+      )
         return;
     } else if (offset < 0) return;
     return {
@@ -3292,7 +3270,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     // normal follow distance for live arrivals.
     const keepUnread =
       previous.checkingSavedUnread &&
-      (this.placedUnread || this.userNavigated) &&
+      this.opening.hasUnreadOrManualAnchor &&
       (arrival?.source === "reopened" || (!arrival && append === "end"));
     const receipt = captureReceiptPosition(
       pane,
@@ -3447,7 +3425,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const place: FeedPlace = {
       top: pane.scrollTop,
       atEnd,
-      manualGap: atEnd && this.userNavigated && hasManualTimelineGap(pane),
+      manualGap:
+        atEnd && this.opening.userNavigated && hasManualTimelineGap(pane),
     };
     // Focus can reveal the row before the first placement frame. That
     // transient offset is not a reading anchor if input cancels placement.
@@ -3544,18 +3523,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (!place) return null;
     // Park only the logical position. Card nodes belong to this mount.
     const { fragment: _fragment, manualGap: _manualGap, ...parked } = place;
-    if (
-      this.positionOpeningReply &&
-      !this.placedUnread &&
-      (!this.props.retainedPlace || this.props.newOpeningUnread) &&
-      (this.props.waitingForMark || this.props.openingAtUnread)
-    )
-      parked.pendingUnread = true;
+    if (this.opening.pendingUnread(this.props)) parked.pendingUnread = true;
     return parked;
   }
   private get unreadTail() {
     const { firstUnread, focusedId, state } = this.props;
-    return this.positionOpeningReply &&
+    return this.opening.active &&
       !focusedId &&
       firstUnread === state.replies.at(-1)?.id
       ? firstUnread
@@ -3602,12 +3575,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             row,
             openingAnchor.offset,
             openingAnchor.contentInset,
-            !this.positionOpeningReply,
+            !this.opening.active,
           )
         : openingAnchor.offset;
       // The first confirmation is a new destination, like direct placement.
       // Only a reader-selected offset should inherit the preview scroll limit.
-      if (openingAnchor.preview && this.positionOpeningReply) {
+      if (openingAnchor.preview && this.opening.active) {
         this.landUnread(pane, row, offset + threadReplyEntranceY(row));
         return;
       }
@@ -3722,7 +3695,10 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.savedPreview = undefined;
     // A direct arrival may bypass beginLink. Retire a pending send even
     // when the link target still needs its page.
-    if (this.props.focusedId && this.pendingArrival)
+    if (
+      this.props.focusedId &&
+      this.opening.pendingArrival(this.props.arrivalRequest)
+    )
       this.acceptedReply = undefined;
     const placed = this.placeAcceptedReply()
       ? "end"
@@ -3773,7 +3749,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.clippedUnread = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
-      this.positionOpeningReply = false;
+      this.opening.stop();
     this.observeUnread();
     if (
       snapshot.focused &&
