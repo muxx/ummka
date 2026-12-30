@@ -128,12 +128,14 @@ function markedPageTwo(
   const mark = canvas.getContext("2d")?.getImageData(x, y, 1, 1).data;
   if (mark?.[0] !== 255 || mark[1] !== 0 || mark[2] !== 0 || mark[3] !== 255)
     throw Error("Expected the actual red mark of rotated page 2");
+  return { x, y };
 }
 
 export async function checkVisiblePdfReader(
   signed: Connection,
-  checkScroll: boolean,
+  mode: "scroll" | "static" | "double-density" | "zoomed",
 ) {
+  const checkScroll = mode === "scroll" || mode === "double-density";
   const mount = document.body.appendChild(document.createElement("div"));
   const root = createRoot(mount);
   const ui = within(mount);
@@ -203,6 +205,23 @@ export async function checkVisiblePdfReader(
       const canvas = dialog.querySelector("canvas");
       if (!canvas) throw Error("Missing visible PDF surface");
       await waitFor(() => markedPageTwo(inside, canvas), { timeout: 9000 });
+      const checkFilter = () => {
+        const surface = canvas.getBoundingClientRect();
+        const ratio = window.devicePixelRatio;
+        const exact =
+          mode !== "zoomed" &&
+          import.meta.env.UMMKA_PLATFORM !== "linux" &&
+          Number.isInteger(ratio) &&
+          surface.width * ratio === canvas.width &&
+          surface.height * ratio === canvas.height;
+        if (mode === "double-density" && (ratio !== 2 || !exact))
+          throw Error("Missing the 2× Android PDF pixel check");
+        const filter = getComputedStyle(canvas).imageRendering;
+        if (filter !== (exact ? "pixelated" : "auto"))
+          throw Error(`Unexpected PDF filter ${filter} at density ${ratio}`);
+      };
+      checkFilter();
+      if (mode === "zoomed") return;
       samples.push(performance.now() - start);
       if (canvas.width * canvas.height > 4_194_304)
         throw Error("PDF surface exceeded the viewport limit");
@@ -237,6 +256,7 @@ export async function checkVisiblePdfReader(
               ),
             );
             markedPageTwo(inside, canvas);
+            checkFilter();
             if (Math.abs(canvas.getBoundingClientRect().top - top) > 1)
               throw Error("The PDF scrolled its backing out of view");
             // Both sides of the newly exposed edge must have pixels even
@@ -271,6 +291,25 @@ export async function checkVisiblePdfReader(
             throw Error("Missing on-paper samples in one scroll direction");
           if (parallel !== 1)
             throw Error("The PDF rendered more than one native region at once");
+          if (canvas.width > 512) {
+            // Erase one known pixel after the last preview. Only the sharp
+            // raster at this offset can restore it once the renderer resumes.
+            const { x, y } = markedPageTwo(inside, canvas);
+            canvas.getContext("2d")?.clearRect(x, y, 1, 1);
+          }
+          heldTile = undefined;
+          release();
+          await waitFor(
+            () => {
+              if (drawing !== 0)
+                throw Error("PDF is still rendering after scroll");
+              markedPageTwo(inside, canvas);
+            },
+            { timeout: 9000 },
+          );
+          if (Math.abs(region.scrollTop - start - 12) > 1)
+            throw Error("The settled PDF lost its scroll position");
+          checkFilter();
         } finally {
           region.scrollTop = start;
           heldTile = undefined;
@@ -285,7 +324,19 @@ export async function checkVisiblePdfReader(
         );
       }
       if (round === 0) {
+        const width = canvas.width;
         fireEvent.click(inside.getByRole("button", { name: "Zoom in" }));
+        if (mode === "double-density") {
+          await waitFor(
+            () => {
+              if (canvas.width <= width)
+                throw Error("Missing zoomed 2× PDF frame");
+              markedPageTwo(inside, canvas);
+            },
+            { timeout: 9000 },
+          );
+          checkFilter();
+        }
       }
       await inside.findByRole("button", { name: "Zoom 125 %, Fit to width" });
       if (round === 1) {

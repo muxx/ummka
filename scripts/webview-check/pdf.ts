@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { waitFor } from "@testing-library/dom";
+import { changeZoom } from "../../src/desktop/zoom.ts";
 import { CachedPdfError } from "../../src/mattermost/cached-pdf.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { checkVisiblePdfReader } from "./pdf-reader.tsx";
@@ -129,20 +131,54 @@ async function checkRaster(doc: Document) {
   );
 }
 
-// This WebView is in a fresh process after both authenticated originals were saved.
-export async function checkCachedPdf(root: string) {
-  const id = "f".repeat(26);
-  const first = await openAccountRestConnection(
+function openPdfAccount(root: string) {
+  return openAccountRestConnection(
     `${root}/pdf-first`,
     "Abc01234567890123456789012",
   );
+}
+
+export async function checkDoubleDensityPdf(root: string) {
+  const account = await openPdfAccount(root);
+  try {
+    await checkVisiblePdfReader(account, "double-density");
+  } finally {
+    await account.close();
+  }
+}
+
+// This WebView is in a fresh process after both authenticated originals were saved.
+export async function checkCachedPdf(root: string) {
+  const id = "f".repeat(26);
+  const first = await openPdfAccount(root);
   const second = await openAccountRestConnection(
     `${root}/pdf-second`,
     "b".repeat(26),
   );
   try {
     const checkScroll = import.meta.env.UMMKA_VISIBLE_PDF_SCROLL === true;
-    const checkReader = () => checkVisiblePdfReader(first, checkScroll);
+    const checkReader = async () => {
+      await checkVisiblePdfReader(first, checkScroll ? "scroll" : "static");
+      if (!checkScroll || import.meta.env.UMMKA_PLATFORM !== "darwin") return;
+      const width = window.innerWidth;
+      try {
+        await changeZoom("zoom-in");
+        await changeZoom("zoom-in");
+        await waitFor(() => {
+          if (Math.abs(window.innerWidth - width / 1.25) > 1)
+            throw Error(
+              "Expected 125% native interface zoom before opening PDF",
+            );
+        });
+        await checkVisiblePdfReader(first, "zoomed");
+      } finally {
+        await changeZoom("zoom-reset");
+        await waitFor(() => {
+          if (window.innerWidth !== width)
+            throw Error("Native zoom not restored after reading PDF");
+        });
+      }
+    };
     if (checkScroll) await withVisibleTestWindow(checkReader);
     else await checkReader();
     await rejects(first.openCachedPdf("n".repeat(26)), "missing");

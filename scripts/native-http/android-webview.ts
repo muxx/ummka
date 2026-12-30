@@ -970,14 +970,17 @@ export async function checkWebviewProcesses(
       await adb("shell", "settings", "put", "system", "font_scale", original);
     assert.equal(await font(), original);
   }
-  const confirmed = await launchWebview(
-    adb,
-    app,
-    activity,
-    "registry-confirmed",
-  );
-  assert.equal(new Set([seeded, removed, confirmed]).size, 3);
-  await stop(adb, app);
+  let confirmed: string;
+  // The stock Pixel 6 uses fractional density. Start the next offline
+  // WebView at exactly 2× and restore the AVD before the link tests.
+  try {
+    await adb("shell", "wm", "density", "320");
+    confirmed = await launchWebview(adb, app, activity, "registry-confirmed");
+    assert.equal(new Set([seeded, removed, confirmed]).size, 3);
+    await stop(adb, app);
+  } finally {
+    await adb("shell", "wm", "density", "reset");
+  }
   const linkProcess = await openSystemLink(
     adb,
     app,

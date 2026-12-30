@@ -32,7 +32,7 @@ import {
 } from "./link-examples.ts";
 import { checkOfflineWindows } from "./local-history.ts";
 import { checkColdOriginalAcquisition } from "./original-acquisition.ts";
-import { checkCachedPdf } from "./pdf.ts";
+import { checkCachedPdf, checkDoubleDensityPdf } from "./pdf.ts";
 import { checkColdReminderReceiptHistory } from "./reminder-receipts.ts";
 import {
   checkRestoredSidebarSelection,
@@ -275,6 +275,7 @@ export async function resumeRegistryCheck(
   ) {
     throw Error("offline permalink lost its target or current account");
   }
+  const cacheRoot = `https://127.0.0.1:${import.meta.env.VITE_UMMKA_CHECK_CACHE_RESTART_PORT}`;
   if (urls.length === 2 && urls[0] === first && urls[1] === second) {
     await checkColdOriginalAcquisition(root, firstId);
     if (launch.status !== "sign_in_required" || launch.serverUrl !== first)
@@ -289,9 +290,7 @@ export async function resumeRegistryCheck(
     )
       throw Error("expected the original sign-in destination");
     await checkAttachmentImages(true);
-    await checkCachedPdf(
-      `https://127.0.0.1:${import.meta.env.VITE_UMMKA_CHECK_CACHE_RESTART_PORT}`,
-    );
+    await checkCachedPdf(cacheRoot);
     await checkLink(first, true);
     await checkLink(second, true);
     await forgetInstallation(first);
@@ -300,8 +299,10 @@ export async function resumeRegistryCheck(
     if (navigator.userAgent.includes("Android")) await checkEnlarged();
     location.replace("/ipc-result.html?registry-removed");
   } else if (urls.length === 1 && urls[0] === second) {
-    if (navigator.userAgent.includes("Android"))
+    if (navigator.userAgent.includes("Android")) {
       await checkRestoredWorkingDrafts(`${root}/synced-drafts`, firstId);
+      await checkDoubleDensityPdf(cacheRoot);
+    }
     if ((await listAccountIds(`${root}/original-acquisition`)).length !== 0)
       throw Error("the original acquisition fixture account was not removed");
     if (

@@ -260,38 +260,44 @@ async fn verify<R: Runtime>(
     .map_err(|_| "worker")?
 }
 
-pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
-    let app = webview.app_handle().clone();
-    tauri::async_runtime::spawn(async move {
-        let images = image_variants::verify_then_remove(&app).await;
-        let result = async {
-            let data = origin(&app, "dataPort")?;
-            let cache = origin(&app, "cacheRestartPort")?;
-            let pdf_site = format!("{cache}/pdf-first");
-            let sessions = app.state::<AccountSessions>();
-            let pdf = verify_evicted_pdf(&sessions, pdf_site.clone()).await;
-            let cleanup = sessions
-                .forget(&pdf_site, USER)
-                .await
-                .map_err(|_| "remove PDF fixture");
-            let restart =
-                verify_then_remove(&app, &format!("{data}/original-restart"), &[ID]).await;
-            let acquired = verify_then_remove(
-                &app,
-                &format!("{data}/original-acquisition"),
-                &[ACQUIRED_ID, OBSERVED_ID],
-            )
-            .await;
-            pdf.and(cleanup).and(restart).and(acquired)
-        }
+// Eviction replaces the PDF bytes and removes the account. Android needs
+// both for the second offline WebView at 320 dpi.
+async fn finish_pdf<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), &'static str> {
+    let cache = origin(app, "cacheRestartPort")?;
+    let site = format!("{cache}/pdf-first");
+    let sessions = app.state::<AccountSessions>();
+    let pdf = verify_evicted_pdf(&sessions, site.clone()).await;
+    let cleanup = sessions
+        .forget(&site, USER)
         .await
-        .and(images);
+        .map_err(|_| "remove PDF fixture");
+    pdf.and(cleanup)
+}
+
+async fn finish_originals<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), &'static str> {
+    let images = image_variants::verify_then_remove(app).await;
+    let data = origin(app, "dataPort")?;
+    let restart = verify_then_remove(app, &format!("{data}/original-restart"), &[ID]).await;
+    let acquired = verify_then_remove(
+        app,
+        &format!("{data}/original-acquisition"),
+        &[ACQUIRED_ID, OBSERVED_ID],
+    )
+    .await;
+    restart.and(acquired).and(images)
+}
+
+pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>, phase: &str) {
+    let app = webview.app_handle().clone();
+    let phase = phase.to_owned();
+    tauri::async_runtime::spawn(async move {
+        let result = if phase == "registry-confirmed" {
+            finish_pdf(&app).await
+        } else {
+            finish_originals(&app).await
+        };
         match result {
-            Ok(()) => finish(
-                |status| app.exit(status),
-                format_args!("registry-removed"),
-                None,
-            ),
+            Ok(()) => finish(|status| app.exit(status), format_args!("{phase}"), None),
             Err(error) => finish(
                 |status| app.exit(status),
                 format_args!("FAIL"),

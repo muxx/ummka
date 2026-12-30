@@ -6,6 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { targetPlatform } from "../build-platform";
 import { PdfPages } from "./PdfPages.tsx";
 import { PdfSurface } from "./PdfSurface.tsx";
 import { type PdfDocument, pageLayout } from "./pdf-layout.ts";
@@ -419,3 +420,163 @@ test("End never commits cached pages at the old offset while the last page is bl
   expect(output.drawImage).toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
 });
+
+test("Retina slides present sharp pixels directly until a zoom step exceeds the raster budget", async () => {
+  const { doc, fail, renderPageRegion } = fixture();
+  const width = 1479,
+    height = 757;
+  const sizes = new Map(
+    Array.from(
+      { length: 10 },
+      (_, i) => [i + 1, { number: i + 1, width: 960, height: 540 }] as const,
+    ),
+  );
+  function slide(zoom: number) {
+    const layout = pageLayout(doc.pages, 1, sizes, width, height, zoom);
+    return (
+      <PdfSurface
+        document={doc}
+        layout={layout}
+        viewport={{ width, height, x: 0, y: layout.papers[2].top - 26.5 }}
+        fail={fail}
+      />
+    );
+  }
+  const ui = render(slide(1));
+  const canvas = ui.container.querySelector("canvas");
+  for (const [zoom, ratio, exact] of [
+    [1, 2, true],
+    [1.5, 2, true],
+    [2, 2, false],
+    [1, 1.5, false],
+    [1, 2, true],
+  ] as const) {
+    vi.stubGlobal("devicePixelRatio", ratio);
+    renderPageRegion.mockClear();
+    ui.rerender(slide(zoom));
+    await act(async () => {});
+    expect(canvas?.style.imageRendering).toBe(
+      exact && targetPlatform !== "linux" ? "pixelated" : "",
+    );
+    if (exact) {
+      expect(canvas?.width).toBe(660 * zoom * ratio);
+      expect(canvas?.height).toBe(height * ratio);
+      expect(
+        renderPageRegion.mock.calls.some(
+          ([page, r]) => page === 3 && r.pageWidth === canvas?.width,
+        ),
+      ).toBe(true);
+    }
+  }
+  expect(fail).not.toHaveBeenCalled();
+});
+
+test("moving a stationary PDF between displays re-arms the density query and retires its old filter immediately", async () => {
+  const { at, renderPageRegion, fail } = fixture();
+  const queries = new Map<string, EventTarget>();
+  vi.stubGlobal("matchMedia", (media: string) => {
+    const query = queries.get(media) ?? new EventTarget();
+    queries.set(media, query);
+    return query;
+  });
+  const ui = render(at(2));
+  await act(async () => {});
+  const canvas = ui.container.querySelector("canvas");
+  expect(canvas?.width).toBe(1980);
+  const held = heldTile();
+  renderPageRegion.mockImplementationOnce(() => held.promise);
+  function move(previous: number, next: number) {
+    vi.stubGlobal("devicePixelRatio", next);
+    act(() => {
+      queries
+        .get(`(resolution: ${previous}dppx)`)
+        ?.dispatchEvent(new Event("change"));
+    });
+  }
+  try {
+    move(2, 1.5);
+    expect(canvas?.style.imageRendering).toBe("");
+  } finally {
+    await act(async () => held.resolve(new Uint8ClampedArray(4)));
+  }
+  expect(canvas?.width).toBe(1485);
+  move(1.5, 2);
+  await act(async () => {});
+  expect(canvas?.width).toBe(1980);
+  expect(canvas?.style.imageRendering).toBe(
+    targetPlatform === "linux" ? "" : "pixelated",
+  );
+  ui.unmount();
+  expect(queries.get("(resolution: 2dppx)")).toBeDefined();
+  const queryCount = queries.size;
+  move(2, 3);
+  expect(queries.size).toBe(queryCount);
+  expect(fail).not.toHaveBeenCalled();
+});
+
+test.each([
+  { percent: 125, reportedZoom: 1, density: 1.25 },
+  { percent: 125, reportedZoom: 1.25, density: 1.25 },
+  ...(targetPlatform === "linux"
+    ? [
+        // GTK at 120 font dpi, before and after WebKit included page zoom in DPR.
+        { percent: 80, reportedZoom: 1, density: 1 },
+        { percent: 100, reportedZoom: 1, density: 1 },
+        { percent: 100, reportedZoom: 1.25, density: 1.25 },
+        { percent: 125, reportedZoom: 1.5625, density: 1.5625 },
+      ]
+    : []),
+])(
+  "stationary WebKit monitor change at $percent% interface zoom and $reportedZoom reported zoom",
+  async ({ percent, reportedZoom, density }) => {
+    const { doc, fail } = fixture();
+    const zoom = await import("../desktop/zoom.ts");
+    vi.spyOn(zoom, "currentZoom").mockReturnValue({
+      percent,
+      saved: true,
+    });
+    const queries = new Map<string, EventTarget>();
+    let screenScale = 2;
+    vi.stubGlobal("matchMedia", (media: string) => {
+      const minimum = media.match(/^\(min-resolution: (\d+)dppx\)$/);
+      if (minimum) return { matches: screenScale >= Number(minimum[1]) };
+      const existing = queries.get(media);
+      if (existing) return existing;
+      const query = Object.assign(new EventTarget(), {
+        matches: media === `(resolution: ${screenScale}dppx)`,
+      });
+      if (query.matches) queries.set(media, query);
+      return query;
+    });
+    const ratio = () => screenScale * reportedZoom;
+    vi.stubGlobal("devicePixelRatio", ratio());
+    const layout = pageLayout(
+      1,
+      1,
+      new Map([[1, { number: 1, width: 16, height: 9 }]]),
+      900,
+      400,
+      1,
+    );
+    const ui = render(
+      <PdfSurface
+        document={doc}
+        fail={fail}
+        viewport={{ x: 0, y: 0, width: 900, height: 400 }}
+        layout={layout}
+      />,
+    );
+    await act(async () => {});
+    const canvas = ui.container.querySelector("canvas");
+    expect(canvas?.style.imageRendering).toBe("");
+    expect(canvas?.width).toBe(Math.floor(1320 * density));
+    screenScale = 1;
+    vi.stubGlobal("devicePixelRatio", ratio());
+    await act(async () => {
+      queries.get("(resolution: 2dppx)")?.dispatchEvent(new Event("change"));
+    });
+    expect(canvas?.width).toBe(Math.floor(660 * density));
+    expect(canvas?.style.imageRendering).toBe("");
+    expect(fail).not.toHaveBeenCalled();
+  },
+);

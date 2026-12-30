@@ -1,4 +1,12 @@
-import { memo, useLayoutEffect, useRef } from "react";
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
+import { targetPlatform } from "../build-platform";
+import { currentZoom, subscribeZoom } from "../desktop/zoom.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import {
   type PageLayout,
@@ -18,10 +26,63 @@ type Props = {
 };
 type Frame = Props & {
   plan: PdfFrame;
+  density: number;
   moving: boolean;
   strips: ReturnType<typeof previewStrips>;
 };
 type Strip = Frame["strips"][number];
+
+function resolution(scale: number) {
+  // Undo the floating point rounding in WebKit's zoomed devicePixelRatio.
+  return window.matchMedia?.(`(resolution: ${Number(scale.toFixed(5))}dppx)`);
+}
+
+const reportedDensity = () => window.devicePixelRatio || 1;
+
+function display(ratio: number, zoom: number) {
+  // WKWebView reports the screen scale in resolution queries. Sonoma
+  // returns that same scale in DPR, newer versions already include page zoom.
+  const query = resolution(ratio);
+  if (zoom !== 1 && query && !query.matches)
+    return { query: resolution(ratio / zoom), density: ratio };
+  // On GTK the system scale can cancel app zoom (125% × 80%). In
+  // that ambiguous case keep at least the reported backing density.
+  const factor = targetPlatform === "linux" ? Math.max(1, zoom) : zoom;
+  return { query, density: ratio * factor };
+}
+
+// A monitor change can leave both the CSS viewport and scroll offset intact.
+// Each query only reports crossing its own density, so replace it on change.
+function watchDensity(notify: () => void) {
+  function listen() {
+    let { query } = display(reportedDensity(), currentZoom().percent / 100);
+    // GTK adds its own font-DPI zoom. If neither DPR nor DPR / app zoom
+    // matches, use GDK's integer monitor scale for the change listener.
+    if (targetPlatform === "linux" && query?.matches === false) {
+      let scale = 1;
+      while (window.matchMedia(`(min-resolution: ${scale + 1}dppx)`).matches)
+        scale++;
+      query = resolution(scale);
+    }
+    if (query?.addEventListener) {
+      query.addEventListener("change", changed);
+      return () => query.removeEventListener("change", changed);
+    }
+    query?.addListener?.(changed);
+    return () => query?.removeListener?.(changed);
+  }
+  function changed() {
+    stop();
+    stop = listen();
+    notify();
+  }
+  let stop = listen();
+  const unsubscribe = subscribeZoom(changed);
+  return () => {
+    stop();
+    unsubscribe();
+  };
+}
 
 // Learning a neighbour's size creates a new layout, but often leaves every
 // visible sheet in place. Never copy across a zoom or a recentered window.
@@ -113,6 +174,15 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
     element.style.width = `${canvasWidth / scale}px`;
     element.style.height = `${canvasHeight / scale}px`;
     element.style.left = `${offset}px`;
+    // WebKit can filter an already sharp 2× raster through a half-size
+    // image. Skip interpolation only for a one-to-one device pixel mapping.
+    // Older WebKitGTK exposes neither its font-DPI zoom nor the final mapping.
+    element.style.imageRendering =
+      targetPlatform !== "linux" &&
+      Number.isInteger(scale) &&
+      scale === frame.density
+        ? "pixelated"
+        : "";
     const context = contextOf(element);
     if (shown && sameGeometry(shown, frame)) {
       shiftPixels(
@@ -218,7 +288,9 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
   }
 
   return {
-    update(props: Props) {
+    update(props: Props, density: number) {
+      if (shown && shown.plan.scale !== density)
+        element.style.imageRendering = "";
       const { layout, viewport } = props;
       next = null;
       if (
@@ -231,11 +303,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
         )
       )
         return;
-      const plan = viewportTiles(
-        layout,
-        viewport,
-        window.devicePixelRatio || 1,
-      );
+      const plan = viewportTiles(layout, viewport, density);
       // Home/End can replace the page window before the parent restores
       // its scroll position. An empty plan must not replace a complete frame.
       if (!plan.tiles.length) return;
@@ -250,7 +318,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
         shown !== null &&
         (shown.plan.originX !== plan.originX ||
           shown.plan.originY !== plan.originY);
-      const frame = { ...props, plan, strips, moving };
+      const frame = { ...props, plan, strips, moving, density };
       try {
         present(frame);
       } catch (error) {
@@ -273,6 +341,12 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
 }
 
 export const PdfSurface = memo(function PdfSurface(props: Props) {
+  const ratio = useSyncExternalStore(watchDensity, reportedDensity);
+  const { percent } = useSyncExternalStore(subscribeZoom, currentZoom);
+  const density = useMemo(
+    () => display(ratio, percent / 100).density,
+    [ratio, percent],
+  );
   const canvas = useRef<HTMLCanvasElement>(null);
   const current = useRef<ReturnType<typeof reader> | null>(null);
   useLayoutEffect(() => {
@@ -284,6 +358,9 @@ export const PdfSurface = memo(function PdfSurface(props: Props) {
       current.current = null;
     };
   }, [props.document]);
-  useLayoutEffect(() => current.current?.update(props), [props]);
+  useLayoutEffect(
+    () => current.current?.update(props, density),
+    [props, density],
+  );
   return <canvas ref={canvas} inert className="pdf-surface" />;
 });
