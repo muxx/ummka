@@ -196,6 +196,46 @@ test("thread handoffs share one wait while a new destination or a hidden pane re
   expect(caption()).toBeTruthy();
 });
 
+test("the pending reply join uses three visible seconds per request", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const props = frame();
+  const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const layout = (request?: object) => (
+    <ChannelsFrame
+      {...props}
+      thread={{
+        id: "one",
+        title: "Thread",
+        close: vi.fn(),
+        content: request ? <ThreadRefreshing checkingLink={request} /> : null,
+      }}
+    />
+  );
+  const status = () => screen.queryByText("Updating messages…");
+  const next = {};
+  const view = render(layout({}));
+  tick(2999);
+  expect(status()).toBeNull();
+  view.rerender(layout(next));
+  tick(2999);
+  expect(status()).toBeNull();
+  view.rerender(layout(next));
+  tick(1);
+  expect(status()?.closest("header")).toBeTruthy();
+  tick(2100);
+  expect(screen.getAllByText("Updating messages…")).toHaveLength(1);
+  view.rerender(layout());
+  expect(status()).toBeNull();
+  view.rerender(layout({}));
+  tick(470);
+  view.rerender(layout());
+  tick(6000);
+  expect(status()).toBeNull();
+});
+
 test("readable history keeps its header link and independent channel and reply checks", () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => {

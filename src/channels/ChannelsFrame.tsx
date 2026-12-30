@@ -47,6 +47,7 @@ import {
   ThreadOpening,
   type ThreadPhase,
   ThreadProgress,
+  ThreadRefreshIndicator,
 } from "./ReadingPaneLoading.tsx";
 import {
   type HistoryRefreshFailure,
@@ -1194,14 +1195,11 @@ export function ChannelsFrame({
                 </div>
                 {showThread &&
                   (threadStatus.indicator ?? (
-                    <ListRefresh
+                    <ThreadRefreshIndicator
                       key={thread.id}
                       language={language}
-                      history
-                      active={
-                        threadPhase === "refreshing" &&
-                        thread.refreshAllowed !== false
-                      }
+                      phase={threadPhase}
+                      allowed={thread.refreshAllowed}
                     />
                   ))}
                 {thread.controlsRef && (

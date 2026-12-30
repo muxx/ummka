@@ -1,10 +1,16 @@
 import { waitFor } from "@testing-library/dom";
+import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   HistoryPageEdge,
   historyPageError,
 } from "../../src/channels/HistoryPageEdge.tsx";
+import {
+  type ThreadPhase,
+  ThreadProgress,
+  ThreadRefreshIndicator,
+} from "../../src/channels/ReadingPaneLoading.tsx";
 import {
   readSavedThread,
   savedThreadSeed,
@@ -269,6 +275,18 @@ export async function checkSavedNotification(
     throw Error("SQLite page order moved the target " + positions);
 }
 
+function WithThreadStatus({ children }: { children: ReactNode }) {
+  const [phase, report] = useState<ThreadPhase>(null);
+  return (
+    <ThreadProgress value={report}>
+      <header style={{ position: "absolute", top: "100%", width: "100%" }}>
+        <ThreadRefreshIndicator phase={phase} language="en" />
+      </header>
+      {children}
+    </ThreadProgress>
+  );
+}
+
 async function renderPair(
   scenario: Opening,
   first: "up" | "down",
@@ -395,8 +413,8 @@ async function renderPair(
     "position:fixed;left:0;top:0;width:100%;height:340px;z-index:11";
   document.body.append(host);
   const root = createRoot(host);
-  const loader = native
-    ? ".reading-pane-loading"
+  const loader = target
+    ? ".reading-pane-loading, .page-edge, .thread-feed [data-thread-edge] button"
     : ".reading-pane-loading, .page-edge__progress";
   // PostCentering focuses synchronously and places the row in its first frame.
   let placed = false;
@@ -407,6 +425,8 @@ async function renderPair(
       const row = feed.querySelector<HTMLElement>(
         `article[data-post-id="${target.id}"]`,
       );
+      if (host.querySelector(loader))
+        throw Error("Unexpected inline notification status");
       if (!row || document.activeElement !== row)
         throw Error("Lost notification focus");
       if (!placed) return;
@@ -541,30 +561,32 @@ async function renderPair(
   try {
     flushSync(() =>
       root.render(
-        <ThreadContent
-          reader={reader}
-          connection={account as WorkspaceConnection}
-          userId={userId}
-          post={target ?? parent}
-          collapsedThreads
-          teamId={native?.teamId ?? "t".repeat(26)}
-          controlsHost={null}
-          locale="en"
-          online
-          author={() => ({ name: "Reader" })}
-          nameFormat="username"
-          sessionIssue={noop}
-          eventReader={{ current: null }}
-          renderComposer={() => null}
-          checkingOpeningMark={false}
-          waitingForMark={false}
-          newOpeningUnread={!notification}
-          openingBoundary={notification ? undefined : boundary.lastViewedAt}
-          lastViewedAt={boundary.lastViewedAt}
-          feedRef={{ current: null }}
-          focusRef={{ current: undefined }}
-          composerRef={{ current: null }}
-        />,
+        <WithThreadStatus>
+          <ThreadContent
+            reader={reader}
+            connection={account as WorkspaceConnection}
+            userId={userId}
+            post={target ?? parent}
+            collapsedThreads
+            teamId={native?.teamId ?? "t".repeat(26)}
+            controlsHost={null}
+            locale="en"
+            online
+            author={() => ({ name: "Reader" })}
+            nameFormat="username"
+            sessionIssue={noop}
+            eventReader={{ current: null }}
+            renderComposer={() => null}
+            checkingOpeningMark={false}
+            waitingForMark={false}
+            newOpeningUnread={!notification}
+            openingBoundary={notification ? undefined : boundary.lastViewedAt}
+            lastViewedAt={boundary.lastViewedAt}
+            feedRef={{ current: null }}
+            focusRef={{ current: undefined }}
+            composerRef={{ current: null }}
+          />
+        </WithThreadStatus>,
       ),
     );
     // A class, inline style or text change can move existing rows and
@@ -595,14 +617,10 @@ async function renderPair(
       (!gap() || !host.querySelector(`article[data-post-id="${saved[0].id}"]`))
     )
       throw Error("Missing saved notification context");
-    const announcement = gap()?.querySelector('[role="status"]');
-    if (
-      target &&
-      (!announcement?.textContent ||
-        announcement.getBoundingClientRect().height <= 1 ||
-        gap()?.querySelector("button"))
-    )
-      throw Error("Missing notification gap or unexpected paging action");
+    const progress = () =>
+      host.querySelector("header .list-refresh[data-visible]");
+    if (target && (gap()?.getBoundingClientRect().height || progress()))
+      throw Error("Unexpected notification status on open");
     (first === "up" ? gateUp : gateDown).release();
     if (native)
       await waitFor(
@@ -640,24 +658,23 @@ async function renderPair(
       if (failure) throw failure;
     }
     if (native && first === "down") {
-      // Hold the older response until the delayed edge has been painted.
+      // The join is still pending. Its only progress belongs in the header.
       await waitFor(
         () => {
           if (failure) throw failure;
-          if (!gap()?.querySelector(".page-edge__progress"))
-            throw Error("Missing progress for a slow notification gap");
+          if (!progress())
+            throw Error("Missing progress for a slow notification check");
         },
-        { timeout: 3000 },
+        { timeout: 5000 },
       );
       await frames.nextPair();
       capture();
       if (failure) throw failure;
       if (
-        !announcement ||
-        announcement !== gap()?.querySelector(".page-edge__progress") ||
-        !announcement.textContent
+        !host.querySelector('header [role="status"]')?.textContent ||
+        gap()?.getBoundingClientRect().height
       )
-        throw Error("Replaced or empty notification status");
+        throw Error("Missing announcement or unexpected inline gap");
     }
     if (native) await native.release();
     gateUp.release();
@@ -674,7 +691,7 @@ async function renderPair(
       down.status !== "end" ||
       confirmed === undefined ||
       completed.join() !== (first === "up" ? "up,down" : "down,up") ||
-      (target && gap()) ||
+      (target && (gap() || progress())) ||
       !reader.hasCheckedOpening()
     )
       throw Error("Missing paired content " + [confirmed, completed]);

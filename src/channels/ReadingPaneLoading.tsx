@@ -3,8 +3,10 @@ import {
   type ReactNode,
   useContext,
   useLayoutEffect,
+  useMemo,
 } from "react";
-import { ListLoading, LoadingStatus } from "./ListLoading.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import { ListLoading, ListRefresh, LoadingStatus } from "./ListLoading.tsx";
 import { PaneVisible } from "./pane-visible.ts";
 import type { HistoryRefreshFailure } from "./RefreshStatus.tsx";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
@@ -13,6 +15,7 @@ export type ThreadPhase =
   | "opening"
   | "refreshing"
   | {
+      checkingLink?: object;
       failure?: HistoryRefreshFailure;
       refreshed?: HistoryRefreshFailure["viewport"];
     }
@@ -46,12 +49,38 @@ function useThreadProgress(phase: NonNullable<ThreadPhase>) {
   return !!report;
 }
 
+export function ThreadRefreshIndicator({
+  phase,
+  language,
+  allowed = true,
+}: {
+  phase: ThreadPhase;
+  language: EntryLanguage;
+  allowed?: boolean;
+}) {
+  const request = typeof phase === "object" && phase?.checkingLink;
+  return (
+    <ListRefresh
+      language={language}
+      history
+      active={allowed && (request || phase === "refreshing")}
+      delayMs={request ? 3_000 : undefined}
+    />
+  );
+}
+
 export function ThreadRefreshing({
   status = "refreshing",
+  checkingLink,
 }: {
   status?: NonNullable<ThreadPhase>;
+  checkingLink?: object;
 }) {
-  useThreadProgress(status);
+  const phase = useMemo(
+    () => (checkingLink ? { checkingLink } : status),
+    [checkingLink, status],
+  );
+  useThreadProgress(phase);
   return null;
 }
 
