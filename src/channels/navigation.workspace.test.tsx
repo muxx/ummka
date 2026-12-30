@@ -368,11 +368,12 @@ test.skipIf(!isAndroid)(
   },
 );
 
-test.skipIf(targetPlatform !== "ios").each([false, true])(
-  "the channel list covers the draft without consuming a visit (iPad %s)",
-  async (pad) => {
+test.skipIf(targetPlatform !== "ios").each([undefined, false, true])(
+  "the channel list covers the draft without consuming a visit (iPad marker %s)",
+  async (marker) => {
     const resize = resizeWorkspace(740);
-    if (pad) vi.stubGlobal("__UMMKA_IPAD__", true);
+    if (marker !== undefined) vi.stubGlobal("__UMMKA_IPAD__", marker);
+    const pad = marker === true;
     onTestFinished(() => {
       vi.unstubAllGlobals();
     });

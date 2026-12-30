@@ -672,11 +672,11 @@
 .channels-bear-menu {
   display: none;
 }
+/* iPad window controls can remain visible when the sidebar becomes persistent. */
+.channels-frame[data-ipad] .channels-bar {
+  --bar-inset: max(84px, env(safe-area-inset-left));
+}
 @container (width <= 740px) {
-  /* Leave room for the iPad window controls when the sidebar is collapsed. */
-  .channels-frame[data-ipad] .channels-bar {
-    --bar-inset: max(84px, env(safe-area-inset-left));
-  }
   .channels-bar-brand:has(.channels-bear-menu) {
     position: relative;
   }

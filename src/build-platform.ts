@@ -5,7 +5,11 @@ export const isDesktop = ["darwin", "windows", "linux"].includes(
   targetPlatform,
 );
 export function isIPad() {
-  return targetPlatform === "ios" && "__UMMKA_IPAD__" in window;
+  return (
+    targetPlatform === "ios" &&
+    "__UMMKA_IPAD__" in window &&
+    window.__UMMKA_IPAD__ === true
+  );
 }
 export const isAndroid = targetPlatform === "android";
 export const isMobile = isAndroid || targetPlatform === "ios";
