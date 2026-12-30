@@ -117,6 +117,11 @@
     XCTAssertTrue([required waitForExistenceWithTimeout:5]);
     [app typeKey:XCUIKeyboardKeyDelete modifierFlags:0];
     [app typeText:@"boris\n"];
+    [app typeText:@"\n"];
+    XCUIElement *missing = app.staticTexts[@"Введите пароль."];
+    XCTAssertTrue([missing waitForExistenceWithTimeout:5]);
+    XCTAssertGreaterThanOrEqual(CGRectGetMinY(missing.frame), CGRectGetMaxY(secret.frame));
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(missing.frame), CGRectGetMinY(keyboard.frame));
     [app typeText:@"fixture"];
     XCUIElement *brand = app.images[@"password-brand"];
     XCTAssertTrue([brand waitForExistenceWithTimeout:5]);
@@ -148,6 +153,10 @@
     [secret typeText:@"inactive"];
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт деактивирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
+    [app typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];
+    [secret typeText:@"challenge"];
+    [submit tap];
+    XCTAssertTrue([app.staticTexts[@"Для входа нужен код. Ввод кода пока недоступен."] waitForExistenceWithTimeout:10]);
     [self expectPasswordResult];
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);

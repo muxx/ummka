@@ -278,6 +278,13 @@ pub(crate) async fn check<R: Runtime>(
                 .body(format!(r#"{{"id":"api.user.check_user_login_attempts.too_many{suffix}.app_error","status_code":401}}"#))
                 .unwrap().into();
         }
+        if body["password"] == "challenge" {
+            return response
+                .status(401)
+                .body(r#"{"id":"mfa.validate_token.authenticate.app_error","status_code":401}"#)
+                .unwrap()
+                .into();
+        }
         if body["password"] == "inactive" {
             return response
                 .status(401)
