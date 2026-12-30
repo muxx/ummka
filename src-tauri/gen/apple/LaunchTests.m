@@ -109,6 +109,12 @@
     [login typeText:@"boris"];
     [secret tap];
     [secret typeText:@"fixture"];
+    XCUIElement *brand = app.images[@"password-brand"];
+    XCTAssertTrue([brand waitForExistenceWithTimeout:5]);
+    XCTAssertGreaterThan(CGRectGetHeight(brand.frame), 0);
+    XCTAssertTrue(CGRectContainsRect(app.frame, brand.frame));
+    XCUIElement *keyboard = app.keyboards.firstMatch;
+    if (keyboard.exists) XCTAssertFalse(CGRectIntersectsRect(keyboard.frame, brand.frame));
     [app.buttons[@"Показать пароль"] tap];
     XCTAssertTrue(app.textFields[@"Пароль"].exists);
     [app.buttons[@"Скрыть пароль"] tap];
@@ -123,6 +129,9 @@
     [secret typeText:@"directory"];
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт заблокирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
+    [secret typeText:@"inactive"];
+    [submit tap];
+    XCTAssertTrue([app.staticTexts[@"Аккаунт деактивирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
     [self expectPasswordResult];
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
@@ -139,5 +148,30 @@
     [submit tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:20]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
+    [app terminate];
+
+    // Start from the regular WebView. Only the config and license HTTP
+    // responses are synthetic. Tap through the actual IPC and registry gate.
+    app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-method"};
+    [app launch];
+    XCUIElement *address = [app.textFields matchingPredicate:[NSPredicate predicateWithFormat:
+        @"identifier == %@ OR label IN %@ OR placeholderValue == %@",
+        @"server-address", @[@"Server address", @"Адрес сервера"], @"chat.example.org/mattermost"]].firstMatch;
+    XCTAssertTrue([address waitForExistenceWithTimeout:90]);
+    [address tap];
+    if (![app.keyboards.firstMatch waitForExistenceWithTimeout:5]) [address tap];
+    [app typeText:@"methods.example.test\n"];
+    XCUIElement *method = [app.buttons matchingPredicate:
+        [NSPredicate predicateWithFormat:@"label IN %@", @[@"Email", @"Почта"]]].firstMatch;
+    XCTAssertTrue([method waitForExistenceWithTimeout:30], @"%@", app.debugDescription);
+    [method tap];
+    XCUIElement *field = [app.secureTextFields matchingPredicate:
+        [NSPredicate predicateWithFormat:@"label IN %@", @[@"Password", @"Пароль"]]].firstMatch;
+    XCTAssertTrue([field waitForExistenceWithTimeout:20], @"%@", app.debugDescription);
+    [[app.buttons matchingPredicate:[NSPredicate predicateWithFormat:
+        @"label IN %@", @[@"Back", @"Назад"]]].firstMatch tap];
+    XCTAssertTrue([field waitForNonExistenceWithTimeout:10]);
+    XCTAssertTrue([method waitForExistenceWithTimeout:10]);
+    XCTAssertTrue(method.enabled);
 }
 @end

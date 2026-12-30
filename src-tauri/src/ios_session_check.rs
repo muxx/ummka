@@ -2,6 +2,26 @@
 use tauri::{Manager, Runtime, Webview};
 const STAGE: &str = "UMMKA_IOS_SESSION_CHECK";
 
+// Only the two public installation requests from the methods-screen test.
+pub(crate) fn profile(
+    request: &reqwest::Request,
+) -> Result<reqwest::Response, crate::native_http::TransportError> {
+    let body = match request.url().as_str() {
+        "https://methods.example.test/api/v4/config/client?format=old" => {
+            r#"{"Version":"12.1.0","SiteName":"Winter","EnableSignInWithEmail":"true","EnableSignUpWithGitLab":"true"}"#
+        }
+        "https://methods.example.test/api/v4/license/client?format=old" => {
+            r#"{"IsLicensed":"false"}"#
+        }
+        _ => return Err(crate::native_http::TransportError::Network),
+    };
+    Ok(tauri::http::Response::builder()
+        .header("Content-Type", "application/json")
+        .body(body)
+        .unwrap()
+        .into())
+}
+
 fn report(stage: &str, passed: bool) {
     let directory = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp");
     let target = directory.join(format!("session-{stage}"));

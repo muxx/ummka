@@ -138,6 +138,9 @@ bool UmmkaPasswordKeyboardCheck(void) {
     [self.view addSubview:self.scroll];
     self.brand = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"lockup"]];
     self.brand.contentMode = UIViewContentModeScaleAspectFit;
+    self.brand.isAccessibilityElement = YES;
+    self.brand.accessibilityLabel = @"Ummka";
+    self.brand.accessibilityIdentifier = @"password-brand";
     [self.scroll addSubview:self.brand];
 
     self.card = [UIStackView new];
@@ -231,8 +234,10 @@ bool UmmkaPasswordKeyboardCheck(void) {
     CGFloat gap = beside || compact ? 0 : logo + 26;
     CGFloat y = sheet ? MAX(gap, height - h) : MAX(12 + gap, (height - h + gap) / 2);
     self.card.frame = CGRectMake(x, y, w, h);
-    self.brand.hidden = compact;
-    self.brand.frame = beside ? CGRectMake(16, (height - logo) / 2, x - 64, logo)
+    UIView *host = compact ? self.view : self.scroll;
+    if (self.brand.superview != host) [host addSubview:self.brand];
+    self.brand.frame = compact ? CGRectMake(left + 52, top + 8, MAX(0, width - 104), 28)
+        : beside ? CGRectMake(16, (height - logo) / 2, x - 64, logo)
         : CGRectMake(0, sheet ? (y - logo) / 2 : y - gap, width, logo);
     self.scroll.contentSize = CGSizeMake(width, y + h + (sheet ? 0 : 12));
     [self.card layoutIfNeeded];

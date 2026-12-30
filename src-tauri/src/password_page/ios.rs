@@ -142,6 +142,13 @@ pub(super) async fn run<R: Runtime>(
             }
             Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
                 error,
+            )))) if error.id.as_deref() == Some("api.user.login.inactive.app_error") => (
+                "Account deactivated. Contact your administrator.",
+                "Аккаунт деактивирован. Обратитесь к администратору.",
+                false,
+            ),
+            Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
+                error,
             )))) if error.id.as_deref()
                 == Some("api.user.check_user_login_attempts.too_many.app_error") =>
             {
@@ -270,6 +277,13 @@ pub(crate) async fn check<R: Runtime>(
             return response.status(401)
                 .body(format!(r#"{{"id":"api.user.check_user_login_attempts.too_many{suffix}.app_error","status_code":401}}"#))
                 .unwrap().into();
+        }
+        if body["password"] == "inactive" {
+            return response
+                .status(401)
+                .body(r#"{"id":"api.user.login.inactive.app_error","status_code":401}"#)
+                .unwrap()
+                .into();
         }
         if body["password"] == "fixture" {
             return response.status(401)
