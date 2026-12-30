@@ -66,12 +66,18 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 const field = document.createElement('textarea');
                 field.setAttribute('aria-label', 'Keyboard probe');
                 field.style.cssText = 'position:fixed;inset:20% 10% auto;width:80%;height:100px;z-index:2147483647;font-size:18px';
+                // Inspect line breaks in the DOM, before accessibility formats the value.
+                field.addEventListener('input', () => {
+                    field.setAttribute('aria-label', field.value === '1\n2' ? 'Two lines' : 'Keyboard probe');
+                });
                 field.addEventListener('keydown', event => {
+                    if (field.value !== '1\n2') return;
+                    field.setAttribute('aria-label', `Key ${event.key} code ${event.keyCode} meta ${event.metaKey}`);
                     if (event.key !== 'Enter' || !event.metaKey || event.ctrlKey ||
                         event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229 ||
                         event.defaultPrevented || event.repeat) return;
                     event.preventDefault();
-                    field.value += ' received';
+                    field.setAttribute('aria-label', 'Command received');
                 });
                 document.body.append(field);
             })()"#,

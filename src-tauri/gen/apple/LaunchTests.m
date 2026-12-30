@@ -64,14 +64,10 @@
     XCTAssertTrue([field waitForExistenceWithTimeout:60], @"%@", app.debugDescription);
     [field tap];
     XCTAssertTrue([app.keyboards.firstMatch waitForExistenceWithTimeout:15]);
-    [app typeText:@"1"];
-    [app typeKey:XCUIKeyboardKeyReturn modifierFlags:0];
-    [app typeText:@"2"];
-    XCTAssertEqualObjects(field.value, @"1\n2");
+    [app typeText:@"1\n2"];
+    XCTAssertTrue([app.textViews[@"Two lines"] waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
     [app typeKey:XCUIKeyboardKeyReturn modifierFlags:XCUIKeyModifierCommand];
-    NSPredicate *received = [NSPredicate predicateWithFormat:@"value == %@", @"1\n2 received"];
-    [self expectationForPredicate:received evaluatedWithObject:field handler:nil];
-    [self waitForExpectationsWithTimeout:10 handler:nil];
+    XCTAssertTrue([app.textViews[@"Command received"] waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
     [app terminate];
     XCTAssertTrue([app waitForState:XCUIApplicationStateNotRunning timeout:10]);
 }
