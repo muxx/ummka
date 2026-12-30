@@ -155,7 +155,7 @@ fn only_the_latest_attempt_can_publish_and_clear_retires_pending_writers()
     assert!(publish(&mut view, &third, vec![newer, row(SECOND)])?);
     assert_eq!(ids(&mut other)?, [SECOND]);
     let fourth = start(&mut view)?;
-    other.thread_inbox_history(TEAM, Operation::Clear)?;
+    other.thread_inbox_history(TEAM, Operation::Clear { thread_id: None })?;
     assert!(!publish(&mut view, &fourth, vec![row(FIRST)])?);
     assert!(ids(&mut view)?.is_empty());
     let invalid = start(&mut view)?;
@@ -297,10 +297,14 @@ fn plans_seek_the_page_and_channel_even_with_many_teams() -> Result<(), HistoryE
             tx.execute("INSERT INTO history_thread_inbox(team_id,unread) VALUES(?1,0),(?1,1)",[&id])?;
         }
         tx.execute_batch("ANALYZE")?;
+        let plan=tx.prepare(&format!("EXPLAIN QUERY PLAN {INVALIDATE}"))?.query_map([FIRST],|row|row.get::<_,String>(3))?.collect::<Result<Vec<_>,_>>()?.join(" ");
+        // Only the two bounded JSON pages per team need to be inspected.
+        assert!(!plan.contains("TEMP B-TREE") && !plan.contains("history_post"),"{plan}");
         for (query, values) in [
             (PAGE,vec![TEAM,"0"]),
             (VISIBLE_CHANNEL,vec![TEAM,CHANNEL]),
             (CLEAR,vec![TEAM]),
+            (EMPTY_UNREAD,vec![TEAM,"1"]),
             (BEGIN,vec![TEAM,"0"]),
             (PUBLISH,vec![TEAM,"0","token","[]"]),
         ] {
@@ -311,5 +315,103 @@ fn plans_seek_the_page_and_channel_even_with_many_teams() -> Result<(), HistoryE
         }
         Ok(())
     })?;
+    Ok(())
+}
+
+#[test]
+fn shared_thread_invalidation_retires_pages_and_pending_writes_across_teams()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = fixture(dir.path())?;
+    let token = start(&mut db)?;
+    assert!(publish(&mut db, &token, vec![row(FIRST)])?);
+    db.write(|tx|{
+   tx.execute("INSERT INTO history_thread_inbox(team_id,unread,rows_json) SELECT ?1,1,rows_json FROM history_thread_inbox WHERE team_id=?2",[OTHER,TEAM])?;
+   Ok(())
+ })?;
+    let next = start(&mut db)?;
+    db.invalidate_thread_inboxes(Some(SECOND))?;
+    assert_eq!(ids(&mut db)?, [FIRST]);
+    assert!(!publish(&mut db, &next, vec![row(SECOND)])?);
+    let next = start(&mut db)?;
+    db.invalidate_thread_inboxes(Some(FIRST))?;
+    assert!(ids(&mut db)?.is_empty());
+    assert!(!publish(&mut db, &next, vec![row(FIRST)])?);
+    db.read(|tx|{
+   assert_eq!(tx.query_row("SELECT count(*) FROM history_thread_inbox WHERE rows_json IS NOT NULL OR pending IS NOT NULL",[],|row|row.get::<_,i64>(0))?,0);
+   Ok(())
+ })?;
+    let next = start(&mut db)?;
+    assert!(publish(&mut db, &next, vec![row(SECOND)])?);
+    db.inbox_channels_read(&[OTHER.into()])?;
+    assert_eq!(ids(&mut db)?, [SECOND]);
+    let pending = start(&mut db)?;
+    db.inbox_channels_read(&[CHANNEL.into()])?;
+    assert!(ids(&mut open(dir.path())?)?.is_empty());
+    assert!(!publish(&mut db, &pending, vec![row(FIRST)])?);
+    let next = start(&mut db)?;
+    assert!(publish(&mut db, &next, vec![row(SECOND)])?);
+    db.invalidate_thread_inboxes(None)?;
+    assert!(ids(&mut open(dir.path())?)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn zero_count_retires_only_unread_rows_and_keeps_the_next_signed_page() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = fixture(dir.path())?;
+    let list = start(&mut db)?;
+    assert!(publish(&mut db, &list, vec![row(FIRST)])?);
+    let next = |db: &mut AccountHistory| -> Result<String, HistoryError> {
+        let ResultPage::Pending { token } =
+            db.thread_inbox_history(TEAM, Operation::Begin { unread: true })?
+        else {
+            panic!()
+        };
+        Ok(token)
+    };
+    let save = |db: &mut AccountHistory, token| -> Result<(), HistoryError> {
+        assert!(matches!(
+            db.thread_inbox_history(
+                TEAM,
+                Operation::Publish {
+                    token,
+                    unread: true,
+                    rows: vec![row(SECOND)]
+                }
+            )?,
+            ResultPage::Applied
+        ));
+        Ok(())
+    };
+    let first = next(&mut db)?;
+    save(&mut db, first)?;
+    let pending = next(&mut db)?;
+    db.thread_inbox_history(TEAM, Operation::EmptyUnread { keep: true })?;
+    let mut other = open(dir.path())?;
+    assert!(matches!(
+        other.thread_inbox_history(TEAM, Operation::Read { unread: true })?,
+        ResultPage::Missing
+    ));
+    assert_eq!(ids(&mut other)?, [FIRST]);
+    save(&mut db, pending)?;
+    assert!(matches!(
+        other.thread_inbox_history(TEAM, Operation::Read { unread: true })?,
+        ResultPage::Saved { .. }
+    ));
+    let token = next(&mut db)?;
+    db.thread_inbox_history(TEAM, Operation::EmptyUnread { keep: false })?;
+    assert!(matches!(
+        db.thread_inbox_history(
+            TEAM,
+            Operation::Publish {
+                token,
+                unread: true,
+                rows: vec![row(SECOND)]
+            }
+        )?,
+        ResultPage::Superseded
+    ));
     Ok(())
 }

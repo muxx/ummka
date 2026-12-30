@@ -122,7 +122,7 @@ export type ThreadReadReceipt = {
 export function accountFollowedThreads(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
-  onChanged?: (receipt?: ThreadReadReceipt) => void,
+  onChanged?: (receipt?: ThreadReadReceipt, removed?: string) => void,
 ) {
   const api = new ThreadsApi(config);
   const writes = new Map<Promise<void>, string | null>();
@@ -195,7 +195,9 @@ export function accountFollowedThreads(
     const request = waiting.length ? Promise.all(waiting).then(start) : start();
     void request.then(() => {
       release();
-      onChanged?.(receipt?.());
+      const confirmed = receipt?.();
+      // An automatic read can finish at its signed preflight without a PUT.
+      if (!receipt || confirmed) onChanged?.(confirmed);
     }, release);
     return Promise.race([request, interrupted]).finally(() => {
       signal.removeEventListener("abort", abort);
@@ -213,7 +215,7 @@ export function accountFollowedThreads(
     ) {
       return whileOpen(async () => {
         await setThreadFollowing(api, teamId, post, following, signal);
-        onChanged?.();
+        onChanged?.(undefined, following ? undefined : post.rootId || post.id);
       }, signal);
     },
     readFollowedThreadState(

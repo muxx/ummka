@@ -536,6 +536,7 @@ export function ThreadInboxPane({
   // mounted so the scroll range cannot shrink under the last visible row.
   const error =
     !page.refreshFailure && !["idle", "loading", "ready"].includes(page.status);
+  const restoredEdge = page.restored && rows.length > 0;
   const loadingPage = !page.refreshing && page.status === "loading";
   const cursorUnavailable = !error && page.status !== "ready";
   const countsError = !totals.value && failedRead(totals.status);
@@ -1045,7 +1046,7 @@ export function ThreadInboxPane({
             />
           )
         ) : (
-          (error || loadingPage || page.nextBefore) && (
+          (error || loadingPage || page.nextBefore || restoredEdge) && (
             <PageEdge
               surface="list"
               ref={edge}
@@ -1060,7 +1061,7 @@ export function ThreadInboxPane({
                     : text.earlier
               }
             >
-              {!loadingPage && (
+              {!loadingPage && (!restoredEdge || error) && (
                 <button
                   className="page-edge__action text-action"
                   type="button"

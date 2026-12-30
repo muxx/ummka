@@ -9,6 +9,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 pub(super) const CLEAR: &str = "DELETE FROM history_thread_inbox WHERE owner=1 AND team_id=?1";
+// A personal thread can be listed under every team. Discard affected
+// snapshots and retire all outstanding reservations, including pages that
+// did not contain the thread when they were last published.
+const INVALIDATE: &str = "UPDATE history_thread_inbox SET pending=NULL,
+    rows_json=CASE WHEN ?1 IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM json_each(rows_json) WHERE json_extract(value,'$.id')=?1
+    ) THEN rows_json END WHERE owner=1";
+const CHANNELS_READ: &str = "UPDATE history_thread_inbox SET pending=NULL,
+    rows_json=CASE WHEN NOT EXISTS (
+        SELECT 1 FROM json_each(rows_json)
+        WHERE json_extract(value,'$.channelId') IN (SELECT value FROM json_each(?1))
+    ) THEN rows_json END WHERE owner=1";
+const EMPTY_UNREAD: &str =
+    "UPDATE history_thread_inbox SET rows_json=NULL, pending=CASE WHEN ?2 THEN pending END
+    WHERE owner=1 AND team_id=?1 AND unread=1";
 const BEGIN: &str = "INSERT INTO history_thread_inbox(team_id,unread,pending)
     SELECT team_id,?2,lower(hex(randomblob(16))) FROM joined_team WHERE team_id=?1
     ON CONFLICT(owner,team_id,unread) DO UPDATE SET pending=excluded.pending RETURNING pending";
@@ -36,7 +51,16 @@ pub(crate) enum Operation {
         token: String,
         rows: Vec<Membership>,
     },
-    Clear,
+    ChannelsRead {
+        channels: Vec<String>,
+    },
+    EmptyUnread {
+        keep: bool,
+    },
+    Clear {
+        #[serde(rename = "threadId")]
+        thread_id: Option<String>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -145,6 +169,33 @@ fn read_page(tx: &Transaction<'_>, team: &str, unread: bool) -> Result<ResultPag
 }
 
 impl AccountHistory {
+    pub(crate) fn inbox_channels_read(
+        &mut self,
+        channels: &[String],
+    ) -> Result<ResultPage, HistoryError> {
+        if channels.is_empty() || channels.iter().any(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        let ids = serde_json::to_string(channels).map_err(|_| HistoryError::Storage)?;
+        self.write(|tx| {
+            tx.execute(CHANNELS_READ, [ids])?;
+            Ok(ResultPage::Applied)
+        })
+    }
+
+    pub(crate) fn invalidate_thread_inboxes(
+        &mut self,
+        thread_id: Option<&str>,
+    ) -> Result<ResultPage, HistoryError> {
+        if thread_id.is_some_and(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            tx.execute(INVALIDATE, [thread_id])?;
+            Ok(ResultPage::Applied)
+        })
+    }
+
     pub(crate) fn thread_inbox_history(
         &mut self,
         team: &str,
@@ -184,7 +235,14 @@ impl AccountHistory {
                         },
                     )
                 }
-                Operation::Clear => {
+                Operation::EmptyUnread { keep } => {
+                    tx.execute(EMPTY_UNREAD, params![team, keep])?;
+                    Ok(ResultPage::Applied)
+                }
+                Operation::ChannelsRead { .. } | Operation::Clear { thread_id: Some(_) } => {
+                    Err(HistoryError::InvalidDirectory)
+                }
+                Operation::Clear { thread_id: None } => {
                     tx.execute(CLEAR, [team])?;
                     Ok(ResultPage::Applied)
                 }

@@ -494,3 +494,29 @@ test.runIf(isAndroid)(
     }
   },
 );
+
+test("a signed preflight that skips the PUT is not a bulk receipt", async () => {
+  const change = vi.fn();
+  const account = accountFollowedThreads(
+    new Configuration(),
+    (read) => read(),
+    change,
+  );
+  const mark = {
+    id: thread,
+    lastViewedAt: timestamp,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  };
+  expect(
+    await account.markFollowedThreadRead(
+      team,
+      thread,
+      timestamp,
+      undefined,
+      undefined,
+      async () => mark,
+    ),
+  ).toBe(mark);
+  expect(change).not.toHaveBeenCalled();
+});

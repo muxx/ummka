@@ -14,6 +14,7 @@ import type {
   LiveHistoryAccess,
   LocalPost,
 } from "../mattermost/local-history.ts";
+import type { InboxSnapshot } from "../mattermost/thread-inbox-history.ts";
 import type { RemovedThreadRoot } from "./thread-reply-window.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
@@ -42,6 +43,7 @@ export function hasThreadReadPreview(
 type Account = ReturnType<typeof accountFollowedThreads>;
 type PageRead = Account["readFollowedThreads"];
 type Reader = Pick<Account, "readFollowedThreadTotals"> & {
+  inboxHistory?: InboxSnapshot;
   publishFollowedThreads(
     query: Parameters<PageRead>[0],
     signal: AbortSignal,
@@ -114,6 +116,7 @@ type Status =
 // tab changes and retries, until a replacement or access loss clears it.
 type RefreshFailure = "storage" | "network";
 type Page = {
+  restored?: true;
   refreshFailure?: RefreshFailure;
   status: Status;
   rows: Row[] | null;
@@ -745,7 +748,16 @@ export function openThreadInbox(
     }
     syncHistorySubscriptions();
   }
+  const restoring = new Map<
+    ThreadInboxTab,
+    { controller: AbortController; saved: Promise<void> }
+  >();
   function cancelReads() {
+    for (const { controller } of restoring.values()) controller.abort();
+    restoring.clear();
+    cancelTransport();
+  }
+  function cancelTransport() {
     for (const task of pending.values()) task.cancel();
     pending.clear();
   }
@@ -769,9 +781,14 @@ export function openThreadInbox(
         const status = workspaceFailure(error, "network");
         if (!mayKeepCache(status)) {
           cancelReads();
+          account.inboxHistory?.clear(teamId);
           reset(status);
           publish();
           return;
+        }
+        if (key !== "totals" && restoring.has(key)) {
+          await restoring.get(key)?.saved;
+          if (signal.aborted) return;
         }
         if (key === "totals")
           counts = {
@@ -784,7 +801,8 @@ export function openThreadInbox(
           pages[key] = {
             ...pages[key],
             status,
-            ...(refreshing && pages[key].rows && { refreshFailure: status }),
+            ...(pages[key].refreshing &&
+              pages[key].rows && { refreshFailure: status }),
           };
           if (visibility !== "visible") refreshNeeded.add(key);
         }
@@ -833,8 +851,11 @@ export function openThreadInbox(
     publish();
     return request;
   }
+  let unreadRequested = 0;
+  let unreadAccepted = 0;
   function refreshTotals() {
     return run("totals", async (signal) => {
+      const started = ++pageReadOrder;
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
       return () => {
@@ -850,9 +871,27 @@ export function openThreadInbox(
           counts.value?.totalUnreadThreads === 0 &&
           value.totalUnreadThreads > 0;
         confirmedCoverage.clear();
-        totalsOrder = ++pageReadOrder;
+        totalsOrder =
+          value.totalUnreadThreads === 0 ? started : ++pageReadOrder;
         counts = { status: "ready", value };
         const unread = pages.unread;
+        // Retire only snapshots requested before this count, independently
+        // of which response arrived first.
+        if (unreadAccepted <= started && noUnreads()) {
+          const newer = unreadRequested > started;
+          account.inboxHistory?.emptyUnread(teamId, newer);
+          if (!newer) {
+            pending.get("unread")?.cancel();
+            pending.delete("unread");
+            cursors.unread.clear();
+            requestedEarlier.delete("unread");
+            refreshNeeded.delete("unread");
+            const rows =
+              unread.rows?.filter((row) => retainedRead?.id === row.id) ?? [];
+            pages.unread = { status: "ready", rows, nextBefore: null };
+          } else if (unread.restored) pages.unread = { ...unread, rows: [] };
+          pruneRoots();
+        }
         if (
           gainedUnread &&
           unread.status === "ready" &&
@@ -864,6 +903,58 @@ export function openThreadInbox(
         }
       };
     });
+  }
+  // A background team count can hold the signed page. Start the local
+  // read on entry even then, without fetching hidden tabs on startup.
+  function restorePage(filter: ThreadInboxTab) {
+    if (
+      !account.inboxHistory ||
+      pages[filter].rows !== null ||
+      restoring.has(filter) ||
+      !["idle", "loading", "network", "storage"].includes(
+        pages[filter].status,
+      ) ||
+      (filter === "unread" && noUnreads())
+    )
+      return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const saved = account.inboxHistory
+      .restore({ teamId, unread: filter === "unread" }, signal, (rows) => {
+        if (signal.aborted || closed || pages[filter].rows !== null) return;
+        if (filter === "unread" && noUnreads()) return;
+        // A saved row can populate the list, but never establish a signed
+        // membership, resurrect a removed root or grant a paging cursor.
+        const visible = rows.filter(
+          (row) =>
+            row.post &&
+            !deniedRoots.has(row.id) &&
+            !removedRoots.has(row.id) &&
+            roots.get(row.id)?.post !== null &&
+            (filter !== "unread" ||
+              (memberships.get(row.id)?.mark.unreadReplies ??
+                row.unreadReplies) > 0),
+        );
+        if (!visible.length) return;
+        for (const row of visible)
+          if (!roots.has(row.id)) observeRoot(row.id, row.post, 0);
+        syncHistorySubscriptions();
+        const { status } = pages[filter];
+        pages[filter] = {
+          ...pages[filter],
+          ...((status === "network" || status === "storage") && {
+            refreshFailure: status,
+          }),
+          rows: withObservedRoots(visible, filter),
+          restored: true,
+          refreshing: true,
+        };
+        publish();
+      })
+      .finally(() => {
+        if (!signal.aborted) restoring.delete(filter);
+      });
+    restoring.set(filter, { controller, saved });
   }
   function fetchPage(
     filter: ThreadInboxTab,
@@ -924,11 +1015,14 @@ export function openThreadInbox(
           index++
         ) {
           const order = ++pageReadOrder;
+          const firstUnread = !before && index === 0 && filter === "unread";
+          if (firstUnread) unreadRequested = order;
           const page = await account.publishFollowedThreads(
             { teamId, unread: filter === "unread", before: nextBefore },
             signal,
             (rows) => {
               if (signal.aborted) return;
+              if (firstUnread) unreadAccepted = order;
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
                 observed.set(row.id, row);
@@ -1018,6 +1112,7 @@ export function openThreadInbox(
       tab = filter;
       publish();
     }
+    restorePage(filter);
     // A background reconciliation reads totals first. Joining it early must
     // not start a page whose membership those totals will immediately expire.
     const totals = pending.get("totals");
@@ -1082,7 +1177,9 @@ export function openThreadInbox(
       (tab === "unread" || pages[tab].rows?.length !== 0 || pending.has(tab))
     )
       refreshNeeded.add(tab);
-    cancelReads();
+    // Scoped invalidation already filters the affected local snapshot.
+    // Keep an unrelated tab's first disk read alive.
+    cancelTransport();
     for (const filter of tabs) {
       const page = pages[filter];
       if (!page.rows) continue;
@@ -1196,12 +1293,17 @@ export function openThreadInbox(
       return withMembership(row, mark);
     });
   }
-  function observeRead(mark: Read) {
-    const changed = tabs.some((filter) =>
-      pages[filter].rows?.some(
-        (row) => row.id === mark.id && !sameRead(row, mark),
-      ),
+  function observeRead(mark: Read, recovery = true) {
+    const rows = tabs.flatMap(
+      (filter) => pages[filter].rows?.find((row) => row.id === mark.id) ?? [],
     );
+    const changed = rows.some((row) => !sameRead(row, mark));
+    // A matching Followed row says nothing about an older saved Unread
+    // page. Reconcile both even when the channel opened before either tab.
+    if (recovery || changed) {
+      if (mark.unreadReplies) account.inboxHistory?.clear(null);
+      else account.inboxHistory?.clear(null, mark.id);
+    }
     if (changed) void confirmRead(mark);
     else if (mark.unreadReplies === 0) {
       // The list and the badge load independently. Even a matching row
@@ -1220,7 +1322,7 @@ export function openThreadInbox(
     accountSignal?: AbortSignal,
   ) {
     if (closed || delivery?.aborted) return Promise.resolve();
-    cancelReads();
+    cancelTransport();
     for (const filter of tabs)
       if (pages[filter].rows || tab === filter) refreshNeeded.add(filter);
     return reconcilePages(visibility !== "visible", delivery, accountSignal);
@@ -1326,10 +1428,10 @@ export function openThreadInbox(
     },
     beginMembershipRead() {
       const order = ++pageReadOrder;
-      return (mark: Read, reconcile = false) => {
+      return (mark: Read, reconcile: boolean | "opening" = false) => {
         const winner = observeMembership(mark, order);
         if (winner === mark) {
-          if (reconcile) observeRead(mark);
+          if (reconcile) observeRead(mark, reconcile !== "opening");
           if (previewReads.some(({ id }) => id === mark.id))
             observedDuringPreview.set(mark.id, mark);
           updatePageRoots();
@@ -1577,8 +1679,8 @@ export function openThreadInbox(
     refreshReadState,
     disconnect() {
       if (closed) return;
-      // Local receipts can replace the request that owned the online signal.
-      cancelReads();
+      // Keep local reads alive across transport loss.
+      cancelTransport();
       for (const filter of tabs)
         if (pages[filter].rows) refreshNeeded.add(filter);
       publish();
@@ -1590,13 +1692,17 @@ export function openThreadInbox(
         tabs.some((filter) => pages[filter].rows?.some((row) => row.id === id))
       )
         void this.confirmUnfollow(id);
+      else if (!closed) account.inboxHistory?.clear(null, id);
     },
     confirmUnfollow(id: string) {
+      if (closed) return Promise.resolve();
+      account.inboxHistory?.clear(null, id);
       if (retainedRead?.id === id) retainedRead = null;
       return afterConfirmation((row) => (row.id === id ? null : row));
     },
     confirmFollow() {
       if (closed) return Promise.resolve();
+      account.inboxHistory?.clear(null);
       cancelReads();
       // Keep the loaded depth until the replacement commits. A follow
       // does not restore access to previously revoked roots.

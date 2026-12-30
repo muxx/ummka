@@ -363,6 +363,7 @@ import {
   accountThreadHistorySync,
   type ThreadHistoryAddress,
 } from "./thread-history-sync.ts";
+import { threadInboxHistory } from "./thread-inbox-history.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 import {
   loadVisibleProfiles,
@@ -946,6 +947,12 @@ export async function openAccountRestConnection(
     receipt?: ThreadReadReceipt,
   ) => void;
   const readListeners = new Set<LocalReadChanged>();
+  async function savedThreadMode() {
+    const { preferences, server } = await readWorkspaceSettings();
+    if (preferences && server)
+      return effectiveWorkspacePreferences(preferences, server)
+        .collapsedThreads;
+  }
   const androidReads: Parameters<typeof clearAndroidReads>[4] = {
     async channel(channelId) {
       const row = await channels.getChannelMember(
@@ -959,11 +966,10 @@ export async function openAccountRestConnection(
     post: (postId) =>
       posts.getPost({ postId }, { signal: accountLifetime.signal }),
     async threadMode() {
-      const { preferences, server } = await readWorkspaceSettings();
-      if (preferences && server)
-        return effectiveWorkspacePreferences(preferences, server)
-          .collapsedThreads;
-      return desktopUnread.threadMode(accountLifetime.signal);
+      return (
+        (await savedThreadMode()) ??
+        desktopUnread.threadMode(accountLifetime.signal)
+      );
     },
     context: (id) => desktopUnread.context(id, accountLifetime.signal),
     thread: (target) =>
@@ -988,6 +994,7 @@ export async function openAccountRestConnection(
     viewed,
     receipt,
   ) => {
+    if (viewed) inboxHistory.channelsRead(Object.keys(viewed), savedThreadMode);
     for (const listener of readListeners) listener(channels, threads, viewed);
     if (isAndroid && (threads || viewed)) {
       void clearAndroidReads(
@@ -1002,10 +1009,21 @@ export async function openAccountRestConnection(
       });
     }
   };
+  const inboxHistory = threadInboxHistory(
+    rid,
+    historyChanges,
+    accountLifetime.signal,
+  );
   const followedThreads = accountFollowedThreads(
     config,
     readWhileOpen,
-    (receipt) => notifyLocalReads([], true, undefined, receipt),
+    (receipt, removed) => {
+      // A personal thread is shared by every team. A read or unfollow
+      // only affects pages with that root. New memberships and bulk
+      // receipts may change the first page even when the root was absent.
+      inboxHistory.clear(null, receipt?.threadId ?? removed);
+      notifyLocalReads([], true, undefined, receipt);
+    },
   );
   const desktopUnread = accountDesktopUnread(config, userId, followedThreads);
   async function readCheckedThreadPage(
@@ -2488,6 +2506,26 @@ export async function openAccountRestConnection(
         withAbortSignals([signal, accountLifetime.signal], (active) =>
           channelEvents.observeChannelEvents(
             async (notice, delivery) => {
+              if (
+                notice.kind === "followedThreadsChanged" &&
+                notice.change === "following"
+              ) {
+                inboxHistory.clear(
+                  null,
+                  notice.following ? undefined : notice.threadId,
+                );
+              } else if (notice.kind === "ownReadChange") {
+                // The event has no record of the writer's thread mode.
+                if (notice.scope === "channelViews")
+                  inboxHistory.channelsRead(Object.keys(notice.channelTimes));
+                else
+                  inboxHistory.clear(
+                    null,
+                    notice.scope === "thread" && !notice.unreadReplies
+                      ? notice.threadId
+                      : undefined,
+                  );
+              }
               if (isAndroid && notice.kind === "ownReadChange") {
                 void clearRemoteAndroidReads(
                   rid,
@@ -2884,7 +2922,19 @@ export async function openAccountRestConnection(
       );
     },
     readFollowedThreads: readCheckedThreadPage,
-    publishFollowedThreads: readCheckedThreadPage,
+    inboxHistory: {
+      clear: inboxHistory.clear,
+      restore: inboxHistory.restore,
+      emptyUnread: inboxHistory.emptyUnread,
+    },
+    async publishFollowedThreads(
+      ...args: Parameters<typeof readCheckedThreadPage>
+    ) {
+      const save = inboxHistory.begin(args[0], args[1]);
+      const page = await readCheckedThreadPage(...args);
+      save?.(page.items);
+      return page;
+    },
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),
     getSavedPostPresentation: savedPosts.getPresentation,
@@ -3350,6 +3400,8 @@ export async function openAccountRestConnection(
     ) {
       return withAccountLifetime(async (signal) => {
         const result = await loadChannelMember(teamId, channelId, signal, {
+          // A validated POST survives a rejected sidebar publication.
+          onPrimaryRead: () => inboxHistory.clear(null),
           request: () =>
             channelReads.markPostUnread(
               channelId,
@@ -4478,7 +4530,10 @@ export async function openAccountRestConnection(
     },
     close() {
       retire("unknown_connection");
-      return connection.close();
+      const clearing = inboxHistory.drain();
+      return clearing
+        ? clearing.then(() => connection.close())
+        : connection.close();
     },
     readAttachmentImage(request: AttachmentImageRequest, signal?: AbortSignal) {
       return withAccountLifetime(

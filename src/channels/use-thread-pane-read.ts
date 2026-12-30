@@ -254,7 +254,10 @@ export function useThreadPaneRead(
         if (request.signal.aborted) return;
         const winner =
           mark && observe
-            ? observe(mark, Boolean(opening.cached && mark.unreadReplies === 0))
+            ? observe(
+                mark,
+                opening.cached && mark.unreadReplies === 0 ? "opening" : false,
+              )
             : mark;
         setObservation(winner ?? "missing");
       },

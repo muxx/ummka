@@ -3306,6 +3306,7 @@ test("opens a native account by installation and user ID", async () => {
     "getSavedPostUpperBound",
     "hasCachedOriginal",
     "imageSources",
+    "inboxHistory",
     "incomingTyping",
     "inviteTeamEmails",
     "inviteTeamGuests",
@@ -4519,7 +4520,11 @@ test("orders bulk channel writes before concurrent member observations", async (
   try {
     let order = 40;
     ipc.mockImplementation(async (command) =>
-      command === "reserve_channel_read_order" ? String(++order) : undefined,
+      command === "reserve_channel_read_order"
+        ? String(++order)
+        : command === "read_workspace_settings"
+          ? { preferences: {}, server: { collapsedThreads: "disabled" } }
+          : undefined,
     );
     const written = account.recordChannelsRead([channel]);
     await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
@@ -4529,6 +4534,13 @@ test("orders bulk channel writes before concurrent member observations", async (
     const receipt = await written;
     expect(receipt.times).toEqual({ [channel]: 125 });
     expect(Number(receipt.order)).toBeLessThan(memberReadOrder);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("thread_inbox_history", {
+        rid: 7,
+        teamId: null,
+        operation: { kind: "channelsRead", channels: [channel] },
+      }),
+    );
     expect(ipc).toHaveBeenCalledWith("reserve_channel_read_order", { rid: 7 });
   } finally {
     release();
@@ -4566,9 +4578,14 @@ test("stores the exact signed unread counters and skips the POST after losing th
     });
   const { channelId: _channel, teamId: _team, userId: _user, ...counts } = mark;
   try {
-    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce({
-      memberOrder: "12",
-      channel: { id: channelId, ...counts },
+    let accepted = true;
+    ipc.mockImplementation(async (cmd) => {
+      if (cmd === "begin_channel_member_load") return 39;
+      if (cmd === "thread_inbox_history") return { kind: "applied" };
+      if (cmd === "store_channel_member_counts")
+        return accepted
+          ? { memberOrder: "12", channel: { id: channelId, ...counts } }
+          : null;
     });
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
@@ -4585,11 +4602,26 @@ test("stores the exact signed unread counters and skips the POST after losing th
       "begin_sidebar_load",
       expect.anything(),
     );
+    expect(ipc).toHaveBeenCalledWith("thread_inbox_history", {
+      rid: 7,
+      teamId: null,
+      operation: { kind: "clear" },
+    });
     ipc.mockResolvedValueOnce(null);
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toBeNull();
-    expect(write).toHaveBeenCalledTimes(1);
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "thread_inbox_history"),
+    ).toHaveLength(1);
+    accepted = false;
+    expect(
+      await account.recordChannelUnread(teamId, channelId, postId, false),
+    ).toBeNull();
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "thread_inbox_history"),
+    ).toHaveLength(2);
+    expect(write).toHaveBeenCalledTimes(2);
   } finally {
     write.mockRestore();
     await account.close();
@@ -5441,6 +5473,12 @@ test("a visit stores only its signed membership while departure and an absent ca
   try {
     let reservation: number | null = 23;
     ipc.mockImplementation(async (command) => {
+      if (command === "read_workspace_settings")
+        return {
+          preferences: { collapsedThreads: reservation !== null },
+          server: { collapsedThreads: "default_on" },
+        };
+      if (command === "thread_inbox_history") return { kind: "applied" };
       if (command === "begin_channel_member_load") return reservation;
       if (command === "store_channel_member_counts")
         return { memberOrder: "13", channel: { id: channelId, ...counts } };
@@ -5463,6 +5501,16 @@ test("a visit stores only its signed membership while departure and an absent ca
     expect(cardChecks()).toHaveLength(isAndroid ? 1 : 0);
     reservation = null;
     expect(await account.recordChannelVisit(teamId, channelId)).toBeNull();
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("thread_inbox_history", {
+        rid: 7,
+        teamId: null,
+        operation: { kind: "channelsRead", channels: [channelId] },
+      }),
+    );
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "thread_inbox_history"),
+    ).toHaveLength(1);
     expect(cardChecks()).toHaveLength(isAndroid ? 2 : 0);
     expect(await account.recordChannelVisit(teamId, null)).toBeNull();
     expect(cardChecks()).toHaveLength(isAndroid ? 2 : 0);
@@ -9804,3 +9852,76 @@ test.each(["missing", "changed", "valid"])(
     }
   },
 );
+
+test("remote unfollows and flat channel views retire saved memberships before replacement pages publish", async () => {
+  const receive = vi
+    .fn<
+      ReturnType<
+        typeof eventBridge.accountChannelEvents
+      >["observeChannelEvents"]
+    >()
+    .mockResolvedValue();
+  const bridge = vi.spyOn(eventBridge, "accountChannelEvents").mockReturnValue({
+    observeChannelEvents: receive,
+    sendTyping: vi.fn(),
+    revokePersonal: vi.fn(),
+    hasPersonal: vi.fn(),
+  });
+  const operations: unknown[] = [];
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "open_rest_connection") return 27;
+    if (command === "read_workspace_settings")
+      return { preferences: {}, server: { collapsedThreads: "always_on" } };
+    if (command === "thread_inbox_history") {
+      operations.push(args);
+      return { kind: "applied" };
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const threadId = "p".repeat(26);
+  const teamId = "t".repeat(26);
+  try {
+    await account.observeChannelEvents(async () => {
+      await account.inboxHistory.restore(
+        { teamId, unread: true },
+        account.lifetime,
+        vi.fn(),
+      );
+    }, account.lifetime);
+    const apply = receive.mock.calls[0][0];
+    await apply(
+      {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId,
+        following: false,
+      },
+      account.lifetime,
+    );
+    const room = "c".repeat(26);
+    await apply(
+      {
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { [room]: 100 },
+      },
+      account.lifetime,
+    );
+    expect(operations).toEqual([
+      { rid: 27, teamId: null, operation: { kind: "clear", threadId } },
+      { rid: 27, teamId, operation: { kind: "read", unread: true } },
+      {
+        rid: 27,
+        teamId: null,
+        operation: { kind: "channelsRead", channels: [room] },
+      },
+      { rid: 27, teamId, operation: { kind: "read", unread: true } },
+    ]);
+  } finally {
+    bridge.mockRestore();
+    await account.close();
+  }
+});

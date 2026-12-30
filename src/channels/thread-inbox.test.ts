@@ -1820,7 +1820,9 @@ test("re-follow refreshes both pages and counts without restoring revoked conten
     totalUnreadThreads: 0,
   });
   await view.confirmUnfollow(a.id);
-  expect(view.getSnapshot().page.rows).toEqual([b]);
+  // The newer zero retires Unread. Followed keeps the revoked placeholder.
+  expect(view.getSnapshot().page.rows).toEqual([]);
+  expect(view.isRootUnavailable(b.id)).toBe(true);
   await view.show("followed");
   expect(view.getSnapshot().page.rows).toEqual([b]);
 
@@ -2794,4 +2796,309 @@ test("the selected unread row stays read in its slot when verification omits new
     c.id,
   ]);
   expect(view.getSnapshot().page.rows?.[1]).toMatchObject(mark);
+});
+
+function restart() {
+  const { account } = setup();
+  const disk = deferred<Page["items"]>();
+  const inboxHistory = {
+    restore: vi.fn<NonNullable<Reader["inboxHistory"]>["restore"]>(
+      async (_query, _signal, show) => show(await disk.promise),
+    ),
+    clear: vi.fn(),
+    emptyUnread: vi.fn(),
+  };
+  const history = createChannelHistoryChanges();
+  const view = openThreadInbox(
+    { ...account, inboxHistory },
+    teamId,
+    history.subscribe,
+  );
+  return { account, view, disk, inboxHistory, history };
+}
+
+test.each(["followed", "unread"] as const)(
+  "a restarted %s page shows local history without a signed membership or cursor",
+  async (filter) => {
+    const { account, view, disk, inboxHistory } = restart();
+    const server = deferred<Page>();
+    account.readFollowedThreads.mockReturnValueOnce(server.promise);
+    const opening = view.show(filter);
+    disk.resolve([visibleA, b]);
+    await vi.waitFor(() =>
+      expect(view.getSnapshot().page.rows).toEqual([visibleA]),
+    );
+    expect(inboxHistory.restore).toHaveBeenCalledWith(
+      { teamId, unread: filter === "unread" },
+      expect.anything(),
+      expect.any(Function),
+    );
+    expect(view.getSnapshot().page).toMatchObject({
+      status: "loading",
+      refreshing: true,
+      nextBefore: null,
+    });
+    expect(view.hasCurrentMembership(visibleA)).toBe(false);
+    expect(view.latestMembership(a.id)).toBeUndefined();
+    void view.loadMore();
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+    server.resolve(page([c, visibleA], true));
+    await opening;
+    expect(view.getSnapshot().page).toEqual({
+      status: "ready",
+      rows: [c, visibleA],
+      nextBefore: a.id,
+    });
+    expect(view.latestMembership(a.id)).toMatchObject({
+      id: a.id,
+      unreadReplies: 2,
+    });
+    await view.show(filter);
+    expect(inboxHistory.restore).toHaveBeenCalledOnce();
+  },
+);
+
+test("opening during startup counts need not wait for the signed page to start", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  const counts = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(counts.promise);
+  account.readFollowedThreads.mockResolvedValue(page([c]));
+  const startup = view.refreshReadState();
+  expect(inboxHistory.restore).not.toHaveBeenCalled();
+  const opening = view.show("followed");
+  disk.resolve([visibleA]);
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().page.rows).toEqual([visibleA]),
+  );
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  counts.resolve(totals);
+  await Promise.all([startup, opening]);
+  expect(view.getSnapshot().page.rows).toEqual([c]);
+});
+
+test.each(["empty", "signed", "denied", "closed", "disconnected"])(
+  "late history cannot supersede a %s page",
+  async (outcome) => {
+    const { account, view, disk, inboxHistory } = restart();
+    const server = deferred<Page>();
+    if (outcome === "denied")
+      account.readFollowedThreads.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    else if (outcome === "closed" || outcome === "disconnected")
+      account.readFollowedThreads.mockReturnValueOnce(server.promise);
+    else
+      account.readFollowedThreads.mockResolvedValueOnce(
+        page(outcome === "empty" ? [] : [b]),
+      );
+    const opening = view.show("followed");
+    await Promise.resolve();
+    if (outcome === "closed") view.close();
+    if (outcome === "disconnected") view.disconnect();
+    server.resolve(page([c]));
+    await opening;
+    expect(inboxHistory.restore).toHaveBeenCalledOnce();
+    disk.resolve([visibleA]);
+    await inboxHistory.restore.mock.results[0].value;
+    expect(view.getSnapshot().page.rows).toEqual(
+      outcome === "empty"
+        ? []
+        : outcome === "signed"
+          ? [b]
+          : outcome === "disconnected"
+            ? [visibleA]
+            : null,
+    );
+    if (outcome === "denied")
+      expect(inboxHistory.clear).toHaveBeenCalledWith(teamId);
+    else expect(inboxHistory.clear).not.toHaveBeenCalled();
+  },
+);
+
+test("an offline first visit retains the local page until a successful retry", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  account.readFollowedThreads
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce(page([b]));
+  const opening = view.show("followed");
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce(),
+  );
+  disk.resolve([visibleA]);
+  await opening;
+  expect(view.getSnapshot().page).toMatchObject({
+    rows: [visibleA],
+    refreshFailure: "network",
+    status: "network",
+  });
+  expect(inboxHistory.clear).not.toHaveBeenCalled();
+  await view.retryPage();
+  expect(view.getSnapshot().page.rows).toEqual([b]);
+  expect(inboxHistory.restore).toHaveBeenCalledOnce();
+});
+
+test("access restrictions reach a restored page before the refresh finishes", async () => {
+  const { account, view, history, disk } = restart();
+  const server = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(server.promise);
+  const opening = view.show("followed");
+  disk.resolve([visibleA]);
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().page.rows).toEqual([visibleA]),
+  );
+  history.notifyAccess(observedRoot.channelId, undefined, {
+    kind: "body",
+    postId: a.id,
+  });
+  expect(view.getSnapshot().page.rows?.[0].post).toBeNull();
+  server.resolve(page([visibleA]));
+  await opening;
+  expect(view.getSnapshot().page.rows?.[0].post).toBeNull();
+  view.close();
+});
+
+const zeroCount = {
+  ...totals,
+  totalUnreadThreads: 0,
+  totalUnreadMentions: 0,
+  totalUnreadUrgentMentions: 0,
+};
+test("a fresh zero total retires saved unread rows while the signed page is unavailable", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  const counts = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(counts.promise);
+  account.readFollowedThreads.mockRejectedValueOnce(Error("offline"));
+  const opening = view.show("unread");
+  disk.resolve([visibleA]);
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().page.rows).toEqual([visibleA]),
+  );
+  counts.resolve(zeroCount);
+  await opening;
+  expect(view.getSnapshot().page.rows ?? []).toEqual([]);
+  expect(inboxHistory.emptyUnread).toHaveBeenCalledWith(teamId, false);
+});
+
+test("an unfollow confirmed by a check retires the saved row before replacement", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([visibleA]))
+    .mockRejectedValueOnce(Error("offline"));
+  disk.resolve([]);
+  await view.show("followed");
+  await view.confirmUnfollow(a.id);
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
+  expect(view.getSnapshot().page.rows).toEqual([]);
+});
+
+test.each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+])(
+  "a zero retires only older Unread snapshots (count requested first %s, resolved first %s)",
+  async (countFirst, zeroFirst) => {
+    const { account, view, disk, inboxHistory } = restart();
+    const counts = deferred<typeof totals>();
+    const rows = deferred<Page>();
+    account.readFollowedThreadTotals.mockReturnValueOnce(counts.promise);
+    if (countFirst) {
+      account.readFollowedThreads.mockResolvedValueOnce(page([]));
+      void view.show("followed");
+    }
+    account.readFollowedThreads.mockReturnValueOnce(rows.promise);
+    disk.resolve([]);
+    const opening = view.show("unread");
+    await vi.waitFor(() =>
+      expect(account.readFollowedThreads).toHaveBeenCalledTimes(
+        countFirst ? 2 : 1,
+      ),
+    );
+    if (!zeroFirst) {
+      rows.resolve(page([visibleA]));
+      await vi.waitFor(() =>
+        expect(view.getSnapshot().page.status).toBe("ready"),
+      );
+    }
+    counts.resolve(zeroCount);
+    if (zeroFirst) {
+      await vi.waitFor(() =>
+        expect(inboxHistory.emptyUnread).toHaveBeenCalledOnce(),
+      );
+      rows.resolve(page([visibleA]));
+    }
+    await opening;
+    expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual(
+      countFirst ? [a.id] : [],
+    );
+    expect(view.currentMembership(a.id)?.unreadReplies).toBe(
+      countFirst ? a.unreadReplies : undefined,
+    );
+    if (countFirst && !zeroFirst)
+      expect(inboxHistory.emptyUnread).not.toHaveBeenCalled();
+    else
+      expect(inboxHistory.emptyUnread).toHaveBeenCalledWith(teamId, countFirst);
+  },
+);
+
+test.each([true, false])(
+  "recovering a lost receipt retires affected snapshots (marked unread: %s)",
+  async (unread) => {
+    const { account, view, disk, inboxHistory } = restart();
+    const read = {
+      ...visibleA,
+      unreadReplies: 0,
+      unreadMentions: 0,
+      lastViewedAt: 50,
+    };
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([unread ? read : visibleA]))
+      .mockRejectedValueOnce(Error("offline"));
+    disk.resolve([]);
+    await view.show(unread ? "followed" : "unread");
+    view.beginMembershipRead()(unread ? visibleA : read, true);
+    if (unread) expect(inboxHistory.clear).toHaveBeenCalledWith(null);
+    else expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
+  },
+);
+
+test("unfollow preserves a pending local read of another discussion", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  const other = { ...visibleA, id: b.id, post: { ...observedRoot, id: b.id } };
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([visibleA]))
+    .mockRejectedValue(Error("offline"));
+  inboxHistory.restore.mockResolvedValueOnce();
+  await view.show("followed");
+  const opening = view.show("unread");
+  const changed = view.confirmUnfollow(a.id);
+  disk.resolve([other]);
+  await Promise.all([opening, changed]);
+  expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
+});
+
+test("checking a lost receipt from a channel retires the disk mark before either tab opens", () => {
+  const { view, inboxHistory } = restart();
+  view.beginMembershipRead()(
+    { ...visibleA, unreadReplies: 0, unreadMentions: 0 },
+    true,
+  );
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
+  view.observeMissingMembership(b.id);
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, b.id);
+  expect(inboxHistory.restore).not.toHaveBeenCalled();
+  view.close();
+});
+
+test("recovery retires the saved Unread page even when Followed already matches", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  const read = { ...visibleA, unreadReplies: 0, unreadMentions: 0 };
+  account.readFollowedThreads.mockResolvedValueOnce(page([read]));
+  disk.resolve([]);
+  await view.show("followed");
+  view.beginMembershipRead()(read, "opening");
+  expect(inboxHistory.clear).not.toHaveBeenCalled();
+  view.beginMembershipRead()(read, true);
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
 });
