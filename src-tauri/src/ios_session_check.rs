@@ -63,14 +63,29 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
         // shortcuts require a device with an attached keyboard.
         view.eval(
             r#"(() => {
+                // Use the installed workspace styles and viewport observer without a live account.
+                document.getElementById('root').hidden = true;
+                document.documentElement.setAttribute('data-channels-workspace', '');
+                const frame = document.createElement('section');
+                frame.className = 'channels-frame';
+                frame.setAttribute('data-mobile', '');
+                const box = document.createElement('div');
+                box.className = 'draft-box';
+                box.style.cssText = 'margin:auto 16px max(12px,env(safe-area-inset-bottom))';
                 const field = document.createElement('textarea');
                 field.setAttribute('aria-label', 'Keyboard probe');
-                field.style.cssText = 'position:fixed;inset:20% 10% auto;width:80%;height:100px;z-index:2147483647;font-size:18px';
+                field.style.height = '72px';
                 // Inspect line breaks in the DOM, before accessibility formats the value.
                 field.addEventListener('input', () => {
                     field.setAttribute('aria-label', field.value === '1\n2' ? 'Two lines' : 'Keyboard probe');
                 });
-                document.body.append(field);
+                const button = document.createElement('button');
+                button.textContent = 'Dismiss keyboard probe';
+                button.style.cssText = 'width:100%;height:44px';
+                button.onclick = () => field.blur();
+                box.append(field, button);
+                frame.append(box);
+                document.body.append(frame);
             })()"#,
         )
         .unwrap();

@@ -10,9 +10,10 @@ import {
 // Install the native mocks before importing the application.
 
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
-import { isAndroid, isMobile } from "../build-platform.ts";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { isAndroid, isMobile, targetPlatform } from "../build-platform.ts";
 import { home, reply, summer, winter } from "./navigation-app.test-utils.tsx";
+import { simulateBarCollapse } from "./workspace-dom.test-utils.ts";
 
 function network(online: boolean) {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
@@ -883,5 +884,39 @@ test.each(["D", "G"] as const)(
     expect(account.readWorkspaceSettings).not.toHaveBeenCalled();
     expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
     expect(observedReadingHistory().hasPrevious()).toBe(false);
+  },
+);
+
+test.skipIf(targetPlatform !== "ios").each([750, 1180])(
+  "a short %ipx window keeps the focused permalink command and thread return",
+  async (size) => {
+    const collapse = simulateBarCollapse();
+    const width = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(size);
+    onTestFinished(() => {
+      width.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    const { back } = await follow();
+    expect(back.closest(".channels-bar")).toBeTruthy();
+    const command = () => screen.getByRole("button", { name: /^Back to link/ });
+    collapse(true);
+    expect(command().closest(".channels-pane-head")).toBeTruthy();
+    act(() => command().focus());
+    collapse(false);
+    expect(command().closest(".channels-bar")).toBeTruthy();
+    expect(document.activeElement).toBe(command());
+    collapse(true);
+    expect(document.activeElement).toBe(command());
+    if (size === 750) {
+      const local = screen.getByRole("button", { name: "Back to channel" });
+      expect(local.closest(".channels-thread-head")).toBeTruthy();
+      fireEvent.click(local);
+      await waitFor(() => expect(local.isConnected).toBe(false));
+      expect(command().closest(".channels-conversation")).toBeTruthy();
+    }
+    fireEvent.click(command());
+    await landed();
   },
 );

@@ -79,10 +79,33 @@
     [app launch];
     XCUIElement *field = app.textViews[@"Keyboard probe"];
     XCTAssertTrue([field waitForExistenceWithTimeout:60], @"%@", app.debugDescription);
+    XCUIElement *button = app.buttons[@"Dismiss keyboard probe"];
+    XCTAssertTrue([button waitForExistenceWithTimeout:10]);
+    CGFloat restingBottom = CGRectGetMaxY(button.frame);
+    XCTAssertGreaterThan(restingBottom, CGRectGetMidY(app.frame));
     [field tap];
-    XCTAssertTrue([app.keyboards.firstMatch waitForExistenceWithTimeout:15]);
+    XCUIElement *keyboard = app.keyboards.firstMatch;
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:15]);
     [app typeText:@"1\n2"];
-    XCTAssertTrue([app.textViews[@"Two lines"] waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
+    XCUIElement *typed = app.textViews[@"Two lines"];
+    XCTAssertTrue([typed waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
+    XCTAssertTrue(keyboard.exists);
+    CGFloat keyboardTop = CGRectGetMinY(keyboard.frame);
+    XCTAssertLessThan(keyboardTop, restingBottom);
+    XCTAssertTrue(typed.hittable);
+    XCTAssertTrue(button.hittable);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(typed.frame), keyboardTop);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(button.frame), keyboardTop);
+    NSLog(@"Editor bottom %.1f, keyboard top %.1f, resting bottom %.1f",
+          CGRectGetMaxY(button.frame), keyboardTop, restingBottom);
+    [button tap];
+    XCTAssertTrue([keyboard waitForNonExistenceWithTimeout:15]);
+    NSPredicate *restored = [NSPredicate predicateWithBlock:^BOOL(XCUIElement *item, NSDictionary *bindings) {
+        return fabs(CGRectGetMaxY(item.frame) - restingBottom) <= 2;
+    }];
+    [self expectationForPredicate:restored evaluatedWithObject:button handler:nil];
+    [self waitForExpectationsWithTimeout:10 handler:nil];
+    XCTAssertTrue(typed.exists);
 }
 
 - (void)testSystemBrowser {

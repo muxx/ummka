@@ -33,7 +33,11 @@ function feedbackGaps(
     let bottom = Math.min(viewportHeight, rect.bottom);
     for (
       let ancestor = control.parentElement;
-      ancestor && top < bottom;
+      // Root overflow clips at the viewport, already bounded by safeArea.
+      // Its content box can end earlier when iOS pans the workspace.
+      ancestor &&
+      ancestor !== control.ownerDocument.documentElement &&
+      top < bottom;
       ancestor = ancestor.parentElement
     ) {
       const { overflowY } = getComputedStyle(ancestor);
@@ -225,6 +229,10 @@ function windowFeedback(document: Document) {
   });
   sizes.observe(root);
   sizes.observe(safeArea);
+  // Panning the keyboard viewport can move the safe area without resizing it.
+  const visual = document.defaultView?.visualViewport;
+  visual?.addEventListener("scroll", update);
+  visual?.addEventListener("resize", update);
   document.addEventListener("scroll", update, true);
   document.addEventListener("load", update, true);
   return (notice: HTMLElement, report?: BriefPlacement) => {
@@ -243,6 +251,8 @@ function windowFeedback(document: Document) {
       layout.disconnect();
       sizes.disconnect();
       safeArea.remove();
+      visual?.removeEventListener("scroll", update);
+      visual?.removeEventListener("resize", update);
       document.removeEventListener("scroll", update, true);
       document.removeEventListener("load", update, true);
       root.style.removeProperty("--actionable-feedback-offset");

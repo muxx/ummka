@@ -27,6 +27,10 @@ import { workspaceServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import type { OpenEventTarget } from "./use-account-post-observer.ts";
 import {
+  simulateBarCollapse,
+  watchEditSizes,
+} from "./workspace-dom.test-utils.ts";
+import {
   design,
   foreign,
   general,
@@ -1736,13 +1740,14 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.runIf(buildPlatform.targetPlatform === "ios")(
-  "compact iPad keeps Channels beside Back to drafts without closing the editor",
-  async () => {
-    vi.stubGlobal("__UMMKA_IPAD__", true);
+test.skipIf(buildPlatform.targetPlatform !== "ios").each([375, 750, 1180])(
+  "iOS keeps Back to drafts in the conversation heading at %ipx",
+  async (size) => {
+    const collapse = simulateBarCollapse();
+    vi.stubGlobal("__UMMKA_IPAD__", size !== 750);
     const width = vi
       .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockReturnValue(375);
+      .mockReturnValue(size);
     onTestFinished(() => {
       width.mockRestore();
       vi.unstubAllGlobals();
@@ -1772,8 +1777,18 @@ test.runIf(buildPlatform.targetPlatform === "ios")(
     const row = { name: /Channel draft/ };
     fireEvent.click(await screen.findByRole("button", row));
     const back = { name: "Back to drafts" };
-    await screen.findByRole("button", back);
     const editor = await screen.findByDisplayValue(channelDraft.message);
+    if (size > 740) {
+      collapse(true);
+      const pane = editor.closest<HTMLElement>(".channels-conversation");
+      if (!pane) throw Error("Missing draft conversation");
+      const button = await within(pane).findByRole("button", back);
+      expect(button.closest(".channels-pane-head")).toBeTruthy();
+      fireEvent.click(button);
+      await screen.findByRole("button", row);
+      return;
+    }
+    await screen.findByRole("button", back);
     const opener = screen.getByRole("button", { name: "Channels" });
     const keyboard = userEvent.setup();
     fireEvent.click(opener);
@@ -1860,5 +1875,67 @@ test.skipIf(buildPlatform.targetPlatform !== "ios")(
     );
     expect(account.submitDraft).not.toHaveBeenCalled();
     expect(main.value).toBe("Unsent");
+  },
+);
+
+test
+  .skipIf(buildPlatform.targetPlatform !== "ios")
+  .each(["selection", "Home", "End", "tap"])(
+  "a shorter reply editor reveals the active line after %s",
+  async (move) => {
+    const fits = watchEditSizes();
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    mount(true, true);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    const pane = field.closest<HTMLElement>(".channels-thread");
+    if (!pane) throw Error("Missing thread");
+    let height = 600;
+    pane.style.paddingBottom = "0px";
+    field.style.lineHeight = "31px";
+    Object.defineProperty(pane, "clientHeight", { get: () => height });
+    Object.defineProperties(field, {
+      clientWidth: { value: 470 },
+      clientHeight: { get: () => Math.min(height, 62) },
+      scrollHeight: { value: 62 },
+    });
+    vi.spyOn(field, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 470, field.clientHeight),
+    );
+    const rects = vi
+      .spyOn(HTMLSpanElement.prototype, "getClientRects")
+      .mockImplementation(function (this: HTMLSpanElement) {
+        const y = move === "selection" || this.previousSibling ? 31 : 0;
+        return [
+          move === "tap"
+            ? new DOMRect(0, y + 3, 50, 25)
+            : new DOMRect(0, y, 50, 31),
+        ] as unknown as DOMRectList;
+      });
+    onTestFinished(() => rects.mockRestore());
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "Wrapped second line" } });
+    if (move === "selection") field.setSelectionRange(8, 11, "backward");
+    else {
+      if (move === "tap") fireEvent.pointerDown(field, { clientY: 32 });
+      else fireEvent.keyDown(field, { key: move });
+      field.setSelectionRange(8, 8, "forward");
+    }
+    field.scrollTop = move === "End" ? 31 : 0;
+    height = 31;
+    fits.get(field)?.();
+    const expected = move === "End" ? 0 : move === "tap" ? 28 : 31;
+    await waitFor(() => expect(field.scrollTop).toBe(expected));
+    expect([
+      field.selectionStart,
+      field.selectionEnd,
+      field.selectionDirection,
+    ]).toEqual(move === "selection" ? [8, 11, "backward"] : [8, 8, "forward"]);
   },
 );

@@ -5,6 +5,7 @@ import {
   observeAndroidNavigationInsets,
   syncAndroidSystemBars,
 } from "./appearance/android-system-bars";
+import { observeIosViewport } from "./appearance/ios-viewport";
 import { observeKeyboardNavigation } from "./appearance/keyboard-navigation";
 import { windowAppearance } from "./appearance/window";
 import { isAndroid, isDesktop, targetPlatform } from "./build-platform";
@@ -31,6 +32,7 @@ const stopSystemBars = isAndroid
   ? windowAppearance.subscribe(syncAndroidSystemBars)
   : undefined;
 const navigation = new AbortController();
+if (targetPlatform === "ios") observeIosViewport(window, navigation.signal);
 document.addEventListener("copy", copyPublishedSelection);
 import.meta.hot?.dispose(() => {
   navigation.abort();

@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import "../channels/workspace-dom.test-utils.ts";
 import { readFileSync } from "node:fs";
 import { FeedbackNotice } from "./FeedbackNotice";
@@ -274,4 +274,49 @@ test("a dialog error does not enter workspace notice placement", () => {
   expect(screen.getByText("Failed")).toBe(notice);
   expect(notice.getAttribute("aria-hidden")).toBe("true");
   expect(getComputedStyle(notice).opacity).toBe("0");
+});
+
+test("an error follows the visible gap when the keyboard pans", () => {
+  const visual = new EventTarget();
+  vi.stubGlobal("visualViewport", visual);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const root = document.documentElement;
+  vi.spyOn(root, "clientHeight", "get").mockReturnValue(844);
+  root.style.overflowY = "hidden";
+  onTestFinished(() => {
+    root.style.removeProperty("overflow-y");
+  });
+  vi.spyOn(root, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 750, 188),
+  );
+  render(
+    <div className="channels-panes">
+      <div className="draft-wrap">
+        <textarea aria-label="Message" />
+      </div>
+      <FeedbackNotice tone="error" role="alert">
+        Could not confirm the mark.
+      </FeedbackNotice>
+    </div>,
+  );
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  const safe = document.querySelector(".feedback-safe-area");
+  const draft = editor.parentElement;
+  if (!safe || !draft) throw Error("Missing editor or safe area");
+  let top = 0;
+  vi.spyOn(safe, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, top + 8, 750, 164),
+  );
+  vi.spyOn(draft, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, top + 90, 750, 98),
+  );
+  visual.dispatchEvent(new Event("resize"));
+  expect(root.style.getPropertyValue("--feedback-inset")).toBe("762px");
+  top = 60;
+  visual.dispatchEvent(new Event("scroll"));
+  expect(root.style.getPropertyValue("--feedback-inset")).toBe("702px");
+  expect(document.activeElement).toBe(editor);
 });

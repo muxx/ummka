@@ -726,3 +726,50 @@
     display: none;
   }
 }
+
+/* The iOS keyboard covers part of the layout viewport. Resize the same
+   frame so channel and thread keep their scroll nodes and focused editor. */
+:root[data-ios-keyboard] .channels-frame {
+  top: var(--ios-visible-top);
+  height: var(--ios-visible-height);
+}
+:root[data-ios-keyboard]
+  .channels-frame
+  :is(.channels-sidebar, .channels-conversation, .channels-thread) {
+  padding-block-end: 0;
+}
+.channels-frame[data-mobile]:not([data-android]) .draft-box textarea {
+  font-size: max(16px, 0.9rem);
+}
+:root[data-ios-keyboard="composer"] .channels-frame {
+  container: ios-typing / size;
+}
+/* Reserve space for both bars, composer controls, one line of input
+   and three lines of history. Larger text also increases the heading. */
+@container ios-typing (height < calc(200px + 7rem)) {
+  .channels-bar {
+    display: none;
+  }
+  .channels-pane-head .global-back:disabled {
+    display: none;
+  }
+  .channels-frame
+    .channels-panes
+    :is(.channels-conversation, .channels-thread)
+    > .channels-pane-head {
+    min-height: 44px;
+    padding-block: 0;
+  }
+  .channels-frame
+    .channels-pane-head
+    :is(
+      .conversation-heading-description,
+      .thread-heading-context:not([data-status])
+    ) {
+    display: none;
+  }
+  .channels-frame .channels-thread-head .thread-close {
+    width: 44px;
+    height: 44px;
+  }
+}
