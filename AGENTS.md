@@ -30,7 +30,7 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 
 ## Pull request review
 
-- When a reviewer requests fixes, the PR author stops the queued or running `macos` job for that revision to free capacity in the pool of five macOS runners. Cancel the `Native host` run once its other jobs have finished or their results are no longer needed.
+- New commits supersede the entire CI run for the same PR or `master`, including Android packaging. Tag builds run independently. When a reviewer requests fixes, stop obsolete GitHub Actions and Codemagic runs for that revision once their results are no longer needed.
 - Review the submitted revision independently of CI. Trace the changed behavior through its callers, inspect the tests, and run the relevant checks available in your environment. Base findings and the review verdict on that evidence. Leave CI status and logs to the author for integration acceptance.
 - If a native SDK, emulator, or target device is unavailable, name the specific scenario you could not run. Complete the review with the available evidence and publish the findings and verdict. A missing local toolchain alone is neither a defect nor a reason to withhold the review.
 
@@ -52,5 +52,5 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 ## Docs
 
 - Write repository documentation in English. Workspace documents follow their directory's rules.
-- Follow the [release guide](docs/releasing.md) when publishing a new version.
+- Follow the [release guide](docs/releasing.md) when publishing a new version. Reserve `release/vX.Y.Z` branches for version bumps in `package.json` and `package-lock.json` only.
 - Keep the README to the introduction, advantages, unsupported features, and installation. Emoji are welcome. Follow Maxim Ilyakhov's *Write, Cut* and use lists or diagrams when they help.

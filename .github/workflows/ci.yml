@@ -8,31 +8,37 @@ on:
 permissions:
   contents: read
 
+# Each PR has its own merge ref. Never interrupt tag builds or publication.
+concurrency:
+  group: native-host-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 env:
   POSTHOG_PROJECT_TOKEN: ${{ github.ref_type == 'tag' && vars.POSTHOG_PROJECT_TOKEN || '' }}
 
 jobs:
   javascript:
-    concurrency:
-      group: native-host-javascript-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
           cache: npm
+      - name: Verify the version-only change against the PR base
+        if: &release-pr github.event_name == 'pull_request' && github.base_ref == 'master' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')
+        shell: bash
+        run: git show HEAD^1:scripts/release-pr.ts | node --input-type=module-typescript - "$GITHUB_HEAD_REF" HEAD^1
       - run: npm ci
+        if: &full-ci github.event_name != 'pull_request' || github.base_ref != 'master' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'release/')
       - run: make check-js
+        if: *full-ci
 
   mattermost:
-    concurrency:
-      group: native-host-mattermost-${{ matrix.version }}-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -40,17 +46,25 @@ jobs:
       matrix:
         version: ["10.10.1", "12.1.0"]
     steps:
+      # Expand the matrix so GitHub reports each required check by name.
+      - run: echo "Version-only PR. The javascript job verifies the diff."
+        if: *release-pr
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: *full-ci
         with:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: *full-ci
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci --omit=dev --ignore-scripts
+        if: *full-ci
       - run: make check-mattermost-${{ matrix.version }}
+        if: *full-ci
 
   appimage-container:
+    if: *full-ci
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -67,10 +81,7 @@ jobs:
           retention-days: 7
 
   linux-appimage:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
-    concurrency:
-      group: native-host-appimage-${{ github.ref }}
-      cancel-in-progress: true
+    if: *full-ci
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -135,8 +146,6 @@ jobs:
       attestations: read
     outputs:
       verified: ${{ steps.candidate.outputs.verified }}
-    # Keep offline checks on PRs that deliberately skip the desktop build.
-    if: ${{ !cancelled() && (needs.linux.result == 'success' || (github.event_name == 'pull_request' && needs.linux.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -185,10 +194,7 @@ jobs:
         run: test -n "${{ steps.candidate.outputs.verified }}"
 
   linux:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
-    concurrency:
-      group: native-host-linux-${{ github.ref }}
-      cancel-in-progress: true
+    if: *full-ci
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -280,9 +286,6 @@ jobs:
 
   macos:
     if: github.ref_type == 'tag'
-    concurrency:
-      group: native-host-macos-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: macos-26
     timeout-minutes: 180
     env:
@@ -379,10 +382,6 @@ jobs:
           if-no-files-found: error
 
   android:
-    concurrency:
-      # Every master revision publishes an APK. Other checks follow the newest ref.
-      group: native-host-${{ matrix.task }}-${{ github.ref == 'refs/heads/master' && matrix.task == 'check-android-package' && github.sha || github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -390,11 +389,16 @@ jobs:
       matrix:
         task: [check-android-package, check-android-http]
     steps:
+      # Expand the matrix so GitHub reports each required check by name.
+      - run: echo "Version-only PR. The javascript job verifies the diff."
+        if: *release-pr
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: *full-ci
         with:
           persist-credentials: false
           fetch-depth: 2
       - name: Select native Android checks
+        if: *full-ci
         id: native
         shell: bash
         run: |
@@ -408,6 +412,7 @@ jobs:
             echo 'build=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: *full-ci
         with:
           node-version-file: .node-version
           cache: npm
@@ -433,7 +438,7 @@ jobs:
           fi
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Install Android SDK for companion unit tests
-        if: steps.native.outputs.build != 'true' && matrix.task == 'check-android-http'
+        if: steps.native.outcome == 'success' && steps.native.outputs.build != 'true' && matrix.task == 'check-android-http'
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"'
       - name: Prepare the Android test emulator
         if: steps.native.outputs.build == 'true' && matrix.task == 'check-android-http'
@@ -441,6 +446,7 @@ jobs:
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' 'system-images;android-36;default;x86_64'
       - name: Install Temurin 17.0.21.1+2
+        if: *full-ci
         working-directory: ${{ runner.temp }}
         run: |
           sh "$GITHUB_WORKSPACE/scripts/contract/download-verified.sh" jdk.tar.gz \
@@ -460,6 +466,7 @@ jobs:
           key: ${{ matrix.task }}
           cache-bin: false
       - run: npm ci
+        if: *full-ci
       # Cargo watches the files its Android build scripts generate. Restore them
       # before Tauri's first Cargo pass so Gradle can reuse the resulting library.
       - name: Cache generated Tauri Android build inputs
@@ -473,7 +480,7 @@ jobs:
             src-tauri/gen/android/app/proguard-tauri.pro
           key: android-tauri-inputs-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.android.conf.json', 'package-lock.json') }}
       - name: Cache Android Maven dependencies
-        if: steps.native.outputs.build == 'true' || matrix.task == 'check-android-http'
+        if: steps.native.outcome == 'success' && (steps.native.outputs.build == 'true' || matrix.task == 'check-android-http')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -484,16 +491,16 @@ jobs:
           restore-keys: |
             android-maven-${{ runner.os }}-${{ matrix.task }}-
       - name: Cache verified contract inputs
-        if: matrix.task == 'check-android-package'
+        if: steps.native.outcome == 'success' && matrix.task == 'check-android-package'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .check-tools/mattermost-contract
           key: mattermost-contract-${{ hashFiles('scripts/check-contract.sh') }}
           restore-keys: mattermost-contract-
       - run: make check-contract
-        if: matrix.task == 'check-android-package'
+        if: steps.native.outcome == 'success' && matrix.task == 'check-android-package'
       - run: make check-android-unit
-        if: steps.native.outputs.build != 'true' && matrix.task == 'check-android-http'
+        if: steps.native.outcome == 'success' && steps.native.outputs.build != 'true' && matrix.task == 'check-android-http'
       - run: make ${{ matrix.task }}
         if: steps.native.outputs.build == 'true'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
