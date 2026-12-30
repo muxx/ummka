@@ -53,6 +53,8 @@ When the local window around a linked reply is missing, the thread reader checks
 
 When a new message arrives at the confirmed live end, both feeds follow it from up to 40 CSS pixels away. Measure the gap before inserting the message. At 41 pixels, keep the visible row in place. Apply the same distance at every density and zoom level. A card resize, edit or delivery confirmation keeps the current anchor. Read receipts and bookmarks use their own end checks.
 
+At a confirmed end, keep the previous scroll range available between layout samples. A layout read between a shrinking card and a growing card can otherwise clamp the offset before the browser delivers a scroll event. Measure the natural range from the two in-flow markers on content commits and resize delivery. Release any excess before restoring the reading position. A real scroll before the event still belongs to the reader.
+
 Both feeds keep the linked row visible as the reading area changes size. The thread places it once, as close to the center as the available history permits. Loading neighbors preserves that offset until the reader navigates. A late unread mark in a channel respects scrolling that has already started.
 
 When a background check of a saved thread fails, keep the known end and any local continuation available. The [shared history status](../src/channels/HistoryRefreshStatus.tsx) offers a retry in the header. If the action would clip the channel name, a separate row below the header preserves the reading anchor within the available scroll range. A failed check cannot confirm a read receipt. A failed page at a remote gap still has its own retry at that gap.

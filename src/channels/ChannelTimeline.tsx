@@ -60,7 +60,7 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
-import { timelineZoom } from "./timeline-scroll-range.ts";
+import { syncTimelineExtent, timelineZoom } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   captureReceiptPosition,
@@ -501,6 +501,7 @@ class TimelineScroller extends Component<ScrollProps> {
     this.observeUnread();
     this.resize = new ResizeObserver((entries) => {
       if (!this.pane.current) return;
+      syncTimelineExtent(pane);
       const view = entries.find((entry) => entry.target === frame);
       if (view) this.fitPane(pane, view.contentRect);
       else if (

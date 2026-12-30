@@ -139,7 +139,7 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
-import { timelineZoom } from "./timeline-scroll-range.ts";
+import { syncTimelineExtent, timelineZoom } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   captureReceiptPosition,
@@ -2978,6 +2978,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         this.onVisibilityChange,
       );
       this.resize = new ResizeObserver((entries) => {
+        syncTimelineExtent(pane);
         this.restoreLayout(
           entries.find((entry) => entry.target === frame)?.contentRect,
         );

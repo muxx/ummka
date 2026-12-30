@@ -51,3 +51,24 @@ export function clampedTimelineOffset(pane: HTMLElement, previous: number) {
     probe.remove();
   }
 }
+
+// A synchronous layout read between two card resizes can clamp scrollTop
+// to a temporary end. Once the second card grows, that offset is identical
+// to a real scroll up delivered before its scroll event. Keep the previous
+// extent as overflow only until the next layout sample. The markers stay in
+// normal flow, so they always measure the real content, including a shrink.
+export function syncTimelineExtent(pane: HTMLElement) {
+  const start = pane.firstElementChild;
+  const end = pane.lastElementChild;
+  if (!(start instanceof HTMLElement) || !end) return;
+  const viewport = pane.clientHeight;
+  const height =
+    pane.hasAttribute("data-reading-end") && viewport
+      ? (end.getBoundingClientRect().bottom -
+          start.getBoundingClientRect().top) /
+        timelineZoom(pane)
+      : 0;
+  const value = height > viewport ? `${height}px` : "";
+  if (start.style.getPropertyValue("--timeline-extent") !== value)
+    start.style.setProperty("--timeline-extent", value);
+}

@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import {
   clampedTimelineOffset,
+  syncTimelineExtent,
   timelineZoom,
 } from "./timeline-scroll-range.ts";
 
@@ -207,6 +208,7 @@ export function observeTimelineContent(
   pane: HTMLElement,
   rows: string,
 ) {
+  syncTimelineExtent(pane);
   const next = new Set([...pane.children, ...pane.querySelectorAll(rows)]);
   for (const element of prior)
     if (!next.has(element)) resize.unobserve(element);
