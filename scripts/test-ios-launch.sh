@@ -48,6 +48,7 @@ if [[ $# == 2 ]]; then
         esac
     }
     xcodebuild() {
+        [[ "$*" == *-only-testing:LaunchTests/LaunchTests/testWebViewMultilineTextAndCommandReturn* ]] || return 1
         mkdir -p "$device/tmp"
         if [[ $scenario != browser-error ]]; then echo passed > "$device/tmp/session-browser"; fi
         if [[ $device == *iPad* && $scenario != wrong-family ]]; then

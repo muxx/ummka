@@ -55,7 +55,7 @@
 }
 
 
-- (void)testWebViewReturnKeys {
+- (void)testWebViewMultilineTextAndCommandReturn {
     self.continueAfterFailure = NO;
     XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"keyboard"};
