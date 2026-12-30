@@ -49,6 +49,38 @@ function reverseScroll(pane: HTMLElement) {
   }
 }
 
+// At 125% a subpixel change can move the native limit from 4 to 4.8
+// even while the two rounded CSSOM heights stay at 1328 and 1324.
+async function checkFractionalGrowth(
+  pane: HTMLElement,
+  first: HTMLElement,
+  second: HTMLElement,
+) {
+  first.style.paddingBottom = "110px";
+  second.style.paddingBottom = "11px";
+  await frame();
+  await frame();
+  pane.style.height = `${pane.scrollHeight - 4}px`;
+  pane.scrollTop = pane.scrollHeight;
+  await frame();
+  await frame();
+  const before = pane.scrollTop;
+  first.style.paddingBottom = "9.25px";
+  void pane.scrollHeight;
+  second.style.paddingBottom = "112.375px";
+  const samples = [];
+  for (let i = 0; i < 3; i++) {
+    await frame();
+    samples.push(pane.scrollTop);
+  }
+  pane.scrollTop = pane.scrollHeight;
+  if (!before) throw Error("Missing initial scroll range");
+  if (samples.some((top) => top !== pane.scrollTop))
+    throw Error(
+      `Fractional growth ${pane.className} ${samples} vs ${pane.scrollTop}`,
+    );
+}
+
 // Only the browser can reproduce a range clamp between two style changes.
 // Sample on successive frames, including the first one after resize delivery.
 async function resizeCards(pane: HTMLElement, commit: () => void) {
@@ -135,7 +167,7 @@ async function resizeCards(pane: HTMLElement, commit: () => void) {
     pane.scrollTop = pane.scrollHeight;
     if (!manual && settled !== pane.scrollTop)
       throw Error(`Missed native end ${label}`);
-    if (fraction) return;
+    if (fraction) return checkFractionalGrowth(pane, first, second);
     await frame();
     await frame();
     second.style.paddingBottom = "10px";
