@@ -65,8 +65,13 @@ export function revealTextareaCaret(
     wrapped && next.bottom - previous.top <= Math.min(available, bounds.height);
   // A pointer gives the visual row in text coordinates, before the resize.
   const scale = timelineZoom(field);
+  // Span bounds omit line leading. Split the gap between adjacent rows
+  // and include the first pixel of the lower line for rounded touch points.
   const atEnd =
-    side === "end" || (typeof side === "number" && side * scale < next.top - y);
+    side === "end" ||
+    (typeof side === "number" &&
+      wrapped &&
+      side * scale < Math.floor((previous.bottom + next.top) / 2 - y));
   const line = wrapped && atEnd ? previous : next;
   const start = both ? previous.top : line.top;
   const height = both ? next.bottom - start : line.height;

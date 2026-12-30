@@ -7,6 +7,7 @@ const scope = () => {
   const viewport = Object.assign(new EventTarget(), {
     height: 844,
     pageTop: 0,
+    offsetTop: 0,
     scale: 1,
   });
   vi.stubGlobal("visualViewport", viewport);
@@ -33,13 +34,16 @@ test("docked keyboard follows focus panning without reserving space when it clos
     viewport.dispatchEvent(new Event("resize"));
     expect(geometry()).toEqual([true, "0px", "510.5px"]);
     viewport.pageTop = 127;
+    viewport.offsetTop = 60;
     viewport.dispatchEvent(new Event("scroll"));
     expect(geometry()).toEqual([true, "127px", "510.5px"]);
+    expect(root.style.getPropertyValue("--ios-fixed-top")).toBe("60px");
     viewport.pageTop = 350;
     window.dispatchEvent(new Event("scroll"));
     expect(geometry()).toEqual([true, "333.5px", "510.5px"]);
     viewport.height = 844;
     viewport.dispatchEvent(new Event("resize"));
+    expect(root.style.getPropertyValue("--ios-fixed-top")).toBe("");
     expect(geometry()).toEqual([false, "", ""]);
   } finally {
     controller.abort();

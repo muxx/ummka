@@ -1880,7 +1880,7 @@ test.skipIf(buildPlatform.targetPlatform !== "ios")(
 
 test
   .skipIf(buildPlatform.targetPlatform !== "ios")
-  .each(["selection", "Home", "End"])(
+  .each(["selection", "Home", "End", "tap"])(
   "a shorter reply editor reveals the active line after %s",
   async (move) => {
     const fits = watchEditSizes();
@@ -1912,20 +1912,26 @@ test
       .spyOn(HTMLSpanElement.prototype, "getClientRects")
       .mockImplementation(function (this: HTMLSpanElement) {
         const y = move === "selection" || this.previousSibling ? 31 : 0;
-        return [new DOMRect(0, y, 50, 31)] as unknown as DOMRectList;
+        return [
+          move === "tap"
+            ? new DOMRect(0, y + 3, 50, 25)
+            : new DOMRect(0, y, 50, 31),
+        ] as unknown as DOMRectList;
       });
     onTestFinished(() => rects.mockRestore());
     act(() => field.focus());
     fireEvent.change(field, { target: { value: "Wrapped second line" } });
     if (move === "selection") field.setSelectionRange(8, 11, "backward");
     else {
-      fireEvent.keyDown(field, { key: move });
+      if (move === "tap") fireEvent.pointerDown(field, { clientY: 32 });
+      else fireEvent.keyDown(field, { key: move });
       field.setSelectionRange(8, 8, "forward");
     }
     field.scrollTop = move === "End" ? 31 : 0;
     height = 31;
     fits.get(field)?.();
-    await waitFor(() => expect(field.scrollTop).toBe(move === "End" ? 0 : 31));
+    const expected = move === "End" ? 0 : move === "tap" ? 28 : 31;
+    await waitFor(() => expect(field.scrollTop).toBe(expected));
     expect([
       field.selectionStart,
       field.selectionEnd,
