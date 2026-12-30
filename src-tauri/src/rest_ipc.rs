@@ -602,8 +602,8 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
         ) = url.query()
         {
             #[cfg(any(target_os = "macos", target_os = "android"))]
-            if phase == "registry-removed" {
-                original_restart_check::finish_restart(webview);
+            if matches!(phase, "registry-removed" | "registry-confirmed") {
+                original_restart_check::finish_restart(webview, phase);
                 return;
             }
             finish(
