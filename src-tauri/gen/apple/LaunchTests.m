@@ -281,11 +281,10 @@
         XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeLeft;
         XCTAssertGreaterThan(CGRectGetWidth(app.frame), CGRectGetHeight(app.frame));
     }
-    [code pressForDuration:1.0];
-    XCUIElement *paste = [[app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:
-        [NSPredicate predicateWithFormat:@"label IN %@", @[@"Paste", @"Вставить"]]].firstMatch;
-    XCTAssertTrue([paste waitForExistenceWithTimeout:5]);
-    [paste tap];
+    XCTAssertEqual(notify_post("app.ummka.check.paste"), NOTIFY_STATUS_OK);
+    XCTNSPredicateExpectation *pasted = [[XCTNSPredicateExpectation alloc]
+        initWithPredicate:[NSPredicate predicateWithFormat:@"value == %@", @"246810"] object:code];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[pasted] timeout:8], XCTWaiterResultCompleted);
     for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt) {
             XCTAssertTrue([app.staticTexts[@"Проверьте связь и повторите вход."] waitForExistenceWithTimeout:10]);
