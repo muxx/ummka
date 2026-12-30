@@ -1662,3 +1662,56 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
     }
   },
 );
+
+test.skipIf(targetPlatform !== "ios")(
+  "narrowing a linked reply keeps its editor when the root reveals it",
+  async () => {
+    const resize = resizeWorkspace(1194, ".workspace-window, .channels-frame");
+    fixture({ collapsed: true });
+    vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
+    vi.mocked(getCurrentAccountId).mockResolvedValue(user);
+    const original = await screen.findByRole("textbox", {
+      name: "Message #Home…",
+    });
+    fireEvent.keyDown(original, findChannelShortcut);
+    const picker = within(
+      await screen.findByRole("dialog", { name: "Find a channel" }),
+    );
+    fireEvent.change(picker.getByRole("combobox"), {
+      target: { value: `https://example.test/_redirect/pl/${reply.id}` },
+    });
+    fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    await within(thread).findByText(reply.message);
+    const editor = await within(thread).findByRole<HTMLTextAreaElement>(
+      "textbox",
+      { name: "Reply in thread…" },
+    );
+    const channel = screen.getByRole("main", { name: "Design" });
+    const item = within(channel).getByText(root.message).closest("article");
+    if (!item) throw Error("Missing root");
+    const draft = within(channel).getByRole("textbox", {
+      name: "Message #Design…",
+    });
+    fireEvent.change(editor, { target: { value: "Linked reply" } });
+    editor.setSelectionRange(2, 5);
+    const boxes = vi
+      .spyOn(draft, "getClientRects")
+      .mockReturnValue([new DOMRect(0, 0, 180, 48)] as unknown as DOMRectList);
+    onTestFinished(() => {
+      boxes.mockRestore();
+    });
+    act(() => draft.focus());
+    expect(document.activeElement).toBe(draft);
+    resize(375);
+    expect(thread.hidden).toBe(true);
+    expect(item.hasAttribute("data-parked-thread")).toBe(true);
+    fireEvent.click(within(item).getByRole("button", { name: /Open thread/ }));
+    await waitFor(() => expect(thread.hidden).toBe(false));
+    expect(screen.getByRole("textbox", { name: "Reply in thread…" })).toBe(
+      editor,
+    );
+    expect(editor.value).toBe("Linked reply");
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
+  },
+);

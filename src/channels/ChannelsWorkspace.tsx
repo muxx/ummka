@@ -2679,6 +2679,12 @@ export function ChannelsWorkspace({
     !inbox.visible;
   if (preferredChannel && !channelFirst) preferChannel(undefined);
   const parked = channelFirst && (compact || singleThread);
+  // A permalink positions the pane at a reply. In a collapsed channel
+  // only the root is available to bring the same pane back.
+  const channelThreadPostId =
+    targetPlatform === "ios" && settings?.collapsedThreads
+      ? activeThread?.rootId || activeThread?.id
+      : activeThread?.id;
   useLayoutEffect(() => {
     if (parked) publishedReading?.closeSection("thread");
     else if (channelFirst && document.activeElement !== draftField.current)
@@ -4611,7 +4617,7 @@ export function ChannelsWorkspace({
   const openChannelThread = useCommittedCallback((post: LocalPost) => {
     if (inbox.preparingChannelThread(post)) return;
     inbox.cancelPreparation();
-    if (activeThread?.id === post.id) {
+    if (channelThreadPostId === post.id || activeThread?.id === post.id) {
       preferChannel(undefined);
       return;
     }
@@ -6110,7 +6116,7 @@ export function ChannelsWorkspace({
                   : undefined
               }
               onOpenThread={openChannelThread}
-              openThreadPostId={activeThread?.id}
+              openThreadPostId={channelThreadPostId}
               threadHidden={parked}
               collapsedThreads={settings.collapsedThreads}
             />
