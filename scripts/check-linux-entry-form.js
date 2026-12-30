@@ -1298,29 +1298,17 @@ switch (ARGV[1]) {
       const value = slider.get_current_value();
       return { start, range, value, fraction: (value - start) / range };
     }
-    // WebKit can paint the first green frame while the timeline still reports
-    // the red segment. Pause and seek only when both agree on the green segment.
-    function greenFrame() {
-      let seek;
-      frame(1, (video) => {
-        const slider = timeline(video);
-        if (!slider) return false;
-        const { start, range, fraction } = position(slider);
-        if (!(fraction >= 1 / 3 && fraction < 2 / 3)) return false;
-        seek = { slider, target: start + range * 0.83 };
-        return true;
-      });
-      return seek;
+    function framePosition(video, channel) {
+      const slider = timeline(video);
+      if (!slider) return null;
+      const { start, range, value, fraction } = position(slider);
+      const matches =
+        channel === 1
+          ? fraction >= 1 / 3 && fraction < 2 / 3
+          : fraction > 0.75 && fraction < 0.92;
+      return matches ? { slider, start, range, value } : null;
     }
-    greenFrame();
-    hover();
-    if (!control(Atspi.Role.PUSH_BUTTON, "Pause").do_action(0))
-      throw new Error("Cannot pause the movie");
-    control(Atspi.Role.PUSH_BUTTON, "Play");
-    const seek = greenFrame();
-    if (!seek.slider.set_current_value(seek.target))
-      throw new Error("Cannot seek the paused movie");
-    const pausedAtTarget = (video) => {
+    function pausedPosition(video, channel) {
       const play = find(
         video,
         (n) =>
@@ -1328,19 +1316,47 @@ switch (ARGV[1]) {
           n.get_name() === "Play" &&
           n.get_state_set().contains(Atspi.StateType.SHOWING),
       );
-      if (!play) throw new Error("Seeking resumed playback");
-      const current = timeline(video);
-      if (!current) return null;
-      const { fraction, value } = position(current);
-      return fraction > 0.75 && fraction < 0.92 ? value : null;
-    };
+      if (!play) throw new Error("Expected the movie to stay paused");
+      return framePosition(video, channel);
+    }
+    // A painted frame and the native timeline can update in either order.
+    frame(1, (video) => framePosition(video, 1));
+    hover();
+    if (!control(Atspi.Role.PUSH_BUTTON, "Pause").do_action(0))
+      throw new Error("Cannot pause the movie");
+    control(Atspi.Role.PUSH_BUTTON, "Play");
+    // The Play button can switch before the paused timeline settles. Observe
+    // a stationary green position before issuing the single seek.
+    const stationaryMicros = 750_000;
+    let stopped;
+    let since;
+    frame(1, (video) => {
+      const current = pausedPosition(video, 1);
+      const now = GLib.get_monotonic_time();
+      if (!current || current.value !== stopped) {
+        since = now;
+        stopped = current?.value;
+        return false;
+      }
+      if (now - since < stationaryMicros) return false;
+
+      // Use the live slider from this sample. Don't let waitFor repeat the
+      // seek if WebKit replaces the controls during the write.
+      const { slider, start, range } = current;
+      try {
+        if (slider.set_current_value(start + range * 0.83)) return true;
+      } catch (error) {
+        throw new Error("Cannot seek the paused movie", { cause: error });
+      }
+      throw new Error("Cannot seek the paused movie");
+    });
     let paused;
     const movie = frame(2, (video) => {
-      paused = pausedAtTarget(video);
+      paused = pausedPosition(video, 2);
       return paused !== null;
     });
-    GLib.usleep(750_000);
-    if (pausedAtTarget(movie) !== paused)
+    GLib.usleep(stationaryMicros);
+    if (pausedPosition(movie, 2)?.value !== paused.value)
       throw new Error("Playback advanced after a paused seek");
     const neighbor = waitFor(
       (node) =>
