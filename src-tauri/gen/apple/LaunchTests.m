@@ -106,15 +106,31 @@
     image.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:image];
     [login tap];
-    [login typeText:@"boris"];
-    [secret tap];
-    [secret typeText:@"fixture"];
+    XCUIElement *keyboard = app.keyboards.firstMatch;
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+    XCUIElement *required = app.staticTexts[@"Введите логин."];
+    [app typeText:@"\n"];
+    XCTAssertTrue([required waitForExistenceWithTimeout:5]);
+    [app typeText:@" "];
+    XCTAssertFalse(required.exists);
+    [app typeText:@"\n"];
+    XCTAssertTrue([required waitForExistenceWithTimeout:5]);
+    [app typeKey:XCUIKeyboardKeyDelete modifierFlags:0];
+    [app typeText:@"boris\n"];
+    [app typeText:@"fixture"];
     XCUIElement *brand = app.images[@"password-brand"];
     XCTAssertTrue([brand waitForExistenceWithTimeout:5]);
     XCTAssertGreaterThan(CGRectGetHeight(brand.frame), 0);
     XCTAssertTrue(CGRectContainsRect(app.frame, brand.frame));
-    XCUIElement *keyboard = app.keyboards.firstMatch;
-    if (keyboard.exists) XCTAssertFalse(CGRectIntersectsRect(keyboard.frame, brand.frame));
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+    XCTAssertGreaterThan(CGRectGetHeight(keyboard.frame), 100);
+    XCTAssertFalse(CGRectIntersectsRect(keyboard.frame, brand.frame));
+    if (CGRectGetWidth(app.frame) < 520) {
+        CGRect back = app.buttons[@"Назад"].frame;
+        XCTAssertEqualWithAccuracy(CGRectGetMidY(brand.frame), CGRectGetMidY(back), 2);
+        XCTAssertEqualWithAccuracy(CGRectGetMidX(brand.frame), CGRectGetMidX(app.frame), 2);
+        XCTAssertLessThanOrEqual(CGRectGetMaxX(back), CGRectGetMinX(brand.frame));
+    }
     [app.buttons[@"Показать пароль"] tap];
     XCTAssertTrue(app.textFields[@"Пароль"].exists);
     [app.buttons[@"Скрыть пароль"] tap];

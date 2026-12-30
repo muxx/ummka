@@ -230,7 +230,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
           withHorizontalFittingPriority:UILayoutPriorityRequired
           verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height);
     CGFloat logo = beside ? 88 : sheet ? 44 : 64;
-    BOOL compact = !beside && height < h + logo + 40;
+    BOOL compact = !beside && (height <= 480 || height < h + logo + 40);
     CGFloat gap = beside || compact ? 0 : logo + 26;
     CGFloat y = sheet ? MAX(gap, height - h) : MAX(12 + gap, (height - h + gap) / 2);
     self.card.frame = CGRectMake(x, y, w, h);
@@ -260,9 +260,27 @@ bool UmmkaPasswordKeyboardCheck(void) {
     [self.view setNeedsLayout];
 }
 
+- (BOOL)hasLogin {
+    return [self.login.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
+}
+
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
-    if (field == self.login) [self.password becomeFirstResponder];
-    else [self signIn];
+    if (self.busy) return NO;
+    if ((field == self.login || field == self.password) && ![self hasLogin]) {
+        [self.login becomeFirstResponder];
+        self.error.text = self.russian ? @"Введите логин." : @"Enter your login.";
+    } else if (field == self.login) {
+        [self.password becomeFirstResponder];
+        return NO;
+    } else if (field == self.password && !self.password.text.length) {
+        self.error.text = self.russian ? @"Введите пароль." : @"Enter your password.";
+    } else {
+        [self signIn];
+        return NO;
+    }
+    self.error.hidden = NO;
+    [self.view setNeedsLayout];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.error.text);
     return NO;
 }
 
@@ -281,8 +299,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
 
 - (void)edited {
     self.error.hidden = YES;
-    self.submit.enabled = !self.busy && self.password.text.length &&
-        [self.login.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length;
+    self.submit.enabled = !self.busy && self.password.text.length && [self hasLogin];
     NSString *title = self.busy ? (self.russian ? @"Входим…" : @"Signing in…") : (self.russian ? @"Войти" : @"Sign in");
     [self.submit setTitle:title forState:UIControlStateNormal];
     [self.view setNeedsLayout];
