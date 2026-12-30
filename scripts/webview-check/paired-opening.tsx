@@ -9,6 +9,8 @@ import { ThreadFeed } from "../../src/channels/ThreadPane.tsx";
 import { openThreadReplyWindow } from "../../src/channels/thread-reply-window.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 
+import { checkSavedNotification } from "./paired-thread-content.tsx";
+
 const userId = "f".repeat(26);
 const teamId = "Team0123456789012345678901";
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
@@ -25,6 +27,7 @@ export async function checkPairedOpening(
     await checkPair(account, release, "j", 14, "down", false);
     await checkPair(account, release, "k", 14, "down", true);
     await checkPair(account, release, "l", 14, "down", false);
+    await checkSavedNotification(account, teamId, release);
   } finally {
     await account.close();
   }

@@ -73,3 +73,29 @@ test.each(["up", "down", "older", "newer", "gap"] as const)(
     expect(screen.getByRole("status").textContent).toBe(loading);
   },
 );
+
+test("a provisional link gap waits for progress and releases its action immediately on failure", () => {
+  const view = (request?: object, failed = false) => (
+    <HistoryPageEdge
+      direction="up"
+      locale="en"
+      deferPending
+      request={request}
+      description={failed ? "Offline" : "Gap"}
+      failed={failed}
+      action={{ label: "Continue", run: vi.fn() }}
+    />
+  );
+  const { rerender } = render(view({}));
+  wait(999);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  wait(1);
+  expect(screen.getByRole("status").textContent).toBe(loading);
+  rerender(view({}));
+  expect(screen.queryByRole("status")).toBeNull();
+  rerender(view(undefined, true));
+  expect(
+    screen.getByRole("button", { name: "Offline Try again" }),
+  ).toBeTruthy();
+});

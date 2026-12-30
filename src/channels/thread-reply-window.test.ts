@@ -3661,3 +3661,47 @@ test("retrying a continuation at the retained tail does not restore a total", as
   await pending;
   reader.close();
 });
+
+test.each([true, false])(
+  "a detached older projection cannot replace the notification target (retry connects %s)",
+  async (connects) => {
+    const prior = local("a", 90);
+    const parent = { ...root, rootId: null, messageSource: null };
+    let attempts = 0;
+    const reader = openThreadReplyWindow(
+      {
+        async readThreadPage(query) {
+          if (query.direction === "down") return page([]);
+          attempts++;
+          const joined = connects && attempts > 1;
+          const stored = threadHistorySeed(
+            {
+              kind: "ready",
+              root: parent,
+              replies: joined ? [prior, focus] : [prior],
+              up: { kind: "end" },
+              down: joined
+                ? { kind: "end" }
+                : { kind: "remote", cursor: prior },
+            },
+            async () => ({ kind: "missing" }),
+          );
+          return { ...page([prior]), stored };
+        },
+      },
+      scope,
+      focus,
+      parent,
+    );
+    const seen: boolean[] = [];
+    reader.subscribe(() => seen.push(reader.hasPost(focus.id)));
+    await reader.open();
+    expect(attempts).toBe(2);
+    expect(seen).not.toContain(false);
+    expect(reader.getSnapshot().up.status).toBe(connects ? "end" : "error");
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+      connects ? [prior.id, focus.id] : [focus.id],
+    );
+    reader.close();
+  },
+);

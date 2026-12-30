@@ -20,22 +20,27 @@ export function threadRevisitFixture(
     is_pinned: false,
     message,
   });
-  const all = Array.from("ABCDEFGHIJKL", (letter, index) => {
+  const all = Array.from("ABCDEFGHIJKLMN", (letter, index) => {
     const id = ("visit" + letter.toLowerCase()).padEnd(26, "0");
     const root = post(id, "", 10 + index, "Discussion " + letter);
-    const replies = Array.from(
-      { length: index === 0 ? 36 : index < 6 ? 1 : index < 8 ? 5 : 15 },
-      (_, n) =>
-        post(
-          id.slice(0, 6) + String(n + 1).padStart(20, "0"),
-          id,
-          100 + n,
-          "Reading " + letter + " reply " + (n + 1),
-        ),
+    const notification = letter === "M" || letter === "N";
+    const count = index === 0 ? 36 : index < 6 ? 1 : index < 8 ? 5 : 15;
+    const replies = Array.from({ length: notification ? 61 : count }, (_, n) =>
+      post(
+        id.slice(0, 6) + String(n + 1).padStart(20, "0"),
+        id,
+        100 + n,
+        "Reading " + letter + " reply " + (n + 1),
+      ),
     );
-    return { root, replies };
+    return {
+      root,
+      replies,
+      savedCount: notification ? 60 : index < 8 ? 3 : 14,
+    };
   });
-  // G through L exercise the reader directly, outside the six-row inbox.
+  // G through N exercise the reader directly, outside the six-row inbox.
+  const targets = all.slice(12).map((d) => d.replies[60]);
   const discussions = all.slice(0, 6);
   // Reserve both native observations before serving either response.
   // The client releases the second only after the first native commit.
@@ -104,10 +109,23 @@ export function threadRevisitFixture(
           "k-up",
           "l-down",
           "l-up",
+          "m-up",
+          "m-down",
+          "n-down",
+          "n-up",
         ]);
         phase = "finished";
       } else throw Error("Unknown thread revisit step");
       res.writeHead(204).end();
+      return true;
+    }
+    const linked = targets.find((r) => path === "posts/" + r.id);
+    if (linked && phase === "active") {
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      assert.equal(req.method, "GET");
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(linked));
       return true;
     }
     const discussion = all.find(
@@ -172,7 +190,7 @@ export function threadRevisitFixture(
         !query.fromCreateAt &&
         !query.fromPost;
       const available = seed
-        ? discussion.replies.slice(0, discussion.replies.length === 5 ? 3 : 14)
+        ? discussion.replies.slice(0, discussion.savedCount)
         : discussion.replies;
       const replies = available.filter(
         (r) =>
@@ -205,11 +223,16 @@ export function threadRevisitFixture(
         return true;
       }
       const letter = discussion.root.id[5];
+      if (letter === "m" || letter === "n") {
+        assert.equal(query.fromPost, discussion.replies[60].id);
+        assert.equal(query.fromCreateAt, "160");
+      }
       if (!pair) {
         const responses = new Map<string, () => void>();
         pair = {
           root: letter,
-          first: letter === "g" || letter === "i" ? "up" : "down",
+          first:
+            letter === "g" || letter === "i" || letter === "m" ? "up" : "down",
           responses,
           timeout: setTimeout(() => {
             expired = true;

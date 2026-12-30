@@ -1903,6 +1903,7 @@ export function ThreadContent({
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
+      checkingLink={!!state.earlier && !!post.rootId && canPageRemote}
       gap={
         !!state.earlier ||
         !!afterStart ||
@@ -2376,9 +2377,11 @@ function ThreadEdge({
   canPageRemote,
   locale,
   gap = false,
+  checkingLink = false,
   hold = false,
 }: {
   hold?: boolean;
+  checkingLink?: boolean;
   reader: Reader;
   direction: Direction;
   edge: WindowState[Direction];
@@ -2501,6 +2504,7 @@ function ThreadEdge({
   return (
     <HistoryPageEdge
       marker={marker}
+      deferPending={checkingLink && initialReplyRead(edge)}
       direction={direction}
       locale={locale}
       description={description}

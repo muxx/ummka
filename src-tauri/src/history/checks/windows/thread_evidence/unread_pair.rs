@@ -290,3 +290,179 @@ fn time_cut_upgrade_is_atomic_and_does_not_invent_evidence() -> Result<(), Histo
     }
     Ok(())
 }
+
+fn save_link(db: &mut AccountHistory, id: &str, time: i64) -> Result<(), HistoryError> {
+    let load = db.begin_channel_load(CHANNEL)?;
+    let mut page = signed_thread_page(&[(id, time)], "up", None, None);
+    db.apply_channel_events(load, vec![page.changes.pop().unwrap()], vec![], &[])?;
+    Ok(())
+}
+
+#[test]
+fn linked_last_reply_joins_the_previous_end_in_either_order() -> Result<(), HistoryError> {
+    for (reserved, committed) in [(Up, Up), (Up, Down), (Down, Up), (Down, Down)] {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        let ids: Vec<_> = (1..=61).map(|i| format!("{i:026}")).collect();
+        let rows: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.as_str(), 100 + i as i64))
+            .collect();
+        let older: Vec<_> = rows[..60].iter().rev().copied().collect();
+        let previous = signed_thread_page(&older, "up", None, None);
+        apply(&mut db, &previous)?;
+        let (target, stamp) = rows[60];
+        save_link(&mut db, target, stamp)?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"around","postId":target}), 120)?,
+            Slice::Missing
+        ));
+        let cursor = Some((target, stamp));
+        let up = signed_thread_page(&older, "up", cursor, None);
+        let down = signed_thread_page(&[], "down", cursor, None);
+        pair(&mut db, up, down, reserved, committed)?;
+        drop(db);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        for id in [target, older[30].0] {
+            let (replies, up, down) = around(&mut db, id)?;
+            assert_eq!(
+                replies.len(),
+                61,
+                "reserved {reserved:?}, committed {committed:?} first, around {id}"
+            );
+            assert_eq!(replies, ids);
+            assert!(matches!((up, down), (Edge::End, Edge::End)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unrelated_or_refused_cursor_cannot_complete_a_split() -> Result<(), HistoryError> {
+    for case in ["other_id", "intervening", "refused"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        apply(
+            &mut db,
+            &signed_thread_page(&[(C, 120), (B, 110)], "up", None, None),
+        )?;
+        save_link(&mut db, D, 130)?;
+        let held = db.begin_channel_load(CHANNEL)?;
+        if case == "intervening" {
+            apply(
+                &mut db,
+                &signed_thread_page(&[(C, 120), (B, 110)], "up", None, None),
+            )?;
+        }
+        let cursor = Some((D, 130));
+        apply(&mut db, &signed_thread_page(&[], "down", cursor, None))?;
+        let stale = if case == "other_id" {
+            Some((E, 130))
+        } else {
+            cursor
+        };
+        if case == "refused" {
+            let denial = db.begin_channel_load(CHANNEL)?;
+            db.apply_channel_events(denial, vec![], vec![D.into()], &[])?;
+        }
+        // The stale page omits C. It must not rewrite the saved neighbours.
+        db.commit_channel_window(held, &signed_thread_page(&[(B, 110)], "up", stale, None))?;
+        if case == "refused" {
+            assert!(matches!(
+                read(&mut db, json!({"kind":"around","postId":D}), 120)?,
+                Slice::Unavailable { .. }
+            ));
+        } else {
+            assert_eq!(around(&mut db, D)?.0, [D]);
+        }
+        assert_eq!(around(&mut db, B)?.0, [B, C], "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn old_time_cuts_survive_cursor_upgrade_and_rollback() -> Result<(), HistoryError> {
+    use crate::history::schema::{Migration, version};
+    for n in [107, 109] {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = account(URL, ALICE);
+        let mut old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..n])?;
+        let owner = old.restore(&identity)?;
+        old.write(&owner,|tx|{
+            tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,100,100,0,'','old','',0)",params![A,CHANNEL,ALICE])?;
+            tx.execute("INSERT INTO thread_window(id,channel_id,root_id,collapsed,lower_time,lower_id,upper_time,upper_id,observation) VALUES(1,?1,?2,1,100,?2,120,'~',2)",params![CHANNEL,A])?;
+            tx.execute("INSERT INTO thread_time_cut VALUES(1,120,1,1)",[])?;
+            Ok(())
+        })?;
+        drop(old);
+        let mut broken = MIGRATIONS[..110]
+            .iter()
+            .map(|m| Migration {
+                statements: m.statements,
+                objects: m.objects,
+            })
+            .collect::<Vec<_>>();
+        broken.push(Migration {
+            statements: &["SELECT * FROM absent_table"],
+            objects: MIGRATIONS[109].objects,
+        });
+        assert!(matches!(
+            HistoryDatabase::open_with(dir.path(), URL, &broken),
+            Err(HistoryError::Storage)
+        ));
+        let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..n])?;
+        assert_eq!(previous.read(&owner, |tx| version(tx))?, n as i64);
+        drop(previous);
+        drop(HistoryDatabase::open(dir.path(), URL)?);
+        assert!(matches!(
+            HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..109]),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        let mut db = AccountHistory::open(dir.path(), &identity)?;
+        db.read(|tx|{
+            assert_eq!(tx.query_row("SELECT count(*) FROM thread_time_cut WHERE window_id=1 AND cut=120 AND upward=1 AND previous=1 AND cursor_id IS NULL",[],|row|row.get::<_,i64>(0))?,1);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn linked_tail_keeps_older_pages_when_the_empty_side_arrives_first() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    setup(&mut db)?;
+    let ids: Vec<_> = (1..=732).map(|i| format!("{i:026}")).collect();
+    let rows: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), 100 + i as i64))
+        .collect();
+    let (&target, history) = rows.split_last().unwrap();
+    let mut cursor = None;
+    for chunk in history.rchunks(60) {
+        let page: Vec<_> = chunk.iter().rev().copied().collect();
+        let next = (chunk[0] != rows[0]).then_some(chunk[0]);
+        apply(&mut db, &signed_thread_page(&page, "up", cursor, next))?;
+        cursor = next;
+    }
+    save_link(&mut db, target.0, target.1)?;
+    let last: Vec<_> = history.iter().rev().take(60).copied().collect();
+    let up = signed_thread_page(&last, "up", Some(target), last.last().copied());
+    let down = signed_thread_page(&[], "down", Some(target), None);
+    pair(&mut db, up, down, Up, Down)?;
+    drop(db);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let (tail, _, end) = around(&mut db, target.0)?;
+    assert_eq!(tail, ids[ids.len() - 120..]);
+    assert!(matches!(end, Edge::End));
+    let (head, start, _) = around(&mut db, rows[0].0)?;
+    assert_eq!(head, ids[..120]);
+    assert!(matches!(start, Edge::End));
+    Ok(())
+}
