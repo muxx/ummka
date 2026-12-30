@@ -706,7 +706,8 @@
   }
   .channels-frame[data-mobile]:not([data-android])
     .channels-bar-brand:has(.channels-bear-menu) {
-    margin-inline-end: 9px;
+    /* The wrapping search toolbar resets margins when Clear is present. */
+    padding-inline-end: 2px;
   }
   .channels-frame[data-android] .channels-panes {
     overflow-x: clip;
