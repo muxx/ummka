@@ -93,7 +93,20 @@ export async function checkSingleThreadHeader() {
       throw Error(
         "The full thread action status must replace the channel link",
       );
+    // Exercise the same compact container rule without a system keyboard.
+    const frame = head.closest<HTMLElement>(".channels-frame");
+    if (!frame) throw Error("Missing thread frame");
+    frame.style.container = "ios-typing / size";
+    frame.style.height = "188px";
+    if (!feedback.clientHeight || feedback.scrollHeight > feedback.clientHeight)
+      throw Error("Thread status disappeared in the short typing layout");
     show();
+    if (
+      head.querySelector<HTMLElement>(".thread-heading-context")?.clientHeight
+    )
+      throw Error("Expected the channel subtitle to collapse while typing");
+    frame.style.removeProperty("container");
+    frame.style.removeProperty("height");
     back.focus();
     if (document.activeElement !== back)
       throw Error("Could not focus Back to threads before resizing");

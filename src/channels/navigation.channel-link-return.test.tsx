@@ -887,13 +887,13 @@ test.each(["D", "G"] as const)(
   },
 );
 
-test.skipIf(targetPlatform !== "ios")(
-  "a short wide window keeps the permalink return in the conversation heading",
-  async () => {
+test.skipIf(targetPlatform !== "ios").each([750, 1180])(
+  "a short %ipx window keeps the focused permalink command and thread return",
+  async (size) => {
     const collapse = simulateBarCollapse();
     const width = vi
       .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockReturnValue(1180);
+      .mockReturnValue(size);
     onTestFinished(() => {
       width.mockRestore();
       vi.unstubAllGlobals();
@@ -903,9 +903,19 @@ test.skipIf(targetPlatform !== "ios")(
     const command = () => screen.getByRole("button", { name: /^Back to link/ });
     collapse(true);
     expect(command().closest(".channels-pane-head")).toBeTruthy();
+    act(() => command().focus());
     collapse(false);
     expect(command().closest(".channels-bar")).toBeTruthy();
+    expect(document.activeElement).toBe(command());
     collapse(true);
+    expect(document.activeElement).toBe(command());
+    if (size === 750) {
+      const local = screen.getByRole("button", { name: "Back to channel" });
+      expect(local.closest(".channels-thread-head")).toBeTruthy();
+      fireEvent.click(local);
+      await waitFor(() => expect(local.isConnected).toBe(false));
+      expect(command().closest(".channels-conversation")).toBeTruthy();
+    }
     fireEvent.click(command());
     await landed();
   },

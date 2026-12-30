@@ -559,6 +559,7 @@ export function ChannelsFrame({
     showingPanel,
     singleThread,
     compact,
+    collapsedBar,
     returnInThread,
     parked,
   });
@@ -604,6 +605,7 @@ export function ChannelsFrame({
       showingPanel,
       singleThread,
       compact,
+      collapsedBar,
       returnInThread,
       parked,
     };
@@ -729,7 +731,10 @@ export function ChannelsFrame({
     const action = focused?.dataset.resultAction;
     const back = focused?.classList.contains("global-back");
     if (
-      ((back && old.compact !== compact) ||
+      ((back &&
+        (old.compact !== compact ||
+          old.collapsedBar !== collapsedBar ||
+          (collapsedBar && old.singleThread !== singleThread))) ||
         (action && old.returnInThread !== returnInThread)) &&
       focused &&
       old.openThread === openThread &&
@@ -780,13 +785,13 @@ export function ChannelsFrame({
     inboxSplit,
     singleThread,
     compact,
+    collapsedBar,
     returnInThread,
     parked,
   ]);
 
   // Keep the focused button mounted when it moves between Back and Close.
-  const leadingThreadBack =
-    (compact || (collapsedBar && singleThread && !parked)) && readingInThread;
+  const leadingThreadBack = compact && readingInThread;
   const threadClose = leadingThreadBack
     ? globalBack
     : thread && (
@@ -1172,6 +1177,12 @@ export function ChannelsFrame({
               aria-labelledby={threadId}
             >
               <header className="channels-pane-head channels-thread-head">
+                {!compact &&
+                  collapsedBar &&
+                  singleThread &&
+                  !parked &&
+                  readingInThread &&
+                  globalBack}
                 {(singleThread || leadingThreadBack) && threadClose}
                 <div className="thread-heading">
                   <div className="thread-heading-title">

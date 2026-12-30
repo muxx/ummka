@@ -762,7 +762,10 @@
   }
   .channels-frame
     .channels-pane-head
-    :is(.conversation-heading-description, .thread-heading-context) {
+    :is(
+      .conversation-heading-description,
+      .thread-heading-context:not([data-status])
+    ) {
     display: none;
   }
   .channels-frame .channels-thread-head .thread-close {
