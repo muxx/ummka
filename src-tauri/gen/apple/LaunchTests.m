@@ -55,7 +55,7 @@
 }
 
 
-- (void)testWebViewMultilineTextAndCommandReturn {
+- (void)testWebViewMultilineText {
     self.continueAfterFailure = NO;
     XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.muxx.ummka.dev.keychain"];
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"keyboard"};
@@ -66,8 +66,6 @@
     XCTAssertTrue([app.keyboards.firstMatch waitForExistenceWithTimeout:15]);
     [app typeText:@"1\n2"];
     XCTAssertTrue([app.textViews[@"Two lines"] waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
-    [app typeKey:@"\r" modifierFlags:XCUIKeyModifierCommand];
-    XCTAssertTrue([app.textViews[@"Command received"] waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
     [app terminate];
     XCTAssertTrue([app waitForState:XCUIApplicationStateNotRunning timeout:10]);
 }

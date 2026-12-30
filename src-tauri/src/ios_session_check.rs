@@ -59,8 +59,8 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
         return;
     };
     if stage == "keyboard" {
-        // Exercise the WebKit event boundary with XCTest. Workspace tests
-        // cover routing the same event to the focused editor and its draft.
+        // Check multiline input in the installed WebView. External keyboard
+        // shortcuts require a device with an attached keyboard.
         view.eval(
             r#"(() => {
                 const field = document.createElement('textarea');
@@ -69,14 +69,6 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 // Inspect line breaks in the DOM, before accessibility formats the value.
                 field.addEventListener('input', () => {
                     field.setAttribute('aria-label', field.value === '1\n2' ? 'Two lines' : 'Keyboard probe');
-                });
-                field.addEventListener('keydown', event => {
-                    if (field.value !== '1\n2') return;
-                    if (event.key !== 'Enter' || !event.metaKey || event.ctrlKey ||
-                        event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229 ||
-                        event.defaultPrevented || event.repeat) return;
-                    event.preventDefault();
-                    field.setAttribute('aria-label', 'Command received');
                 });
                 document.body.append(field);
             })()"#,
