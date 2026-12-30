@@ -6,6 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { targetPlatform } from "../build-platform";
 import { PdfPages } from "./PdfPages.tsx";
 import { PdfSurface } from "./PdfSurface.tsx";
 import { type PdfDocument, pageLayout } from "./pdf-layout.ts";
@@ -454,7 +455,9 @@ test("Retina slides present sharp pixels directly until a zoom step exceeds the 
     renderPageRegion.mockClear();
     ui.rerender(slide(zoom));
     await act(async () => {});
-    expect(canvas?.style.imageRendering).toBe(exact ? "pixelated" : "");
+    expect(canvas?.style.imageRendering).toBe(
+      exact && targetPlatform !== "linux" ? "pixelated" : "",
+    );
     if (exact) {
       expect(canvas?.width).toBe(660 * zoom * ratio);
       expect(canvas?.height).toBe(height * ratio);
@@ -500,7 +503,9 @@ test("moving a stationary PDF between displays re-arms the density query and ret
   move(1.5, 2);
   await act(async () => {});
   expect(canvas?.width).toBe(1980);
-  expect(canvas?.style.imageRendering).toBe("pixelated");
+  expect(canvas?.style.imageRendering).toBe(
+    targetPlatform === "linux" ? "" : "pixelated",
+  );
   ui.unmount();
   expect(queries.get("(resolution: 2dppx)")).toBeDefined();
   const queryCount = queries.size;
@@ -509,18 +514,32 @@ test("moving a stationary PDF between displays re-arms the density query and ret
   expect(fail).not.toHaveBeenCalled();
 });
 
-test.each([false, true])(
-  "125% interface zoom and stationary screen changes with WebKit including page zoom in DPR: %s",
-  async (includesZoom) => {
+test.each([
+  { percent: 125, reportedZoom: 1, density: 1.25 },
+  { percent: 125, reportedZoom: 1.25, density: 1.25 },
+  ...(targetPlatform === "linux"
+    ? [
+        // GTK at 120 font dpi, before and after WebKit included page zoom in DPR.
+        { percent: 80, reportedZoom: 1, density: 1 },
+        { percent: 100, reportedZoom: 1, density: 1 },
+        { percent: 100, reportedZoom: 1.25, density: 1.25 },
+        { percent: 125, reportedZoom: 1.5625, density: 1.5625 },
+      ]
+    : []),
+])(
+  "stationary WebKit monitor change at $percent% interface zoom and $reportedZoom reported zoom",
+  async ({ percent, reportedZoom, density }) => {
     const { doc, fail } = fixture();
     const zoom = await import("../desktop/zoom.ts");
     vi.spyOn(zoom, "currentZoom").mockReturnValue({
-      percent: 125,
+      percent,
       saved: true,
     });
     const queries = new Map<string, EventTarget>();
     let screenScale = 2;
     vi.stubGlobal("matchMedia", (media: string) => {
+      const minimum = media.match(/^\(min-resolution: (\d+)dppx\)$/);
+      if (minimum) return { matches: screenScale >= Number(minimum[1]) };
       const existing = queries.get(media);
       if (existing) return existing;
       const query = Object.assign(new EventTarget(), {
@@ -529,34 +548,34 @@ test.each([false, true])(
       if (query.matches) queries.set(media, query);
       return query;
     });
-    const ratio = () => screenScale * (includesZoom ? 1.25 : 1);
+    const ratio = () => screenScale * reportedZoom;
     vi.stubGlobal("devicePixelRatio", ratio());
     const layout = pageLayout(
       1,
       1,
       new Map([[1, { number: 1, width: 16, height: 9 }]]),
       900,
-      600,
+      400,
       1,
     );
     const ui = render(
       <PdfSurface
         document={doc}
         fail={fail}
-        viewport={{ x: 0, y: 0, width: 900, height: 600 }}
+        viewport={{ x: 0, y: 0, width: 900, height: 400 }}
         layout={layout}
       />,
     );
     await act(async () => {});
     const canvas = ui.container.querySelector("canvas");
     expect(canvas?.style.imageRendering).toBe("");
-    expect(canvas?.width).toBe(1650);
+    expect(canvas?.width).toBe(Math.floor(1320 * density));
     screenScale = 1;
     vi.stubGlobal("devicePixelRatio", ratio());
     await act(async () => {
       queries.get("(resolution: 2dppx)")?.dispatchEvent(new Event("change"));
     });
-    expect(canvas?.width).toBe(825);
+    expect(canvas?.width).toBe(Math.floor(660 * density));
     expect(canvas?.style.imageRendering).toBe("");
     expect(fail).not.toHaveBeenCalled();
   },

@@ -207,6 +207,7 @@ export async function checkVisiblePdfReader(
       const surface = canvas.getBoundingClientRect();
       const ratio = window.devicePixelRatio;
       const exact =
+        import.meta.env.UMMKA_PLATFORM !== "linux" &&
         Number.isInteger(ratio) &&
         surface.width * ratio === canvas.width &&
         surface.height * ratio === canvas.height;

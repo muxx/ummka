@@ -5,6 +5,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
+import { targetPlatform } from "../build-platform";
 import { currentZoom, subscribeZoom } from "../desktop/zoom.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import {
@@ -44,14 +45,25 @@ function display(ratio: number, zoom: number) {
   const query = resolution(ratio);
   if (zoom !== 1 && query && !query.matches)
     return { query: resolution(ratio / zoom), density: ratio };
-  return { query, density: ratio * zoom };
+  // On GTK the system scale can cancel app zoom (125% × 80%). In
+  // that ambiguous case keep at least the reported backing density.
+  const factor = targetPlatform === "linux" ? Math.max(1, zoom) : zoom;
+  return { query, density: ratio * factor };
 }
 
 // A monitor change can leave both the CSS viewport and scroll offset intact.
 // Each query only reports crossing its own density, so replace it on change.
 function watchDensity(notify: () => void) {
   function listen() {
-    const { query } = display(reportedDensity(), currentZoom().percent / 100);
+    let { query } = display(reportedDensity(), currentZoom().percent / 100);
+    // GTK adds its own font-DPI zoom. If neither DPR nor DPR / app zoom
+    // matches, use GDK's integer monitor scale for the change listener.
+    if (targetPlatform === "linux" && query?.matches === false) {
+      let scale = 1;
+      while (window.matchMedia(`(min-resolution: ${scale + 1}dppx)`).matches)
+        scale++;
+      query = resolution(scale);
+    }
     if (query?.addEventListener) {
       query.addEventListener("change", changed);
       return () => query.removeEventListener("change", changed);
@@ -164,8 +176,13 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
     element.style.left = `${offset}px`;
     // WebKit can filter an already sharp 2× raster through a half-size
     // image. Skip interpolation only for a one-to-one device pixel mapping.
+    // Older WebKitGTK exposes neither its font-DPI zoom nor the final mapping.
     element.style.imageRendering =
-      Number.isInteger(scale) && scale === frame.density ? "pixelated" : "";
+      targetPlatform !== "linux" &&
+      Number.isInteger(scale) &&
+      scale === frame.density
+        ? "pixelated"
+        : "";
     const context = contextOf(element);
     if (shown && sameGeometry(shown, frame)) {
       shiftPixels(
