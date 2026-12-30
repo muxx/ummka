@@ -611,6 +611,8 @@ test.each([
   { cross: false, status: 0, saved: "verified edit" },
   { cross: false, status: 0, saved: "verified edit after typing" },
   { cross: true, status: 0, saved: "projection during recovery" },
+  { cross: true, status: 0, saved: "withheld projection during recovery" },
+  { cross: true, status: 0, saved: "superseded probe during recovery" },
   { cross: true, status: 0, saved: "withheld local reply" },
   { cross: true, status: 0, saved: "deleted local root" },
   { cross: false, status: 0, saved: "deleted local root" },
@@ -786,7 +788,7 @@ test.each([
       if (returnAttempted && id === continued.id) {
         if (saved === "deleted during recovery")
           throw new ResponseError(new Response(null, { status: 404 }));
-        if (saved === "superseded during recovery")
+        if (saved?.startsWith("superseded"))
           throw new PostObservationSuperseded();
       }
       if (returnAttempted && status && id === continued.id)
@@ -964,14 +966,19 @@ test.each([
       saved === "offline miss" ||
       saved === "expired";
     const edit = saved?.startsWith("verified edit");
-    const deletedRoot = saved === "projection during recovery";
-    if (deletedRoot) {
+    const projectionRefused = saved?.endsWith("projection during recovery");
+    const superseded = saved?.startsWith("superseded");
+    const localProbe = saved === "superseded probe during recovery";
+    if (projectionRefused) {
       const readPage = account.readThreadPage.getMockImplementation();
       if (!readPage) throw Error("Missing page fixture");
       account.readThreadPage.mockImplementation(async (...args) => {
         account.readThreadWindow.mockResolvedValue({
           kind: "unavailable",
-          reason: "deleted",
+          reason:
+            saved === "withheld projection during recovery"
+              ? "reply"
+              : "deleted",
         });
         return readPage(...args);
       });
@@ -1000,11 +1007,11 @@ test.each([
                 props.takeThreadSeed &&
                 (() => {
                   account.readThreadWindow.mockResolvedValueOnce(
-                    refused
+                    refused || localProbe
                       ? {
                           kind: "unavailable",
                           reason:
-                            saved === "withheld local reply"
+                            localProbe || saved === "withheld local reply"
                               ? "reply"
                               : "deleted",
                         }
@@ -1046,9 +1053,9 @@ test.each([
           await act(async () => held.resolve());
         }
         await screen.findByText(
-          refused || deletedRoot || saved === "deleted during recovery"
+          refused || projectionRefused || saved === "deleted during recovery"
             ? "Message unavailable"
-            : unreachable || saved === "superseded during recovery"
+            : unreachable || superseded
               ? "Couldn’t go back"
               : "Couldn’t go back: you’re offline",
         );
@@ -1059,7 +1066,11 @@ test.each([
         expect((await account.readJoinedTeams())?.selectedTeam).toBe(
           cross ? summer : winter,
         );
-        if (refused || deletedRoot || saved === "deleted during recovery") {
+        if (
+          refused ||
+          projectionRefused ||
+          saved === "deleted during recovery"
+        ) {
           expect(observedReadingHistory().getSnapshot()).toBeUndefined();
           if (refused) {
             expect(account.readPostDestination).toHaveBeenCalledTimes(checks);
@@ -1070,7 +1081,7 @@ test.each([
         expect(observedReadingHistory().getSnapshot()?.postId).toBe(
           continued.id,
         );
-        if (saved === "superseded during recovery") return;
+        if (superseded) return;
         if (disconnect) {
           changeNetwork(true);
           return;

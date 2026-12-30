@@ -27,6 +27,7 @@ import {
   type LocalPost,
   localThreadWindowLimit,
 } from "../mattermost/local-history.ts";
+import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import type {
   AccountThreadReads,
   ThreadReadVisit,
@@ -118,6 +119,7 @@ import {
   type RemovedThreadRoot,
   type ReplyPageObserver,
   type StoredThreadSeed,
+  type ThreadHandoffFailure,
   threadJumpPost,
 } from "./thread-reply-window.ts";
 import {
@@ -275,7 +277,7 @@ type ReadingWindow = {
   park: (window: ThreadVisitPlace) => void;
   register: (id: string, capture: () => void) => () => void;
 };
-type LocalReadResult = "ready" | "missing" | "refused";
+type LocalReadResult = "ready" | ThreadHandoffFailure;
 type Props = {
   localOpening?: ThreadOpeningResult;
   connection: WorkspaceConnection;
@@ -551,7 +553,9 @@ export function ThreadPane(props: Props) {
     function failed(error: unknown, at: number) {
       if (!accept(at)) return;
       unwatch();
-      if (initial.takeThreadSeed && canRetryHistoryProbe(error))
+      if (initial.takeThreadSeed && error instanceof PostObservationSuperseded)
+        publishLocalRead("superseded");
+      else if (initial.takeThreadSeed && canRetryHistoryProbe(error))
         publishLocalRead("missing");
       else {
         if (

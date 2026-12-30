@@ -30,7 +30,10 @@ import {
   watchChannelReturn,
 } from "../channels/saved-link-return.ts";
 import type { OpenThreadSession } from "../channels/ThreadPane.tsx";
-import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
+import {
+  openThreadReplyWindow,
+  type ThreadHandoffFailure,
+} from "../channels/thread-reply-window.ts";
 import type { TimelineRequest } from "../channels/timeline-reader.ts";
 import type { TimelinePlace } from "../channels/timeline-viewport.ts";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
@@ -131,7 +134,7 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
-    recover?: (reason?: "missing" | "refused") => void;
+    recover?: (reason?: ThreadHandoffFailure) => void;
     savedWindow?: Pick<
       ReturnType<typeof watchChannelReturn>,
       "takeThread" | "close"
@@ -1331,17 +1334,22 @@ export function useMessageNavigation(
         }
         signal.throwIfAborted();
         const { unavailable: reason, up, down } = reader.getSnapshot();
-        if (
-          reason === "forbidden" ||
-          reason === "limited" ||
-          (origin.inbox && reason === "deleted")
-        )
-          return unavailable();
         if (reason === "unauthorized" || reason === "session") {
           sessionIssue(reason);
           return;
         }
-        if (up.status === "error" || down.status === "error") {
+        if (
+          reason === "forbidden" ||
+          reason === "limited" ||
+          (origin.inbox &&
+            (reason === "deleted" || reader.isPostRestricted(post)))
+        )
+          return unavailable();
+        if (
+          up.status === "error" ||
+          down.status === "error" ||
+          (origin.inbox && !reader.hasPost(post.id))
+        ) {
           fail("failed");
           return;
         }
@@ -1426,9 +1434,9 @@ export function useMessageNavigation(
             const rearm = cached?.seed && publishedReading.prepareRetry(origin);
             const recover =
               rearm &&
-              ((reason: "missing" | "refused" = "missing") => {
+              ((reason: ThreadHandoffFailure = "missing") => {
                 if (counter.current !== requestId) return;
-                if (reason === "missing") {
+                if (reason !== "refused") {
                   rearm();
                   if (publishedReading.getSnapshot() !== origin) return;
                 }
@@ -1445,9 +1453,11 @@ export function useMessageNavigation(
                         );
                       }
                     : undefined;
-                if (reason === "refused") {
-                  if (restore) restore("unavailable");
-                  else setReadingNotice("unavailable");
+                if (reason !== "missing") {
+                  const notice =
+                    reason === "refused" ? "unavailable" : "failed";
+                  if (restore) restore(notice);
+                  else setReadingNotice(notice);
                 } else retrySigned(origin, collapsedThreads, scope, restore);
               });
             setPosition({

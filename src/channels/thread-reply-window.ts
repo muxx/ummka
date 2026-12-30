@@ -190,6 +190,7 @@ type RetainedEdge = {
   status: "ready" | "end" | "restricted";
   cursor?: Cursor;
 };
+export type ThreadHandoffFailure = "missing" | "refused" | "superseded";
 export type StoredThreadSeed = {
   opensAtEnd?: boolean;
   root: LocalPost;
@@ -2464,6 +2465,7 @@ export function openThreadReplyWindow(
     hasPost: (id: string) =>
       !state.unavailable &&
       (state.root?.id === id || state.replies.some((row) => row.id === id)),
+    isPostRestricted: restricted,
     isReplyVerified: (id: string) => verified.has(id),
     readReceiptWindow(throughId?: string) {
       const end = throughId
