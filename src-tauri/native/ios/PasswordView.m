@@ -209,6 +209,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
     self.lead.textColor = UIColor.secondaryLabelColor;
     [self.card setCustomSpacing:16 afterView:self.lead];
     self.code = [self field:self.russian ? @"Код из приложения" : @"Authenticator code" type:UITextContentTypeOneTimeCode];
+    self.code.accessibilityIdentifier = @"verification-code";
     self.code.keyboardType = UIKeyboardTypeASCIICapableNumberPad;
     self.code.returnKeyType = UIReturnKeyGo;
     self.row = [[UIStackView alloc] initWithArrangedSubviews:@[self.code]];
@@ -279,7 +280,13 @@ bool UmmkaPasswordKeyboardCheck(void) {
     CGFloat top = headerTop(safe, keyboard);
     self.back.frame = CGRectMake(left + 4, top, 44, 44);
     CGRect viewport = CGRectMake(left, top + 48, width, MAX(1, CGRectGetHeight(self.view.bounds) - top - 48));
-    self.scroll.frame = visibleBand(viewport, keyboard);
+    CGRect band = visibleBand(viewport, keyboard);
+#if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
+    if (self.confirming && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-switch"]) {
+        band.size.height = MIN(band.size.height, 240);
+    }
+#endif
+    self.scroll.frame = band;
     CGFloat height = CGRectGetHeight(self.scroll.bounds);
     BOOL sheet = width < 520;
     BOOL beside = width >= 800 && width > safe.size.height;
@@ -289,10 +296,17 @@ bool UmmkaPasswordKeyboardCheck(void) {
     self.card.layoutMargins = UIEdgeInsetsMake(18, inset, sheet ? 30 + self.view.safeAreaInsets.bottom : 26, inset);
     self.card.layer.maskedCorners = sheet ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner :
         kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
-    if (self.confirming && height < 240) {
+    CGFloat content = w - 2 * inset;
+    CGFloat codeHeight = MAX(46, self.code.intrinsicContentSize.height);
+    CGFloat submitHeight = MAX(48, [self.submit sizeThatFits:CGSizeMake(content, CGFLOAT_MAX)].height);
+    CGFloat explanation = [self.hint sizeThatFits:CGSizeMake(content, CGFLOAT_MAX)].height;
+    if (!self.codeError.hidden) explanation += self.card.spacing +
+        [self.codeError sizeThatFits:CGSizeMake(content, CGFLOAT_MAX)].height;
+    CGFloat span = codeHeight + self.card.spacing + explanation + 16 + submitHeight;
+    if (self.confirming && span + 12 >= height) {
         CGFloat digits = [@"888888" sizeWithAttributes:@{NSFontAttributeName: self.code.font}].width + 26;
         CGFloat button = [self.submit sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width;
-        self.row.axis = ceil(digits + self.row.spacing + button) <= w - 2 * inset
+        self.row.axis = ceil(digits + self.row.spacing + button) <= content
             ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
         if (self.submit.superview != self.row) [self.row addArrangedSubview:self.submit];
     } else if (self.submit.superview != self.card) {
@@ -491,11 +505,14 @@ bool UmmkaOpenPassword(UIView *view, NSString *attempt, NSString *server, NSStri
 void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rejected) {
     UmmkaPasswordView *page = active;
     if (![page.attempt isEqual:attempt]) return;
+    BOOL opened = !page.confirming && code;
     BOOL returned = page.confirming && !code && message.length;
     if (page.confirming != code) {
 #if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
         if (code && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-login"]) {
             page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityMedium;
+        } else if (code && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-switch"]) {
+            page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;
         }
 #endif
         page.confirming = code;
@@ -506,6 +523,9 @@ void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rej
             page.russian ? @"Сервер просит код из приложения-аутентификатора для %@." : @"Enter the authenticator code for %@.",
             [page.login.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]] : @"";
     }
+    if (opened) page.code.accessibilityLabel = [NSString stringWithFormat:@"%@. %@",
+        page.russian ? @"Код из приложения" : @"Authenticator code", page.lead.text];
+    if (!code) page.code.accessibilityLabel = nil;
     if (code && rejected) page.code.text = @"";
     page.busy = NO;
     UILabel *problem = code ? page.codeError : returned ? page.refusal : page.error;
@@ -516,6 +536,7 @@ void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rej
     UITextField *field = code ? page.code : page.password;
     [field becomeFirstResponder];
     if (!code && rejected) [field selectAll:nil];
+    if (opened) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, page.code);
     if (message.length) UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
 }
 

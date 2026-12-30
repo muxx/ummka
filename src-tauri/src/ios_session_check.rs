@@ -47,13 +47,16 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
     let Ok(stage) = std::env::var(STAGE) else {
         return;
     };
-    if !matches!(stage.as_str(), "browser" | "password" | "password-login") {
+    if !matches!(
+        stage.as_str(),
+        "browser" | "password" | "password-login" | "password-switch"
+    ) {
         return;
     }
     let window = view.get_webview_window("main").unwrap();
     tauri::async_runtime::spawn(async move {
         let passed = if stage != "browser" {
-            crate::password_page::check_ios(window, stage == "password-login")
+            crate::password_page::check_ios(window, &stage)
                 .await
                 .is_ok()
         } else {

@@ -298,13 +298,21 @@ pub(super) async fn run<R: Runtime>(
 #[cfg(all(target_env = "sim", feature = "ios-session-check"))]
 pub(crate) async fn check<R: Runtime>(
     window: WebviewWindow<R>,
-    save: bool,
+    stage: &str,
 ) -> Result<(), OpenError> {
     use crate::{authentication::NativeAuthentication, sessions::AccountSessions};
     assert!(unsafe { UmmkaPasswordKeyboardCheck() });
+    let server = "https://chat.example.org/mattermost";
+    use crate::registry_ipc::{connect_installation, forget_installation};
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    if stage == "password-switch" {
+        connect_installation(app.clone(), server.into())
+            .await
+            .unwrap();
+    }
     let (id, dismissed) = PAGES.reserve().map_err(|_| OpenError::Busy)?;
     let owner = Reservation(id);
-    let server = "https://chat.example.org/mattermost";
     let sessions = AccountSessions::for_application("io.github.muxx.ummka.test.password".into());
     let mut client = NativeAuthentication::new(server).unwrap();
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -393,10 +401,39 @@ pub(crate) async fn check<R: Runtime>(
         password_identifiers: vec![LoginIdentifier::Email, LoginIdentifier::Username],
         language: Language::Ru,
     };
-    use tauri::Manager;
-    let app = window.app_handle().clone();
+    if stage == "password-switch" {
+        let signal =
+            crate::ios_session_check::BrowserSignal::new(c"app.ummka.check.switch").unwrap();
+        let other = "https://other.example.test";
+        let change = async {
+            signal.wait().await.unwrap();
+            assert_eq!(form.stage(), PasswordStage::SecondFactor);
+            connect_installation(app.clone(), other.into())
+                .await
+                .unwrap();
+        };
+        let (result, ()) =
+            tokio::join!(run(window, owner, options, form.clone(), dismissed), change);
+        assert!(matches!(result?.outcome, Outcome::Back));
+        assert_eq!(form.stage(), PasswordStage::Cancelled);
+        let mut next = NativeAuthentication::new(other).unwrap();
+        next.fixture = Some(Arc::new(|_| panic!("unexpected inherited submission")));
+        let fresh = PasswordForm::new(next, sessions.clone());
+        assert_eq!(fresh.stage(), PasswordStage::Password);
+        for attempt in [form.as_ref(), &fresh] {
+            assert_eq!(
+                attempt.submit_code("246810").await,
+                Err(PasswordFormError::Unavailable)
+            );
+        }
+        for base in [other, server] {
+            assert!(sessions.current_account_id(base).await.unwrap().is_none());
+            forget_installation(app.clone(), base.into()).await.unwrap();
+        }
+        return Ok(());
+    }
     let result = run(window, owner, options, form, dismissed).await?;
-    if save {
+    if stage == "password-login" {
         assert!(
             matches!(result.outcome, Outcome::SignedIn { user_id } if user_id == "b".repeat(26))
         );

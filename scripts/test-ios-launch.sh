@@ -51,6 +51,7 @@ if [[ $# == 2 ]]; then
         if [[ $scenario != password-error ]]; then
             echo passed > "$device/tmp/session-password"
             echo passed > "$device/tmp/session-password-login"
+            echo passed > "$device/tmp/session-password-switch"
         fi
         if [[ $scenario == failed && "$*" == *iPad* ]]; then return 65; fi
     }
