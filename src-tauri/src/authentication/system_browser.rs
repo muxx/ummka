@@ -240,7 +240,7 @@ pub(crate) async fn check_saved_return(sessions: &AccountSessions) {
             "https://ios.example.test/chat/api/v4/users/me"
         );
         assert!(request.headers()[reqwest::header::AUTHORIZATION] == "Bearer fixture-one");
-        tauri::http::Response::new(format!(r#"{{"id":"{}"}}"#, "u".repeat(26))).into()
+        Ok(tauri::http::Response::new(format!(r#"{{"id":"{}"}}"#, "u".repeat(26))).into())
     }));
     let attempt = BrowserSignIn::new(client, BrowserProvider::GitLab);
     let (send, receive) = oneshot::channel();

@@ -330,69 +330,72 @@ pub(crate) async fn check<R: Runtime>(
             } else {
                 ""
             };
-            return response.status(401)
+            return Ok(response.status(401)
                 .body(format!(r#"{{"id":"api.user.check_user_login_attempts.too_many{suffix}.app_error","status_code":401}}"#))
-                .unwrap().into();
+                .unwrap().into());
         }
         if body["password"] == "alternate" {
-            return response
+            return Ok(response
                 .status(401)
                 .body(r#"{"id":"api.user.login.invalid_credentials_sso","status_code":401}"#)
                 .unwrap()
-                .into();
+                .into());
         }
         if body["password"] == "disabled-user" {
-            return response
+            return Ok(response
                 .status(401)
                 .body(r#"{"id":"api.user.login.inactive.app_error","status_code":401}"#)
                 .unwrap()
-                .into();
+                .into());
         }
         if body["password"] == "fixture" {
-            return response.status(401)
+            return Ok(response.status(401)
                 .body(r#"{"id":"api.user.login.invalid_credentials_email_username","status_code":401}"#)
-                .unwrap().into();
+                .unwrap().into());
         }
         assert!(body["password"] == " valid ");
         match body["token"].as_str() {
             None => {
-                return response
+                return Ok(response
                     .status(400)
                     .body(r#"{"id":"mfa.validate_token.authenticate.app_error","status_code":400}"#)
                     .unwrap()
-                    .into();
+                    .into());
             }
-            Some("456789" | "246810") if busy.swap(false, Ordering::Relaxed) => {
-                return response.status(503).body("{}").unwrap().into();
+            Some("246810") if busy.swap(false, Ordering::Relaxed) => {
+                return Err(crate::native_http::TransportError::Network);
+            }
+            Some("456789") if busy.swap(false, Ordering::Relaxed) => {
+                return Ok(response.status(503).body("{}").unwrap().into());
             }
             Some("123456" | "456789") => {
-                return response
+                return Ok(response
                     .status(401)
                     .body(
                         r#"{"id":"api.user.check_user_mfa.bad_code.app_error","status_code":401}"#,
                     )
                     .unwrap()
-                    .into();
+                    .into());
             }
             Some("987654") => {
-                return response.status(401)
+                return Ok(response.status(401)
                     .body(r#"{"id":"api.user.login.invalid_credentials_email_username","status_code":401}"#)
-                    .unwrap().into();
+                    .unwrap().into());
             }
             Some("246810") => (),
             _ => panic!("unexpected code in simulator fixture"),
         }
-        response
+        Ok(response
             .header("Token", "fixture-password-token")
             .body(format!(r#"{{"id":"{}"}}"#, "b".repeat(26)))
             .unwrap()
-            .into()
+            .into())
     }));
     let form = Arc::new(PasswordForm::new(
         client.for_password_page(id),
         sessions.clone(),
     ));
-    let options = Presentation {
+    let options = |server: &str| Presentation {
         server_url: server.into(),
         site_name: "Северное сияние".into(),
         login_label: "Почта или имя пользователя".into(),
@@ -412,27 +415,32 @@ pub(crate) async fn check<R: Runtime>(
                 .await
                 .unwrap();
         };
-        let (result, ()) =
-            tokio::join!(run(window, owner, options, form.clone(), dismissed), change);
+        let (result, ()) = tokio::join!(
+            run(window, owner, options(server), form.clone(), dismissed),
+            change
+        );
         assert!(matches!(result?.outcome, Outcome::Back));
         assert_eq!(form.stage(), PasswordStage::Cancelled);
-        let mut next = NativeAuthentication::new(other).unwrap();
-        next.fixture = Some(Arc::new(|_| panic!("unexpected inherited submission")));
-        let fresh = PasswordForm::new(next, sessions.clone());
-        assert_eq!(fresh.stage(), PasswordStage::Password);
-        for attempt in [form.as_ref(), &fresh] {
-            assert_eq!(
-                attempt.submit_code("246810").await,
-                Err(PasswordFormError::Unavailable)
-            );
-        }
+        assert_eq!(
+            form.submit_code("246810").await,
+            Err(PasswordFormError::Unavailable)
+        );
+        // Enter through the command that checks the selected installation and
+        // creates its own client. The simulator rejects any inherited request.
+        let result = super::present_password_sign_in(
+            app.get_webview_window("main").unwrap().as_ref().clone(),
+            options(other),
+            tauri::ipc::Channel::new(|_| Ok(())),
+        )
+        .await?;
+        assert!(matches!(result.outcome, Outcome::Back));
         for base in [other, server] {
             assert!(sessions.current_account_id(base).await.unwrap().is_none());
             forget_installation(app.clone(), base.into()).await.unwrap();
         }
         return Ok(());
     }
-    let result = run(window, owner, options, form, dismissed).await?;
+    let result = run(window, owner, options(server), form, dismissed).await?;
     if stage == "password-login" {
         assert!(
             matches!(result.outcome, Outcome::SignedIn { user_id } if user_id == "b".repeat(26))
@@ -478,15 +486,15 @@ async fn check_superseded<R: Runtime>(
         let response = tauri::http::Response::builder();
         if request.url().path() == "/mattermost/api/v4/users/logout" {
             assert!(request.headers()["authorization"] == "Bearer late-grant");
-            return response.body(r#"{"status":"OK"}"#).unwrap().into();
+            return Ok(response.body(r#"{"status":"OK"}"#).unwrap().into());
         }
         assert_eq!(request.url().path(), "/mattermost/api/v4/users/login");
         tauri::async_runtime::block_on(connect_installation(change.clone(), other.into())).unwrap();
-        response
+        Ok(response
             .header("Token", "late-grant")
             .body(format!(r#"{{"id":"{}"}}"#, "b".repeat(26)))
             .unwrap()
-            .into()
+            .into())
     }));
     let form = PasswordForm::new(client, sessions.clone());
     assert!(matches!(

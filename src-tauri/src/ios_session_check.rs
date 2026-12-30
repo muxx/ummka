@@ -2,6 +2,12 @@
 use tauri::{Manager, Runtime, Webview};
 const STAGE: &str = "UMMKA_IOS_SESSION_CHECK";
 
+pub(crate) type AuthFixture = std::sync::Arc<
+    dyn Fn(reqwest::Request) -> Result<reqwest::Response, crate::native_http::TransportError>
+        + Send
+        + Sync,
+>;
+
 // Only the two public installation requests from the methods-screen test.
 pub(crate) fn profile(
     request: &reqwest::Request,

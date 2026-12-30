@@ -160,6 +160,7 @@
     [submit tap];
     XCUIElement *code = app.textFields[@"verification-code"];
     XCUIElement *confirm = app.buttons[@"Подтвердить"];
+    XCUIElement *retry = app.buttons[@"Повторить"];
     XCTAssertTrue([code waitForExistenceWithTimeout:10]);
     XCTAssertTrue([code.label containsString:@"boris"]);
     XCTAssertFalse(secret.exists);
@@ -177,15 +178,15 @@
     XCTAssertTrue([app.staticTexts[@"Код состоит из 6 цифр."] waitForExistenceWithTimeout:5]);
     [code typeText:@"6"];
     XCTAssertTrue(confirm.enabled);
-    [confirm tap];
+    [app typeText:@"\n"];
     XCTAssertTrue([app.staticTexts[@"Неверный код. Введите новый из приложения."] waitForExistenceWithTimeout:10]);
     XCTAssertFalse(confirm.enabled);
     [code typeText:@"456789"];
     [confirm tap];
     XCTAssertTrue([app.staticTexts[@"Сервер занят. Попробуйте ещё раз."] waitForExistenceWithTimeout:10]);
     XCTAssertEqualObjects(code.value, @"456789");
-    XCTAssertTrue(confirm.enabled);
-    [confirm tap];
+    XCTAssertTrue(retry.enabled);
+    [retry tap];
     XCTAssertTrue([app.staticTexts[@"Неверный код. Введите новый из приложения."] waitForExistenceWithTimeout:10]);
     XCTAssertFalse(confirm.enabled);
     [code typeText:@"987654"];
@@ -224,13 +225,20 @@
     XCTAssertEqualObjects(code.value, @"456789");
     XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
     CGFloat top = CGRectGetMinY(app.buttons[@"Назад"].frame) + 48;
-    for (XCUIElement *item in @[code, confirm]) {
+    for (XCUIElement *item in @[code, retry]) {
         XCTAssertGreaterThanOrEqual(CGRectGetMinY(item.frame), top - 1);
         XCTAssertLessThanOrEqual(CGRectGetMaxY(item.frame), top + 241);
     }
     [self expectPasswordResult];
     XCTAssertEqual(notify_post("app.ummka.check.switch"), NOTIFY_STATUS_OK);
     XCTAssertTrue([code waitForNonExistenceWithTimeout:10]);
+    XCTAssertTrue([app.staticTexts[@"https://other.example.test"] waitForExistenceWithTimeout:10]);
+    XCTAssertTrue(login.exists && secret.exists);
+    XCTAssertFalse([login.value length]);
+    XCTAssertFalse([secret.value length]);
+    XCTAssertFalse(submit.enabled);
+    [app.buttons[@"Назад"] tap];
+    XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
     [app terminate];
 
@@ -267,19 +275,24 @@
         XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeLeft;
         XCTAssertGreaterThan(CGRectGetWidth(app.frame), CGRectGetHeight(app.frame));
     }
-    [app typeKey:@"v" modifierFlags:XCUIKeyModifierCommand];
+    [code pressForDuration:1.0];
+    XCUIElement *paste = [[app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:
+        [NSPredicate predicateWithFormat:@"label IN %@", @[@"Paste", @"Вставить"]]].firstMatch;
+    XCTAssertTrue([paste waitForExistenceWithTimeout:5]);
+    [paste tap];
     for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt) {
-            XCTAssertTrue([app.staticTexts[@"Сервер занят. Попробуйте ещё раз."] waitForExistenceWithTimeout:10]);
+            XCTAssertTrue([app.staticTexts[@"Проверьте связь и повторите вход."] waitForExistenceWithTimeout:10]);
         }
+        XCUIElement *action = attempt ? retry : confirm;
         XCTAssertEqualObjects(code.value, @"246810");
-        XCTAssertTrue(confirm.enabled);
+        XCTAssertTrue(action.enabled);
         XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
-        for (XCUIElement *item in @[code, confirm]) {
+        for (XCUIElement *item in @[code, action]) {
             XCTAssertGreaterThanOrEqual(CGRectGetMinY(item.frame), CGRectGetMaxY(app.buttons[@"Назад"].frame));
             XCTAssertLessThanOrEqual(CGRectGetMaxY(item.frame), CGRectGetMinY(keyboard.frame));
         }
-        [confirm tap];
+        [action tap];
     }
     XCTAssertTrue([code waitForNonExistenceWithTimeout:20]);
     [self waitForExpectationsWithTimeout:20 handler:nil];

@@ -417,6 +417,11 @@ bool UmmkaPasswordKeyboardCheck(void) {
         NSString *digits = [[self.code.text stringByReplacingOccurrencesOfString:@" " withString:@""]
             stringByReplacingOccurrencesOfString:@"-" withString:@""];
         if (![digits isEqual:self.code.text]) self.code.text = digits;
+#if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
+        // Capture the empty field at XXXL first, then stress the pasted code at AX M.
+        if (digits.length && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-login"])
+            self.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityMedium;
+#endif
         NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet;
         self.submit.enabled = !self.busy && digits.length == 6 && [digits rangeOfCharacterFromSet:invalid].location == NSNotFound;
         title = self.busy ? (self.russian ? @"Проверяем…" : @"Checking…") : (self.russian ? @"Подтвердить" : @"Confirm");
@@ -509,9 +514,7 @@ void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rej
     BOOL returned = page.confirming && !code && message.length;
     if (page.confirming != code) {
 #if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
-        if (code && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-login"]) {
-            page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityMedium;
-        } else if (code && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-switch"]) {
+        if (code && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-switch"]) {
             page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;
         }
 #endif
@@ -528,6 +531,8 @@ void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rej
     if (!code) page.code.accessibilityLabel = nil;
     if (code && rejected) page.code.text = @"";
     page.busy = NO;
+    BOOL retry = code && message.length && page.submit.enabled;
+    if (retry) [page.submit setTitle:page.russian ? @"Повторить" : @"Retry" forState:UIControlStateNormal];
     UILabel *problem = code ? page.codeError : returned ? page.refusal : page.error;
     problem.text = message;
     problem.hidden = !message.length;
@@ -537,6 +542,7 @@ void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rej
     [field becomeFirstResponder];
     if (!code && rejected) [field selectAll:nil];
     if (opened) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, page.code);
+    if (retry) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, page.submit);
     if (message.length) UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
 }
 
