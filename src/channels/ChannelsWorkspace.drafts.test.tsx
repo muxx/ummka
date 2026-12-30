@@ -16,6 +16,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, onTestFinished, test, vi } from "vitest";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
@@ -1729,5 +1730,56 @@ test.skipIf(!buildPlatform.targetPlatform)(
     const notice = screen.getByText("Offline. Showing the last saved drafts.");
     expect(notice.closest("header")).toBeTruthy();
     expect(notice.getAttribute("role")).toBe("status");
+  },
+);
+
+test.runIf(buildPlatform.targetPlatform === "ios")(
+  "compact iPad keeps Channels beside Back to drafts without closing the editor",
+  async () => {
+    vi.stubGlobal("__UMMKA_IPAD__", true);
+    const width = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(375);
+    onTestFinished(() => {
+      width.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    const local = { message: channelDraft.message, revision: "saved" };
+    const account = mount(true, true, {
+      workingDrafts: {
+        readWorkingDrafts: async () => draftList([channelDraft]),
+        readWorkingDraft: async () => ({
+          kind: "address",
+          server: { kind: "available" },
+          files: [],
+          draft: {
+            origin: "local",
+            local,
+            serverDraft: null,
+            serverVersion: null,
+            serverAdoption: null,
+            serverComparison: "missing",
+          },
+        }),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    account.readDraft.mockResolvedValue(local);
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const row = { name: /Channel draft/ };
+    fireEvent.click(await screen.findByRole("button", row));
+    const back = { name: "Back to drafts" };
+    await screen.findByRole("button", back);
+    const editor = await screen.findByDisplayValue(channelDraft.message);
+    const opener = screen.getByRole("button", { name: "Channels" });
+    const keyboard = userEvent.setup();
+    fireEvent.click(opener);
+    const close = await screen.findByRole("button", { name: "Close channels" });
+    expect(document.activeElement).toBe(close);
+    await keyboard.keyboard("{Enter}");
+    expect(document.activeElement).toBe(opener);
+    expect(screen.getByDisplayValue(channelDraft.message)).toBe(editor);
+    fireEvent.click(screen.getByRole("button", back));
+    await screen.findByRole("button", row);
   },
 );

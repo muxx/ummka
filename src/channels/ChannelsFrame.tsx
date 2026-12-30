@@ -768,9 +768,10 @@ export function ChannelsFrame({
   const spelling = useDeviceSpelling();
   const pad = isIPad();
   const phone = isMobile && !pad;
+  // The iPad header has a dedicated list button even in a draft.
+  const listBack = pad ? undefined : conversationBack;
   // Keep the opener mounted under the drawer so dismissal restores focus.
-  const replaceList =
-    globalBack && ((phone && !drawerOpen) || conversationBack);
+  const replaceList = globalBack && ((phone && !drawerOpen) || listBack);
   return (
     <div
       ref={root}
@@ -1028,14 +1029,14 @@ export function ChannelsFrame({
                   <button
                     type="button"
                     className="channels-mobile-back channels-icon-action"
-                    aria-label={conversationBack?.label ?? labels.navigation}
+                    aria-label={listBack?.label ?? labels.navigation}
                     onClick={(event) =>
-                      conversationBack
-                        ? conversationBack.run()
+                      listBack
+                        ? listBack.run()
                         : onNavigation(event.currentTarget)
                     }
                   >
-                    {conversationBack ? (
+                    {listBack ? (
                       <Chevron direction="back" />
                     ) : (
                       <ChannelListIcon />
