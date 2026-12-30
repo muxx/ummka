@@ -254,10 +254,11 @@ impl NativeAuthentication {
                 .await
                 .unwrap()?
         } else {
-            assert!(
-                std::env::var("UMMKA_IOS_SESSION_CHECK").as_deref() != Ok("password-switch"),
-                "unexpected submission after switching servers"
-            );
+            if std::env::var("UMMKA_IOS_SESSION_CHECK").as_deref() == Ok("password-switch") {
+                crate::ios_session_check::UNEXPECTED_AUTH
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                return Err(TransportError::Network.into());
+            }
             self.http.send(request).await?
         };
         #[cfg(not(all(target_os = "ios", target_env = "sim", feature = "ios-session-check")))]

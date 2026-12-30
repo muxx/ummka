@@ -2,6 +2,11 @@
 use tauri::{Manager, Runtime, Webview};
 const STAGE: &str = "UMMKA_IOS_SESSION_CHECK";
 
+// The switch test runs in its own process. PasswordForm can turn a failed
+// request into a recoverable error, so remember attempts until the final check.
+pub(crate) static UNEXPECTED_AUTH: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) type AuthFixture = std::sync::Arc<
     dyn Fn(reqwest::Request) -> Result<reqwest::Response, crate::native_http::TransportError>
         + Send

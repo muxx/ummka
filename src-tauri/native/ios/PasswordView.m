@@ -40,6 +40,12 @@ static CGFloat headerTop(CGRect safe, CGRect keyboard) {
     return CGRectGetMinY(safe);
 }
 
+static NSString *stripCodeSeparators(NSString *text) {
+    NSMutableCharacterSet *separators = [NSCharacterSet.whitespaceCharacterSet mutableCopy];
+    [separators addCharactersInString:@"-"];
+    return [[text componentsSeparatedByCharactersInSet:separators] componentsJoinedByString:@""];
+}
+
 #if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
 bool UmmkaPasswordKeyboardCheck(void) {
     CGRect form = CGRectMake(0, 80, 820, 1080);
@@ -48,7 +54,8 @@ bool UmmkaPasswordKeyboardCheck(void) {
     CGRect low = CGRectOffset(middle, 0, 350);
     CGRect corner = CGRectMake(0, 60, 320, 260);
     CGRect back = CGRectMake(4, headerTop(form, corner), 44, 44);
-    return !CGRectIntersectsRect(back, corner) && CGRectContainsRect(form, back)
+    return [stripCodeSeparators(@"1 2\u00a03\u202f4-56") isEqualToString:@"123456"]
+        && !CGRectIntersectsRect(back, corner) && CGRectContainsRect(form, back)
         && headerTop(form, middle) == CGRectGetMinY(form)
         && CGRectGetMaxY(visibleBand(form, middle)) == CGRectGetMinY(middle)
         && CGRectGetMinY(visibleBand(form, high)) == CGRectGetMaxY(high)
@@ -362,10 +369,10 @@ bool UmmkaPasswordKeyboardCheck(void) {
 - (BOOL)textField:(UITextField *)field shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)text {
     if (self.busy) return NO;
     if (field != self.code) return YES;
-    NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"0123456789 -"].invertedSet;
-    if ([text rangeOfCharacterFromSet:invalid].location != NSNotFound || text.length > 16) return NO;
-    NSString *digits = [[text stringByReplacingOccurrencesOfString:@" " withString:@""]
-        stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    if (text.length > 16) return NO;
+    NSString *digits = stripCodeSeparators(text);
+    NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet;
+    if ([digits rangeOfCharacterFromSet:invalid].location != NSNotFound) return NO;
     return field.text.length - range.length + digits.length <= 6;
 }
 
@@ -416,8 +423,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
     self.codeError.hidden = YES;
     NSString *title;
     if (self.confirming) {
-        NSString *digits = [[self.code.text stringByReplacingOccurrencesOfString:@" " withString:@""]
-            stringByReplacingOccurrencesOfString:@"-" withString:@""];
+        NSString *digits = stripCodeSeparators(self.code.text);
         if (![digits isEqual:self.code.text]) self.code.text = digits;
 #if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
         // Capture the empty field at XXXL first, then stress the pasted code at AX M.
@@ -495,7 +501,7 @@ bool UmmkaOpenPassword(UIView *view, NSString *attempt, NSString *server, NSStri
     if ([NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-login"]) {
         page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryExtraExtraExtraLarge;
-        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text": @"24 68-10"}]
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text": @"24\u202f68-10"}]
             options:@{UIPasteboardOptionLocalOnly: @YES,
                       UIPasteboardOptionExpirationDate: [NSDate dateWithTimeIntervalSinceNow:240]}];
     }

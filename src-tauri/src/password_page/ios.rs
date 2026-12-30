@@ -444,6 +444,7 @@ pub(crate) async fn check<R: Runtime>(
         )
         .await?;
         assert!(matches!(result.outcome, Outcome::Back));
+        assert!(!crate::ios_session_check::UNEXPECTED_AUTH.load(Ordering::SeqCst));
         for base in [other, server] {
             assert!(sessions.current_account_id(base).await.unwrap().is_none());
             forget_installation(app.clone(), base.into()).await.unwrap();
