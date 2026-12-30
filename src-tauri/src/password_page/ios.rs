@@ -307,7 +307,9 @@ pub(crate) async fn check<R: Runtime>(
     let server = "https://chat.example.org/mattermost";
     let sessions = AccountSessions::for_application("io.github.muxx.ummka.test.password".into());
     let mut client = NativeAuthentication::new(server).unwrap();
-    client.fixture = Some(Arc::new(|request| {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let busy = AtomicBool::new(true);
+    client.fixture = Some(Arc::new(move |request| {
         assert_eq!(request.url().path(), "/mattermost/api/v4/users/login");
         assert_eq!(request.method(), reqwest::Method::POST);
         let body: serde_json::Value =
@@ -345,14 +347,25 @@ pub(crate) async fn check<R: Runtime>(
         }
         assert!(body["password"] == " valid ");
         match body["token"].as_str() {
-            None | Some("123456") => {
+            None => {
                 return response
-                    .status(401)
-                    .body(r#"{"id":"mfa.validate_token.authenticate.app_error","status_code":401}"#)
+                    .status(400)
+                    .body(r#"{"id":"mfa.validate_token.authenticate.app_error","status_code":400}"#)
                     .unwrap()
                     .into();
             }
-            Some("456789") => return response.status(503).body("{}").unwrap().into(),
+            Some("456789") if busy.swap(false, Ordering::Relaxed) => {
+                return response.status(503).body("{}").unwrap().into();
+            }
+            Some("123456" | "456789") => {
+                return response
+                    .status(401)
+                    .body(
+                        r#"{"id":"api.user.check_user_mfa.bad_code.app_error","status_code":401}"#,
+                    )
+                    .unwrap()
+                    .into();
+            }
             Some("246810") => (),
             _ => panic!("unexpected code in simulator fixture"),
         }

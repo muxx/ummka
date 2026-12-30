@@ -168,8 +168,12 @@
     challenge.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:challenge];
     [code tap];
-    [code typeText:@"12345"];
+    [app typeKey:XCUIKeyboardKeyReturn modifierFlags:0];
+    XCTAssertTrue([app.staticTexts[@"Введите код из приложения."] waitForExistenceWithTimeout:5]);
+    [app typeText:@"12345"];
     XCTAssertFalse(confirm.enabled);
+    [app typeKey:XCUIKeyboardKeyReturn modifierFlags:0];
+    XCTAssertTrue([app.staticTexts[@"Код состоит из 6 цифр."] waitForExistenceWithTimeout:5]);
     [code typeText:@"6"];
     XCTAssertTrue(confirm.enabled);
     [confirm tap];
@@ -180,6 +184,9 @@
     XCTAssertTrue([app.staticTexts[@"Сервер занят. Попробуйте ещё раз."] waitForExistenceWithTimeout:10]);
     XCTAssertEqualObjects(code.value, @"456789");
     XCTAssertTrue(confirm.enabled);
+    [confirm tap];
+    XCTAssertTrue([app.staticTexts[@"Неверный код. Введите новый из приложения."] waitForExistenceWithTimeout:10]);
+    XCTAssertFalse(confirm.enabled);
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForExistenceWithTimeout:10]);
     XCTAssertEqualObjects(login.value, @" boris");
@@ -217,8 +224,9 @@
     large.name = @"DarkCode";
     large.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:large];
-    [code typeText:@"24 68-10"];
+    [app typeKey:@"v" modifierFlags:XCUIKeyModifierCommand];
     XCTAssertEqualObjects(code.value, @"246810");
+    XCTAssertTrue(confirm.enabled);
     [confirm tap];
     XCTAssertTrue([code waitForNonExistenceWithTimeout:20]);
     [self waitForExpectationsWithTimeout:20 handler:nil];

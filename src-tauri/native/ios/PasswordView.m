@@ -95,7 +95,10 @@ bool UmmkaPasswordKeyboardCheck(void) {
     field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
     field.leftViewMode = UITextFieldViewModeAlways;
     field.delegate = self;
-    [field.heightAnchor constraintGreaterThanOrEqualToConstant:46].active = YES;
+    NSLayoutConstraint *minimum = [field.heightAnchor constraintGreaterThanOrEqualToConstant:46];
+    // UIStackView collapses hidden arranged fields to zero during stage changes.
+    minimum.priority = UILayoutPriorityRequired - 1;
+    minimum.active = YES;
     [field addTarget:self action:@selector(edited) forControlEvents:UIControlEventEditingChanged];
     [self.card addArrangedSubview:field];
     [self.card setCustomSpacing:16 afterView:field];
@@ -331,6 +334,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
 - (BOOL)hasLogin {
     return [self.login.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
 }
+
 - (BOOL)textField:(UITextField *)field shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)text {
     if (self.busy) return NO;
     if (field != self.code) return YES;
@@ -354,6 +358,11 @@ bool UmmkaPasswordKeyboardCheck(void) {
     } else if (field == self.password && !self.password.text.length) {
         problem = self.error;
         problem.text = self.russian ? @"Введите пароль." : @"Enter your password.";
+    } else if (field == self.code && !self.submit.enabled) {
+        problem = self.codeError;
+        problem.text = field.text.length
+            ? (self.russian ? @"Код состоит из 6 цифр." : @"The code must contain six digits.")
+            : (self.russian ? @"Введите код из приложения." : @"Enter your authenticator code.");
     } else {
         [self signIn];
         return NO;
@@ -457,6 +466,9 @@ bool UmmkaOpenPassword(UIView *view, NSString *attempt, NSString *server, NSStri
     if ([NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-login"]) {
         page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryExtraExtraExtraLarge;
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text": @"24 68-10"}]
+            options:@{UIPasteboardOptionLocalOnly: @YES,
+                      UIPasteboardOptionExpirationDate: [NSDate dateWithTimeIntervalSinceNow:240]}];
     }
 #endif
     page.modalPresentationStyle = UIModalPresentationFullScreen;
