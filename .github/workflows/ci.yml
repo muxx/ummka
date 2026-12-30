@@ -402,7 +402,7 @@ jobs:
           # the real app when the Android project changes, without publishing it.
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
-          elif ! git diff --quiet HEAD^1 HEAD -- 'scripts/webview-check/paired-*.tsx' scripts/webview-check/pdf-reader.tsx scripts/webview-check/browser-action.ts scripts/webview-check/check.ts scripts/native-http/android-webview.ts scripts/webview-check/registry.ts scripts/native-http/thread-revisit.ts scripts/native-http/thread-inbox-window.ts scripts/webview-check/thread-inbox-window.tsx; then
+          elif ! git diff --quiet HEAD^1 HEAD -- 'scripts/webview-check/paired-*.tsx' scripts/webview-check/pdf-reader.tsx scripts/webview-check/browser-action.ts scripts/webview-check/check.ts scripts/native-http/android-webview.ts scripts/native-http/android-original-viewer.ts scripts/webview-check/registry.ts scripts/native-http/thread-revisit.ts scripts/native-http/thread-inbox-window.ts scripts/webview-check/thread-inbox-window.tsx; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
           elif [[ "${{ matrix.task }}" == check-android-package ]] && ! git diff --quiet HEAD^1 HEAD -- src-tauri/gen/android; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
