@@ -285,6 +285,7 @@ type Props = {
   takeThreadSeed?: () => StoredThreadSeed | undefined;
   preparedRoot?: LocalPost;
   returningToLink?: boolean;
+  restoreLinkFocus?: (pane: HTMLElement, control: HTMLElement) => boolean;
   collapsedThreads: boolean;
   teamId: string;
   controlsHost: HTMLDivElement | null;
@@ -975,6 +976,7 @@ export function ThreadContent({
   arrivalRequest,
   inboxLink,
   returningToLink,
+  restoreLinkFocus,
   preparedRoot,
   online,
   locale,
@@ -1988,6 +1990,7 @@ export function ThreadContent({
           olderRetryAfter={afterStart ? state.replies.at(-1)?.id : undefined}
           paneVisible={paneVisible}
           onJumpToLatest={onJumpToLatest}
+          restoreLinkFocus={restoreLinkFocus}
           ownsRoute={menu?.ownsRoute}
           ref={feedRef}
           reader={reader}
@@ -2512,6 +2515,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  restoreLinkFocus?: Props["restoreLinkFocus"];
   olderRetryAfter?: string;
   paneVisible: boolean;
   onJumpToLatest?: () => void;
@@ -2546,6 +2550,7 @@ type FeedProps = {
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
+  focused?: HTMLElement;
   revealUnread?: () => void;
   receipt?: ReturnType<typeof captureReceiptPosition>;
   jumpFocused: boolean;
@@ -3323,6 +3328,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             )
           : undefined,
       receipt,
+      focused:
+        this.props.restoreLinkFocus &&
+        focused instanceof HTMLElement &&
+        pane.contains(focused)
+          ? focused
+          : undefined,
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
         focusOwner &&
@@ -3717,6 +3728,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;
     this.observeUnread();
+    if (
+      snapshot.focused &&
+      (document.activeElement === document.body ||
+        document.activeElement === snapshot.focused)
+    )
+      this.props.restoreLinkFocus?.(pane, snapshot.focused);
     if (document.activeElement === document.body) {
       // A page can remove a focused root or supersede a failed edge.
       if (

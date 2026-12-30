@@ -608,6 +608,9 @@ test.each([
   { cross: false, status: 0, saved: "offline" },
   { cross: true, status: 0, saved: "offline" },
   { cross: false, status: 0, saved: "slow" },
+  { cross: false, status: 0, saved: "verified edit" },
+  { cross: false, status: 0, saved: "verified edit after typing" },
+  { cross: true, status: 0, saved: "projection during recovery" },
   { cross: false, status: 0, saved: "expired" },
   { cross: true, status: 0, saved: "expired" },
   { cross: true, status: 0, saved: "disconnect during recovery" },
@@ -952,6 +955,19 @@ test.each([
     // a missing target and the list denying access after returning.
     const offline =
       saved === "offline" || saved === "offline miss" || saved === "expired";
+    const edit = saved?.startsWith("verified edit");
+    const deletedRoot = saved === "projection during recovery";
+    if (deletedRoot) {
+      const readPage = account.readThreadPage.getMockImplementation();
+      if (!readPage) throw Error("Missing page fixture");
+      account.readThreadPage.mockImplementation(async (...args) => {
+        account.readThreadWindow.mockResolvedValue({
+          kind: "unavailable",
+          reason: "deleted",
+        });
+        return readPage(...args);
+      });
+    }
     const disconnect = saved === "disconnect during recovery";
     const unreachable = saved === "unreachable during recovery";
     if (unreachable)
@@ -986,7 +1002,7 @@ test.each([
         : undefined;
     if (!saved || saved === "offline miss")
       account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
-    if (saved === "slow" || saved === "withdrawn") {
+    if (edit || saved === "slow" || saved === "withdrawn") {
       const readDestination =
         account.readPostDestination.getMockImplementation();
       if (!readDestination) throw Error("Missing destination fixture");
@@ -1014,7 +1030,7 @@ test.each([
           await act(async () => held.resolve());
         }
         await screen.findByText(
-          saved === "deleted during recovery"
+          deletedRoot || saved === "deleted during recovery"
             ? "Message unavailable"
             : unreachable || saved === "superseded during recovery"
               ? "Couldn’t go back"
@@ -1027,7 +1043,7 @@ test.each([
         expect((await account.readJoinedTeams())?.selectedTeam).toBe(
           cross ? summer : winter,
         );
-        if (saved === "deleted during recovery") {
+        if (deletedRoot || saved === "deleted during recovery") {
           expect(observedReadingHistory().getSnapshot()).toBeUndefined();
           return;
         }
@@ -1127,6 +1143,47 @@ test.each([
       expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
         home,
       );
+      return;
+    }
+    if (edit) {
+      const field = await screen.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        replyField,
+      );
+      const typing = saved === "verified edit after typing";
+      if (typing) field.focus();
+      const changed = {
+        ...continued,
+        message: "Edited source without the link",
+        updateAt: continued.updateAt + 1,
+      };
+      account.readThreadPage.mockResolvedValue({
+        kind: "page",
+        root: {
+          ...inboxRoot,
+          messageSource: undefined,
+          rootId: "",
+          deleteAt: 0,
+        },
+        replies: [{ ...changed, messageSource: undefined, deleteAt: 0 }],
+        next: null,
+      });
+      account.readThreadWindow.mockResolvedValue({
+        kind: "ready",
+        root: inboxRoot,
+        replies: [changed],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      });
+      await act(async () => held.resolve());
+      const text = await screen.findByText(changed.message);
+      expect(
+        document.activeElement === (typing ? field : text.closest("article")),
+      ).toBe(true);
+      if (!typing)
+        await screen.findByText(
+          "The link is gone because the message was edited",
+        );
       return;
     }
     if (offline || saved === "slow") {

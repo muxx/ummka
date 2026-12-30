@@ -5647,6 +5647,11 @@ export function ChannelsWorkspace({
                       visibleLinkPlacement?.savedWindow?.takeThread
                     }
                     returningToLink={Boolean(visibleLinkPlacement)}
+                    restoreLinkFocus={
+                      visibleLinkPlacement?.fromHistory
+                        ? restoreLinkFocus
+                        : undefined
+                    }
                     arrivalRequest={
                       timeline.focus?.focusedReply === panePost &&
                       closedRequest !== timeline.focus.requestId

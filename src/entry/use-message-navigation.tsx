@@ -1331,7 +1331,11 @@ export function useMessageNavigation(
         }
         signal.throwIfAborted();
         const { unavailable: reason, up, down } = reader.getSnapshot();
-        if (reason === "forbidden" || reason === "limited")
+        if (
+          reason === "forbidden" ||
+          reason === "limited" ||
+          (origin.inbox && reason === "deleted")
+        )
           return unavailable();
         if (reason === "unauthorized" || reason === "session") {
           sessionIssue(reason);
