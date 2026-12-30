@@ -593,6 +593,7 @@ async function renderPair(
       (!gap() || !host.querySelector(`article[data-post-id="${saved[0].id}"]`))
     )
       throw Error("Missing saved notification context");
+    const announcement = gap()?.querySelector('[role="status"]');
     (first === "up" ? gateUp : gateDown).release();
     if (native)
       await waitFor(
@@ -642,6 +643,12 @@ async function renderPair(
       await frames.nextPair();
       capture();
       if (failure) throw failure;
+      if (
+        !announcement ||
+        announcement !== gap()?.querySelector(".page-edge__progress") ||
+        !announcement.textContent
+      )
+        throw Error("Replaced or empty notification status");
     }
     if (native) await native.release();
     gateUp.release();

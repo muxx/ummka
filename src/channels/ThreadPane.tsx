@@ -2496,16 +2496,17 @@ function ThreadEdge({
   // Only an actual gap needs an inline progress indicator.
   if (!gap && initialReplyRead(edge)) return null;
   if (linkProgress !== undefined)
-    return linkProgress ? (
+    return (
       <PageEdge
         surface="history"
         data-thread-edge={direction}
-        description={text.gap}
+        className={linkProgress ? undefined : "page-edge--quiet"}
+        description={linkProgress ? text.gap : ""}
         loading
-        progress={workspaceCopy[locale].loadingHistory}
+        progress={
+          linkProgress ? workspaceCopy[locale].loadingHistory : undefined
+        }
       />
-    ) : (
-      <div data-thread-edge={direction} aria-hidden="true" />
     );
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move

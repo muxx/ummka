@@ -60,6 +60,12 @@
   max-width: calc(100% - 10px);
   white-space: normal;
 }
+/* Keep the live region mounted before announcing a slow gap. */
+.page-edge--quiet {
+  min-height: 0;
+  margin: 0;
+}
+.page-edge--quiet,
 .page-edge__caption:empty {
   position: absolute;
   width: 1px;

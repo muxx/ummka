@@ -3013,7 +3013,7 @@ test.each(["up", "down"] as const)(
     // The local context and link remain visible during a fast join.
     expect(feed.querySelector(".reading-pane-loading")).toBeNull();
     expect(within(feed).queryByText("Loading messages…")).toBeNull();
-    expect(marker.textContent).toBe("");
+    expect(within(feed).getByRole("status").textContent).toBe("");
     expect(marker.querySelector("button")).toBeNull();
     expect(feed.querySelectorAll(".timeline-day")).toHaveLength(1);
     expect(
@@ -3065,7 +3065,7 @@ test("an earlier fragment with its own local continuation preserves the root and
   });
   expect(start.querySelector("button")).toBeTruthy();
   const gap = within(feed).getByText("Earlier replies haven’t been loaded.");
-  expect(within(feed).queryByRole("status")).toBeNull();
+  expect(within(feed).getByRole("status").textContent).toBe("");
   expect(
     gap.compareDocumentPosition(within(feed).getByText("Earlier reply")) &
       Node.DOCUMENT_POSITION_FOLLOWING,
