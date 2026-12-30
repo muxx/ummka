@@ -115,7 +115,6 @@
     XCTAssertFalse(required.exists);
     [app typeText:@"\n"];
     XCTAssertTrue([required waitForExistenceWithTimeout:5]);
-    [app typeKey:XCUIKeyboardKeyDelete modifierFlags:0];
     [app typeText:@"boris\n"];
     [app typeText:@"\n"];
     XCUIElement *missing = app.staticTexts[@"Введите пароль."];
@@ -143,14 +142,17 @@
     XCTAssertTrue(submit.enabled);
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Проверьте логин и пароль."] waitForExistenceWithTimeout:10]);
-    XCTAssertEqualObjects(login.value, @"boris");
+    XCTAssertEqualObjects(login.value, @" boris");
     [secret typeText:@"locked"];
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт заблокирован. Сбросьте пароль."] waitForExistenceWithTimeout:10]);
     [secret typeText:@"directory"];
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт заблокирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
-    [secret typeText:@"inactive"];
+    [secret typeText:@"alternate"];
+    [submit tap];
+    XCTAssertTrue([app.staticTexts[@"Проверьте логин и пароль или выберите другой способ входа."] waitForExistenceWithTimeout:10]);
+    [secret typeText:@"disabled-user"];
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт деактивирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
     [app typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];

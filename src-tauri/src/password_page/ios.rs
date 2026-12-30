@@ -142,6 +142,17 @@ pub(super) async fn run<R: Runtime>(
             }
             Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
                 error,
+            )))) if error.status_code == 401
+                && error.id.as_deref() == Some("api.user.login.invalid_credentials_sso") =>
+            {
+                (
+                    "Check your login and password or try another sign-in method.",
+                    "Проверьте логин и пароль или выберите другой способ входа.",
+                    true,
+                )
+            }
+            Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
+                error,
             )))) if error.id.as_deref() == Some("api.user.login.inactive.app_error") => (
                 "Account deactivated. Contact your administrator.",
                 "Аккаунт деактивирован. Обратитесь к администратору.",
@@ -179,7 +190,6 @@ pub(super) async fn run<R: Runtime>(
                         "api.user.login.invalid_credentials_email_username"
                             | "api.user.login.invalid_credentials_username"
                             | "api.user.login.invalid_credentials_email"
-                            | "api.user.login.invalid_credentials_sso"
                     )
                 )
             ) =>
@@ -285,7 +295,14 @@ pub(crate) async fn check<R: Runtime>(
                 .unwrap()
                 .into();
         }
-        if body["password"] == "inactive" {
+        if body["password"] == "alternate" {
+            return response
+                .status(401)
+                .body(r#"{"id":"api.user.login.invalid_credentials_sso","status_code":401}"#)
+                .unwrap()
+                .into();
+        }
+        if body["password"] == "disabled-user" {
             return response
                 .status(401)
                 .body(r#"{"id":"api.user.login.inactive.app_error","status_code":401}"#)
