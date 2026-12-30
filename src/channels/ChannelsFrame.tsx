@@ -331,10 +331,10 @@ export function ChannelsFrame({
   const showingPanel = Boolean(sidePanel) && !sidePanelHidden;
   const contentPage = showingPanel
     ? "details"
-    : openThread && !thread?.preferChannel
+    : openThread
       ? "thread"
       : "conversation";
-  const visiblePage = drawerOpen
+  const routePage = drawerOpen
     ? "navigation"
     : contentPage === "conversation"
       ? page
@@ -348,7 +348,7 @@ export function ChannelsFrame({
   const backDestinationId = conversationBack?.destinationId;
   const sourceRouteChanged = useEffectEvent(() => onSourceRouteChange?.());
   const priorRoute = useRef({
-    page: visiblePage,
+    page: routePage,
     contentPage,
     id: routeId,
     backDestinationId,
@@ -364,12 +364,12 @@ export function ChannelsFrame({
     const enteringAddress =
       addressRequestId !== undefined &&
       addressRequestId !== old.addressRequestId;
-    const paneChanged = old.page !== visiblePage || old.id !== routeId;
+    const paneChanged = old.page !== routePage || old.id !== routeId;
     // A route chosen in the still-interactive source supersedes any deferred destination.
     if (paneChanged || enteringAddress) sourceRouteChanged();
     if (routePending) return;
     priorRoute.current = {
-      page: visiblePage,
+      page: routePage,
       contentPage,
       id: routeId,
       backDestinationId,
@@ -398,7 +398,7 @@ export function ChannelsFrame({
       !restoringEditorSource &&
       Boolean(channelId) &&
       !workspaceSection &&
-      visiblePage === "conversation" &&
+      routePage === "conversation" &&
       (old.page === "navigation" ||
         old.page === "conversation" ||
         (channelSwitchRequest !== undefined &&
@@ -411,10 +411,10 @@ export function ChannelsFrame({
           old.id === routeId &&
           old.channelId === channelId
         : restoringEditorSource ||
-          (visiblePage === "navigation" && !drawerOpen) ||
-          (visiblePage === "conversation" && old.page !== "conversation") ||
-          (old.page === "details" && visiblePage === "thread") ||
-          (visiblePage === "details" && returningToPanel);
+          (routePage === "navigation" && !drawerOpen) ||
+          (routePage === "conversation" && old.page !== "conversation") ||
+          (old.page === "details" && routePage === "thread") ||
+          (routePage === "details" && returningToPanel);
     const direction = channelSwitch ? "switch" : returning ? "back" : "forward";
     let cancel: (() => void) | undefined;
     const enterVisiblePane = () => {
@@ -438,7 +438,7 @@ export function ChannelsFrame({
     };
   }, [
     searchDrawer,
-    visiblePage,
+    routePage,
     contentPage,
     workspaceSection,
     backDestinationId,
@@ -452,6 +452,10 @@ export function ChannelsFrame({
     addressFromDialog,
     returningToAddress,
   ]);
+  // The focused editor chooses the visible pane, not a new route. A resize
+  // must leave an in-flight navigation from this channel intact.
+  const visiblePage =
+    routePage === "thread" && thread?.preferChannel ? page : routePage;
   const inboxSplit = !showingPanel && Boolean(inboxPlaceholder);
   const paneMode = inboxSplit
     ? "thread"

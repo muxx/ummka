@@ -1562,6 +1562,16 @@ test.each(["switch", "picker", "directory"])(
   },
 );
 
+function mockVisibleEditor(editor: HTMLElement) {
+  // jsdom otherwise reports every editor as hidden during a resize.
+  const boxes = vi
+    .spyOn(editor, "getClientRects")
+    .mockReturnValue([new DOMRect(0, 0, 180, 48)] as unknown as DOMRectList);
+  onTestFinished(() => {
+    boxes.mockRestore();
+  });
+}
+
 test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
   "narrowing keeps the active %s editor and both draft selections",
   async (active) => {
@@ -1602,12 +1612,7 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
     fireEvent.change(draft, { target: { value: "Channel draft" } });
     fireEvent.change(reply, { target: { value: "Thread draft" } });
     const editor = active === "channel" ? draft : reply;
-    const boxes = vi
-      .spyOn(editor, "getClientRects")
-      .mockReturnValue([new DOMRect(0, 0, 180, 48)] as unknown as DOMRectList);
-    onTestFinished(() => {
-      boxes.mockRestore();
-    });
+    mockVisibleEditor(editor);
     act(() => editor.focus());
     editor.setSelectionRange(2, 5);
     for (const width of [820, 375, 1194, 375, 1194]) {
@@ -1708,12 +1713,7 @@ test.skipIf(targetPlatform !== "ios").each(["permalink", "flat history"])(
     });
     fireEvent.change(editor, { target: { value: "Linked reply" } });
     editor.setSelectionRange(2, 5);
-    const boxes = vi
-      .spyOn(draft, "getClientRects")
-      .mockReturnValue([new DOMRect(0, 0, 180, 48)] as unknown as DOMRectList);
-    onTestFinished(() => {
-      boxes.mockRestore();
-    });
+    mockVisibleEditor(draft);
     act(() => draft.focus());
     expect(document.activeElement).toBe(draft);
     resize(375);
@@ -1726,5 +1726,69 @@ test.skipIf(targetPlatform !== "ios").each(["permalink", "flat history"])(
     );
     expect(editor.value).toBe("Linked reply");
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
+  },
+);
+
+test.skipIf(targetPlatform !== "ios")(
+  "widening keeps a pending navigation to a different thread",
+  async () => {
+    const resize = resizeWorkspace(1194, ".workspace-window, .channels-frame");
+    const { account } = fixture({ collapsed: true });
+    const next = {
+      ...root,
+      id: "n".repeat(26),
+      message: "Second topic",
+      createAt: 456,
+      updateAt: 456,
+    };
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts: channelId === design ? [next, root] : [],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const channel = within(await screen.findByRole("main", { name: "Design" }));
+    async function open(message: string) {
+      const row = (await channel.findByText(message)).closest("article");
+      if (!row) throw Error("Missing root");
+      fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+    }
+    await open(root.message);
+    const pane = () =>
+      within(screen.getByRole("complementary", { name: "Thread" }));
+    await screen.findByRole("complementary", { name: "Thread" });
+    await pane().findByText(reply.message);
+    const draft = channel.getByRole("textbox", { name: "Message #Design…" });
+    mockVisibleEditor(draft);
+    act(() => draft.focus());
+    resize(820);
+    act(() => draft.blur());
+    let release!: () => void;
+    const pending = new Promise<void>((done) => {
+      release = done;
+    });
+    account.readThreadWindow.mockClear().mockImplementationOnce(async () => {
+      await pending;
+      return {
+        kind: "ready",
+        root: next,
+        replies: [],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      };
+    });
+    await open(next.message);
+    await waitFor(() =>
+      expect(account.readThreadWindow).toHaveBeenCalledWith(
+        expect.objectContaining({ rootId: next.id }),
+        { signal: expect.any(AbortSignal) },
+      ),
+    );
+    const signal = account.readThreadWindow.mock.calls[0][1]?.signal;
+    resize(1194);
+    await act(async () => release());
+    expect(signal?.aborted).toBe(false);
+    await waitFor(() => expect(pane().getByText(next.message)).toBeTruthy());
   },
 );
