@@ -468,7 +468,12 @@ export function ChannelsFrame({
   const geometry = panes.geometry;
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
-  const parked = Boolean(thread?.preferChannel && (compact || singleThread));
+  // A details panel can fit beside the channel even when its thread cannot.
+  const channelThreadSingle =
+    showingPanel && openThread ? panes.channelThreadSingle() : singleThread;
+  const parked = Boolean(
+    thread?.preferChannel && (compact || channelThreadSingle),
+  );
   const threadVisible = !parked && (!compact || visiblePage === "thread");
   const showChannelProgress =
     refreshingChannel !== undefined && channel && !workspaceSection;
@@ -496,8 +501,12 @@ export function ChannelsFrame({
     showThread,
   );
   useLayoutEffect(() => {
-    onConversationVisibilityChange?.(conversationVisible, singleThread);
-  }, [conversationVisible, singleThread, onConversationVisibilityChange]);
+    onConversationVisibilityChange?.(conversationVisible, channelThreadSingle);
+  }, [
+    conversationVisible,
+    channelThreadSingle,
+    onConversationVisibilityChange,
+  ]);
   const returnInThread =
     Boolean(openThread) &&
     !parked &&

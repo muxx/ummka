@@ -46,11 +46,10 @@ export function usePaneWidths(
   }, [frame]);
 
   const panelKey = mode === "thread" ? "thread" : "right";
-  const geometry = paneGeometry(
-    width,
-    preview ? { ...choices, [preview.key]: preview.width } : choices,
-    mode,
-  );
+  const current = preview
+    ? { ...choices, [preview.key]: preview.width }
+    : choices;
+  const geometry = paneGeometry(width, current, mode);
   function save(key: PaneWidthKey, width: number | null) {
     setPreview(undefined);
     setChoices((old) => {
@@ -68,6 +67,8 @@ export function usePaneWidths(
   }
   return {
     geometry,
+    channelThreadSingle: () =>
+      Boolean(paneGeometry(width, current, "channelThread")?.single),
     panelKey,
     storageFailure,
     expanded: expanded[panelKey],
