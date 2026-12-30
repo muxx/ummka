@@ -2,15 +2,11 @@ import { waitFor } from "@testing-library/dom";
 import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { ChannelsFrame } from "../../src/channels/ChannelsFrame.tsx";
 import {
   HistoryPageEdge,
   historyPageError,
 } from "../../src/channels/HistoryPageEdge.tsx";
-import {
-  type ThreadPhase,
-  ThreadProgress,
-  ThreadRefreshIndicator,
-} from "../../src/channels/ReadingPaneLoading.tsx";
 import {
   readSavedThread,
   savedThreadSeed,
@@ -275,15 +271,42 @@ export async function checkSavedNotification(
     throw Error("SQLite page order moved the target " + positions);
 }
 
-function WithThreadStatus({ children }: { children: ReactNode }) {
-  const [phase, report] = useState<ThreadPhase>(null);
+function NotificationFrame({
+  content,
+}: {
+  content: (controls: HTMLDivElement | null) => ReactNode;
+}) {
+  const [controls, setControls] = useState<HTMLDivElement | null>(null);
   return (
-    <ThreadProgress value={report}>
-      <header style={{ position: "absolute", top: "100%", width: "100%" }}>
-        <ThreadRefreshIndicator phase={phase} language="en" />
-      </header>
-      {children}
-    </ThreadProgress>
+    <ChannelsFrame
+      labels={{
+        navigation: "Channels",
+        chooseTeam: "Switch team",
+        account: "Account",
+        closeThread: "Close thread",
+      }}
+      teamName="Team"
+      accountName="Alex"
+      channel={null}
+      emptyTitle="Threads"
+      page="conversation"
+      onNavigation={noop}
+      onTeam={noop}
+      onAccount={noop}
+      navigation={null}
+      inboxPlaceholder={{ title: "Threads", message: "Choose a thread" }}
+      thread={{
+        id: "notification",
+        title: "Thread",
+        subtitle: "# Long channel name ".repeat(6),
+        openChannel: noop,
+        close: noop,
+        controlsRef: setControls,
+        content: content(controls),
+      }}
+    >
+      Threads
+    </ChannelsFrame>
   );
 }
 
@@ -404,10 +427,8 @@ async function renderPair(
     target ? undefined : seed,
   );
   // A point lookup confirms the linked reply but not the missing neighbour.
-  if (target)
-    reader.showEarlier(
-      native?.context ?? { ...seed, replies: saved.slice(0, -1) },
-    );
+  const earlier = native?.context ?? { ...seed, replies: saved.slice(0, -1) };
+  if (target) reader.showEarlier(earlier);
   const host = document.createElement("section");
   host.style.cssText =
     "position:fixed;left:0;top:0;width:100%;height:340px;z-index:11";
@@ -418,6 +439,7 @@ async function renderPair(
     : ".reading-pane-loading, .page-edge__progress";
   // PostCentering focuses synchronously and places the row in its first frame.
   let placed = false;
+  let previousReply: Position | undefined;
   const check = (): Position | undefined => {
     const feed = host.querySelector<HTMLElement>(".thread-feed");
     if (!feed) throw Error("Lost saved feed");
@@ -430,6 +452,20 @@ async function renderPair(
       if (!row || document.activeElement !== row)
         throw Error("Lost notification focus");
       if (!placed) return;
+      if (first === "down" && completed.length === 1) {
+        const previous = feed
+          .querySelector(
+            `article[data-post-id="${earlier.replies.at(-1)?.id}"]`,
+          )
+          ?.getBoundingClientRect();
+        if (!previous?.height) throw Error("Missing last saved reply");
+        const current: Position = [previous.left, previous.top];
+        if (previousReply && moved(previousReply, current))
+          throw Error(
+            "Header progress moved saved content " + [previousReply, current],
+          );
+        previousReply ??= current;
+      }
       const box = feed.getBoundingClientRect();
       const rect = row.getBoundingClientRect();
       // checkVisibility is unavailable on older supported WebViews.
@@ -559,34 +595,35 @@ async function renderPair(
   });
   let frames: ReturnType<typeof watchFrames> | undefined;
   try {
+    const content = (controls: HTMLDivElement | null) => (
+      <ThreadContent
+        reader={reader}
+        connection={account as WorkspaceConnection}
+        userId={userId}
+        post={target ?? parent}
+        collapsedThreads
+        teamId={native?.teamId ?? "t".repeat(26)}
+        controlsHost={controls}
+        locale="en"
+        online
+        author={() => ({ name: "Reader" })}
+        nameFormat="username"
+        sessionIssue={noop}
+        eventReader={{ current: null }}
+        renderComposer={() => null}
+        checkingOpeningMark={false}
+        waitingForMark={false}
+        newOpeningUnread={!notification}
+        openingBoundary={notification ? undefined : boundary.lastViewedAt}
+        lastViewedAt={boundary.lastViewedAt}
+        feedRef={{ current: null }}
+        focusRef={{ current: undefined }}
+        composerRef={{ current: null }}
+      />
+    );
     flushSync(() =>
       root.render(
-        <WithThreadStatus>
-          <ThreadContent
-            reader={reader}
-            connection={account as WorkspaceConnection}
-            userId={userId}
-            post={target ?? parent}
-            collapsedThreads
-            teamId={native?.teamId ?? "t".repeat(26)}
-            controlsHost={null}
-            locale="en"
-            online
-            author={() => ({ name: "Reader" })}
-            nameFormat="username"
-            sessionIssue={noop}
-            eventReader={{ current: null }}
-            renderComposer={() => null}
-            checkingOpeningMark={false}
-            waitingForMark={false}
-            newOpeningUnread={!notification}
-            openingBoundary={notification ? undefined : boundary.lastViewedAt}
-            lastViewedAt={boundary.lastViewedAt}
-            feedRef={{ current: null }}
-            focusRef={{ current: undefined }}
-            composerRef={{ current: null }}
-          />
-        </WithThreadStatus>,
+        target ? <NotificationFrame content={content} /> : content(null),
       ),
     );
     // A class, inline style or text change can move existing rows and
@@ -618,7 +655,7 @@ async function renderPair(
     )
       throw Error("Missing saved notification context");
     const progress = () =>
-      host.querySelector("header .list-refresh[data-visible]");
+      host.querySelector(".channels-thread-head .list-refresh[data-visible]");
     if (target && (gap()?.getBoundingClientRect().height || progress()))
       throw Error("Unexpected notification status on open");
     (first === "up" ? gateUp : gateDown).release();
@@ -657,7 +694,11 @@ async function renderPair(
       capture();
       if (failure) throw failure;
     }
-    if (native && first === "down") {
+    if (
+      first === "down" &&
+      (native ||
+        (scenario.kind === "notification" && window.innerWidth === 390))
+    ) {
       // The join is still pending. Its only progress belongs in the header.
       await waitFor(
         () => {
@@ -671,7 +712,9 @@ async function renderPair(
       capture();
       if (failure) throw failure;
       if (
-        !host.querySelector('header [role="status"]')?.textContent ||
+        !previousReply ||
+        !host.querySelector('.channels-thread-head [role="status"]')
+          ?.textContent ||
         gap()?.getBoundingClientRect().height
       )
         throw Error("Missing announcement or unexpected inline gap");
