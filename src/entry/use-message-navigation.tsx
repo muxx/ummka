@@ -140,6 +140,7 @@ type Position = {
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
 };
+type RestoreDestination = (notice: "offline" | "failed") => void;
 type ReadingNotice =
   | "skipped"
   | "noPrevious"
@@ -299,7 +300,7 @@ export function useMessageNavigation(
   const current = useRef<{
     controller: AbortController;
     kind: "open" | "return" | "reading" | "saved-history";
-    onOffline?: () => void;
+    restoreOnFailure?: RestoreDestination;
   } | null>(null);
   const counter = useRef(0);
   const beginRequest = () => ++counter.current;
@@ -438,10 +439,10 @@ export function useMessageNavigation(
     )
       return;
     if (current.current.kind === "reading") {
-      const { controller, onOffline } = current.current;
+      const { controller, restoreOnFailure } = current.current;
       current.current = null;
       controller.abort();
-      if (onOffline) onOffline();
+      if (restoreOnFailure) restoreOnFailure("offline");
       else setReadingNotice("offline");
     } else if (current.current.kind === "return") {
       current.current.controller.abort();
@@ -899,6 +900,7 @@ export function useMessageNavigation(
     team: JoinedTeam,
     post: Extract<TimelineRequest, { kind: "focus" }>["post"],
     userId: string,
+    notice: "offline" | "failed",
   ) {
     if (!connection) return;
     const controller = new AbortController();
@@ -923,7 +925,7 @@ export function useMessageNavigation(
             sidebar,
             membership: "",
           });
-          setReadingNotice("offline");
+          setReadingNotice(notice);
         },
         {
           fromTeam,
@@ -940,7 +942,7 @@ export function useMessageNavigation(
           },
         },
       );
-      if (!restored && !signal.aborted) setReadingNotice("offline");
+      if (!restored && !signal.aborted) setReadingNotice(notice);
     } catch (error) {
       if (signal.aborted) return;
       const issue = workspaceFailure(error, "storage");
@@ -958,10 +960,10 @@ export function useMessageNavigation(
       origin: PublishedReadingOrigin,
       collapsedThreads: boolean,
       scope?: ChannelReturnScope,
-      onOffline?: () => void,
+      restoreOnFailure?: RestoreDestination,
     ) => {
       if (!navigator.onLine || !online) {
-        if (onOffline) return onOffline();
+        if (restoreOnFailure) return restoreOnFailure("offline");
         setReadingNotice("offline");
         return;
       }
@@ -971,7 +973,13 @@ export function useMessageNavigation(
         return;
       }
       if (current.current?.kind === "saved-history") current.current = null;
-      void returnToReading(collapsedThreads, undefined, scope, team, onOffline);
+      void returnToReading(
+        collapsedThreads,
+        undefined,
+        scope,
+        team,
+        restoreOnFailure,
+      );
     },
   );
   async function returnToReading(
@@ -979,7 +987,7 @@ export function useMessageNavigation(
     inbox?: ActiveInbox,
     scope?: ChannelReturnScope,
     signedFallback?: JoinedTeam,
-    onOffline?: () => void,
+    restoreOnFailure?: RestoreDestination,
   ): Promise<void> {
     if (
       !connection ||
@@ -1046,7 +1054,7 @@ export function useMessageNavigation(
     const task = new AbortController();
     current.current = {
       controller: task,
-      onOffline,
+      restoreOnFailure,
       kind:
         !signedFallback && (channel || (mounted && !mounted.post))
           ? "saved-history"
@@ -1056,6 +1064,18 @@ export function useMessageNavigation(
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
     let presented = false;
     let watch: ReturnType<typeof watchChannelReturn> | undefined;
+    // A device can stay online while the server is unreachable. Roll
+    // back any retryable failure, but never override a later navigation.
+    function fail(notice: "offline" | "failed") {
+      if (current.current?.controller !== task || task.signal.aborted) return;
+      if (
+        restoreOnFailure &&
+        !presented &&
+        publishedReading?.getSnapshot() === previous
+      )
+        restoreOnFailure(navigator.onLine ? notice : "offline");
+      else setReadingNotice(notice);
+    }
     let attemptSignal = task.signal;
     let consume: (() => boolean) | undefined;
     try {
@@ -1179,11 +1199,11 @@ export function useMessageNavigation(
         return;
       }
       if (result.kind !== "ready") {
-        if (result.kind === "offline") setReadingNotice("offline");
+        if (result.kind === "offline") fail("offline");
         else if (result.kind === "unavailable") setReadingNotice("unavailable");
         else if (result.kind === "failed") {
           if (result.reason === "unauthorized") sessionIssue(result.reason);
-          else setReadingNotice("failed");
+          else fail("failed");
         }
         return;
       }
@@ -1229,14 +1249,14 @@ export function useMessageNavigation(
         );
         signal.throwIfAborted();
         if (!refreshed) {
-          setReadingNotice("failed");
+          fail("failed");
           return;
         }
         sidebar = await connection.readTeamSidebar(team.id);
         signal.throwIfAborted();
       }
       if (!sidebar) {
-        setReadingNotice("failed");
+        fail("failed");
         return;
       }
       if (!cached && channel && sourceTeam) {
@@ -1253,7 +1273,7 @@ export function useMessageNavigation(
         signal.throwIfAborted();
         if (access.kind === "unavailable") return unavailable();
         if (access.kind !== "ready") {
-          setReadingNotice("failed");
+          fail("failed");
           return;
         }
       } else if (
@@ -1279,7 +1299,7 @@ export function useMessageNavigation(
         if (result.status === "unavailable" || result.status === "inaccessible")
           return unavailable();
         if (result.status !== "ready") {
-          setReadingNotice(result.status === "offline" ? "offline" : "failed");
+          fail(result.status === "offline" ? "offline" : "failed");
           return;
         }
         prepared = result;
@@ -1311,7 +1331,7 @@ export function useMessageNavigation(
           return;
         }
         if (up.status === "error" || down.status === "error") {
-          setReadingNotice("failed");
+          fail("failed");
           return;
         }
       }
@@ -1381,7 +1401,7 @@ export function useMessageNavigation(
             if (!commit()) return;
             presented = true;
             if (current.current?.controller === task)
-              current.current.onOffline = undefined;
+              current.current.restoreOnFailure = undefined;
             const destination =
               origin.inbox &&
               scope &&
@@ -1400,14 +1420,15 @@ export function useMessageNavigation(
                 rearm();
                 if (publishedReading.getSnapshot() !== origin) return;
                 setPosition(null);
-                const restore =
+                const restore: RestoreDestination | undefined =
                   destination && previousTeam && scope
-                    ? () => {
+                    ? (notice) => {
                         void restoreDestination(
                           team.id,
                           previousTeam,
                           destination,
                           scope.userId,
+                          notice,
                         );
                       }
                     : undefined;
@@ -1460,7 +1481,7 @@ export function useMessageNavigation(
           current.current?.controller === task
         ) {
           if (!navigator.onLine) {
-            setReadingNotice("offline");
+            fail("offline");
             return;
           }
           // The tentative selection has rolled back. The Back step remains
@@ -1478,7 +1499,7 @@ export function useMessageNavigation(
           );
           if (access.kind === "unavailable") return unavailable();
         }
-        setReadingNotice("failed");
+        fail("failed");
       }
     } catch (cause) {
       if (!attemptSignal.aborted && current.current?.controller === task) {
@@ -1487,7 +1508,7 @@ export function useMessageNavigation(
           sessionIssue(issue);
         else if (issue === "forbidden" && consume?.())
           setReadingNotice("unavailable");
-        else setReadingNotice("failed");
+        else fail("failed");
       }
     } finally {
       if (!presented) {
@@ -1496,16 +1517,7 @@ export function useMessageNavigation(
       }
       if (current.current?.controller === task) {
         current.current = null;
-        // The rejected transport can settle before the offline effect runs.
-        if (
-          !presented &&
-          onOffline &&
-          !navigator.onLine &&
-          publishedReading.getSnapshot() === previous
-        )
-          onOffline();
-        else
-          setReadingNotice((value) => (value === "busy" ? undefined : value));
+        setReadingNotice((value) => (value === "busy" ? undefined : value));
       }
     }
   }

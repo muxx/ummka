@@ -611,6 +611,7 @@ test.each([
   { cross: false, status: 0, saved: "expired" },
   { cross: true, status: 0, saved: "expired" },
   { cross: true, status: 0, saved: "disconnect during recovery" },
+  { cross: true, status: 0, saved: "unreachable during recovery" },
   { cross: false, status: 0, saved: "removed" },
   { cross: false, status: 0, saved: "reopen" },
   { cross: false, status: 404, saved: "withdrawn" },
@@ -944,6 +945,11 @@ test.each([
     const offline =
       saved === "offline" || saved === "offline miss" || saved === "expired";
     const disconnect = saved === "disconnect during recovery";
+    const unreachable = saved === "unreachable during recovery";
+    if (unreachable)
+      account.readThreadPage.mockRejectedValueOnce(
+        new TypeError("Failed to fetch"),
+      );
     if (disconnect) {
       const readPage = account.readThreadPage.getMockImplementation();
       if (!readPage) throw Error("Missing page fixture");
@@ -954,7 +960,7 @@ test.each([
     }
     const Pane = threadPane.ThreadPane;
     const delayed =
-      saved === "expired" || disconnect
+      saved === "expired" || disconnect || unreachable
         ? vi.spyOn(threadPane, "ThreadPane").mockImplementation((props) => (
             <Pane
               {...props}
@@ -999,7 +1005,9 @@ test.each([
           changeNetwork(false);
           await act(async () => held.resolve());
         }
-        await screen.findByText("Couldn’t go back: you’re offline");
+        await screen.findByText(
+          unreachable ? "Couldn’t go back" : "Couldn’t go back: you’re offline",
+        );
         expect(
           screen.queryByRole("link", { name: "Second occurrence" }),
         ).toBeNull();
@@ -1160,6 +1168,12 @@ test.each([
               [winter, undefined],
               [summer, undefined],
               [winter, undefined],
+              ...(unreachable
+                ? [
+                    [summer, undefined],
+                    [winter, undefined],
+                  ]
+                : []),
               [winter, initial.id],
             ]
           : [[winter, undefined]],
