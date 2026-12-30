@@ -72,7 +72,6 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 });
                 field.addEventListener('keydown', event => {
                     if (field.value !== '1\n2') return;
-                    field.setAttribute('aria-label', `Key ${event.key} code ${event.keyCode} meta ${event.metaKey}`);
                     if (event.key !== 'Enter' || !event.metaKey || event.ctrlKey ||
                         event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229 ||
                         event.defaultPrevented || event.repeat) return;
