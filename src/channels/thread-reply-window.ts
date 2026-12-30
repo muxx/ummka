@@ -1337,12 +1337,13 @@ export function openThreadReplyWindow(
           ? { cursor: cursors[direction] }
           : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
       };
-      const request =
+      const checkingLink =
         (kind === "initial" || savedEdge?.pendingTail) &&
-        direction === "down" &&
         focus &&
         !storedTarget &&
-        query.cursor?.id === focus.id
+        query.cursor?.id === focus.id;
+      const request =
+        checkingLink && direction === "down"
           ? { ...query, linkedCursor: true as const }
           : query;
       // A retry above the gap needs its own projection. The reading
@@ -1388,11 +1389,11 @@ export function openThreadReplyWindow(
           signal,
           revision,
         );
-        // A newer interval can supersede the signed page during a tail check.
+        // Either adjacent page may project into a separate saved interval.
         // Retry from the link before replacing its still-visible article.
         const stored = result?.page.stored;
         if (
-          request.linkedCursor &&
+          checkingLink &&
           stored &&
           focus &&
           canShow(focus) &&

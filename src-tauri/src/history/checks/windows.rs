@@ -3017,7 +3017,10 @@ fn extending_or_rechecking_a_long_thread_writes_only_the_page() -> Result<(), Hi
             plan.contains("SEARCH c USING INTEGER PRIMARY KEY"),
             "{plan}"
         );
-        assert!(!plan.contains("SCAN m"), "{plan}");
+        assert!(
+            !plan.contains("SCAN m") && !plan.contains("SCAN a"),
+            "{plan}"
+        );
         Ok(())
     })
 }

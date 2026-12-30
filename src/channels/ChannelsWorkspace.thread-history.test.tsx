@@ -3010,7 +3010,8 @@ test.each(["up", "down"] as const)(
     const gap = () => feed.querySelector('[data-thread-edge="up"]');
     const marker = gap();
     if (!marker) throw Error("Missing history gap");
-    // A delayed caption still reserves space below the notification target.
+    // The local context and link remain separate until history joins.
+    expect(marker.querySelector("button")).toBeNull();
     expect(feed.querySelector(".reading-pane-loading")).toBeNull();
     expect(within(feed).queryByText("Loading messages…")).toBeNull();
     expect(within(marker as HTMLElement).getByRole("status").textContent).toBe(

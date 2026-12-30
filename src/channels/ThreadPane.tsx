@@ -2408,7 +2408,7 @@ function ThreadEdge({
   }, [canPageRemote, pendingTail, reader]);
   // The initial intersection may have joined the opening check. Observe
   // again when it fails, so a still-visible local page can resume.
-  const { refreshFailure, checkingLocal } = reader.getSnapshot();
+  const { refreshFailure, checkingLocal, earlier } = reader.getSnapshot();
   const localFailure =
     local && refreshFailure?.direction === direction
       ? refreshFailure
@@ -2485,6 +2485,10 @@ function ThreadEdge({
   if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const loading = edge.status === "loading" && (!local || !!edge.retrying);
+  // Show the real boundary immediately. The automatic check already owns
+  // this page, so there is no action to offer before it settles.
+  const checkingLink =
+    gap && direction === "up" && initialReplyRead(edge) && !!earlier && !local;
   const description = failed
     ? historyPageError(
         locale,
@@ -2511,6 +2515,7 @@ function ThreadEdge({
         (gap && local) ||
         ((gap || (manual && !local)) &&
           canPageRemote &&
+          !checkingLink &&
           (edge.status === "ready" || loading))
           ? {
               label: text.more,

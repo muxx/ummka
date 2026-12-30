@@ -167,14 +167,16 @@ struct Intersection {
     stamp: i64,
     shared: bool,
     previous_end: i64,
-    // Present only for an exact match with an opposite time page.
+    // Present only for an exact match with an opposite page.
     opposite: Option<i64>,
 }
 
 pub(super) const INTERSECTIONS: &str = "SELECT w.id, lower_time,lower_id,upper_time,upper_id,observation,
         EXISTS(SELECT 1 FROM json_each(?8) j JOIN thread_window_member m ON m.window_id=w.id AND m.post_id=j.value) OR EXISTS(SELECT 1 FROM thread_window_member m WHERE m.window_id=w.id AND m.post_id=?9 AND m.created=?10), w.end_observation, c.previous
         FROM thread_window w LEFT JOIN thread_time_cut c
-        ON c.window_id=w.id AND c.cut=?11 AND c.upward<>?12
+        ON c.window_id=w.id AND c.cut=?11 AND c.upward<>?12 AND c.cursor_id IS ?9
+        AND (?9 IS NULL OR EXISTS (SELECT 1 FROM thread_window_member a
+            WHERE a.window_id=w.id AND a.post_id=?9 AND a.created=?10))
         WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3
         AND (lower_time,lower_id)<=(?6,?7) AND (upper_time,upper_id)>=(?4,?5)";
 
@@ -239,7 +241,12 @@ pub(super) fn record(
     // Intersecting open ends alone are not proof: two latest pages fetched
     // days apart may have no posts in common.
     let upward = matches!(bounds.direction, Direction::Up);
-    let cut = bounds.from_create_at.map(|t| t - i64::from(upward));
+    // A time cut follows all IDs at the given millisecond. A post cut
+    // excludes one exact ID from both pages, even at a shared timestamp.
+    let cut = bounds
+        .from_create_at
+        .map(|t| t - i64::from(upward))
+        .or_else(|| bounds.cursor.as_ref().map(|cursor| cursor.create_at));
     let mut select = tx.prepare_cached(INTERSECTIONS)?;
     let old = select
         .query_map(
@@ -277,13 +284,22 @@ pub(super) fn record(
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     // A window can extend beyond the page which last updated it. Only a
-    // complementary time page can finish that observation out of order.
+    // complementary page can finish that observation out of order.
     // The same unique stamp covers fragments split off by that write.
     // Never override a third observation inherited from before the split.
     let previous = old.iter().map(|row| row.stamp).max().unwrap_or(0);
     let paired = old
         .iter()
         .find_map(|w| w.opposite.filter(|p| *p < observation).map(|_| w.stamp));
+    // A refusal can arrive between commits without deleting the cursor's
+    // membership. Do not let that cursor authorize replacing a sibling.
+    if let (Some(stamp), Some(cursor)) = (paired, bounds.cursor.as_ref())
+        && stamp > observation
+        && read::cursor_access(tx, channel, root, cursor, Some(observation))?
+            != read::CursorAccess::Member
+    {
+        return Ok(());
+    }
     if old.iter().any(
         |Intersection {
              lo,
@@ -437,15 +453,15 @@ pub(super) fn record(
         }
         window
     };
-    // Bind evidence to this write only. An intervening cursor or latest
-    // read must not leave the previous time page available for pairing.
+    // Bind evidence to this write only. A subsequent page replaces
+    // the evidence even if it reuses the same interval.
     tx.execute("DELETE FROM thread_time_cut WHERE window_id=?1", [window])?;
     if let Some(cut) = cut
         && observation == newest
     {
         tx.execute(
-            "INSERT INTO thread_time_cut(window_id,cut,upward,previous) VALUES(?1,?2,?3,?4)",
-            params![window, cut, upward, previous],
+            "INSERT INTO thread_time_cut(window_id,cut,upward,previous,cursor_id) VALUES(?1,?2,?3,?4,?5)",
+            params![window, cut, upward, previous,bounds.cursor.as_ref().map(|c|&c.id)],
         )?;
     }
     for id in joined {

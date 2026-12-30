@@ -1,9 +1,15 @@
+import { waitFor } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   HistoryPageEdge,
   historyPageError,
 } from "../../src/channels/HistoryPageEdge.tsx";
+import {
+  readSavedThread,
+  savedThreadSeed,
+  threadHistoryAccount,
+} from "../../src/channels/read-saved-thread.ts";
 import { ThreadContent } from "../../src/channels/ThreadPane.tsx";
 import { openThreadReplyWindow } from "../../src/channels/thread-reply-window.ts";
 import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
@@ -207,7 +213,73 @@ async function checkLateScroll(host: HTMLElement, stage: "gap" | "final") {
   }
 }
 
-async function renderPair(scenario: Opening, first: "up" | "down") {
+type NativeAccount = Pick<
+  WorkspaceConnection,
+  | "readThreadPage"
+  | "readThreadWindow"
+  | "readPostAnchor"
+  | "readPostDestination"
+  | "prepareOpeningPosts"
+>;
+
+export async function checkSavedNotification(
+  account: NativeAccount,
+  teamId: string,
+  release: () => Promise<void>,
+) {
+  const positions: Position[] = [];
+  for (const first of ["up", "down"] as const) {
+    const prefix = first === "up" ? "visitm" : "visitn";
+    const scope = {
+      channelId,
+      rootId: prefix.padEnd(26, "0"),
+      collapsedThreads: true,
+    };
+    const address = { ...scope, teamId };
+    // Save the previous end, then receive just the new body as on a notification.
+    await account.readThreadPage({ ...scope, direction: "up" });
+    const { post } = await account.readPostAnchor(
+      prefix + "61".padStart(20, "0"),
+      undefined,
+      channelId,
+    );
+    if (!post || post.rootId !== scope.rootId)
+      throw Error("Missing isolated notification");
+    const { readContext } = await readSavedThread(
+      account,
+      address,
+      undefined,
+      post,
+      undefined,
+      new AbortController().signal,
+    );
+    const previous = await readContext?.();
+    if (previous?.kind !== "ready" || previous.replies.length !== 60)
+      throw Error("Missing previous end");
+    const position = await renderPair({ kind: "notification" }, first, {
+      account,
+      teamId,
+      release,
+      target: post,
+      context: savedThreadSeed(account, address, previous),
+    });
+    positions.push(position);
+  }
+  if (moved(positions[0], positions[1]))
+    throw Error("SQLite page order moved the target " + positions);
+}
+
+async function renderPair(
+  scenario: Opening,
+  first: "up" | "down",
+  native?: {
+    account: NativeAccount;
+    teamId: string;
+    release: () => Promise<void>;
+    target: LocalPost;
+    context: ReturnType<typeof savedThreadSeed>;
+  },
+) {
   const notification = scenario.kind !== "unread";
   const count = notification ? 60 : scenario.count;
   const overnight = !notification && scenario.overnight;
@@ -229,8 +301,11 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
           : "Saved reply " + (i + 1),
     }),
   );
-  const boundary = { userId, lastViewedAt: replies[count - 1].createAt };
-  const scope = { channelId, rootId: parent.id, collapsedThreads: true };
+  const saved = native?.context.replies ?? replies.slice(0, count);
+  const target = native?.target ?? (notification ? replies[count] : undefined);
+  const boundary = { userId, lastViewedAt: saved[count - 1].createAt };
+  const rootPost = native?.context.root ?? parent;
+  const scope = { channelId, rootId: rootPost.id, collapsedThreads: true };
   const gateUp = gate(),
     gateDown = gate();
   const controller = new AbortController();
@@ -246,8 +321,7 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
     subscribeToSavedPostState: () => noop,
   } satisfies Partial<WorkspaceConnection>;
   const account: Partial<WorkspaceConnection> = methods;
-  const saved = replies.slice(0, count);
-  const target = notification ? replies[count] : undefined;
+
   const later = target ? [] : replies.slice(count);
   const seed = {
     root: parent,
@@ -256,9 +330,28 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
     down: { status: "end" as const },
     savedAuthorsPrepared: true,
   };
+  const dispatched: string[] = [];
   const completed: string[] = [];
+  const nativeReader =
+    native &&
+    threadHistoryAccount(
+      {
+        ...methods,
+        readThreadWindow: native.account.readThreadWindow,
+        // Any background repair would mask a failed join.
+        completeThreadHistory: async () => {},
+        async readThreadPage(query, signal) {
+          dispatched.push(query.direction);
+          const page = await native.account.readThreadPage(query, signal);
+          await (query.direction === "up" ? gateUp : gateDown).wait;
+          completed.push(query.direction);
+          return page;
+        },
+      },
+      native.teamId,
+    );
   const reader = openThreadReplyWindow(
-    {
+    nativeReader ?? {
       ...methods,
       async readThreadPage({ direction }) {
         await (direction === "up" ? gateUp : gateDown).wait;
@@ -276,6 +369,7 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
           replies: (direction === "up" ? [...saved].reverse() : later).map(
             (row) => ({
               ...row,
+              rootId: parent.id,
               deleteAt: 0,
               props: {},
               originalId: "",
@@ -288,17 +382,22 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
     },
     scope,
     target ?? boundary,
-    parent,
+    rootPost,
     target ? undefined : seed,
   );
   // A point lookup confirms the linked reply but not the missing neighbour.
-  if (target) reader.showEarlier({ ...seed, replies: saved.slice(0, -1) });
+  if (target)
+    reader.showEarlier(
+      native?.context ?? { ...seed, replies: saved.slice(0, -1) },
+    );
   const host = document.createElement("section");
   host.style.cssText =
     "position:fixed;left:0;top:0;width:100%;height:340px;z-index:11";
   document.body.append(host);
   const root = createRoot(host);
-  const loader = ".reading-pane-loading, .page-edge__progress";
+  const loader = native
+    ? ".reading-pane-loading"
+    : ".reading-pane-loading, .page-edge__progress";
   // PostCentering focuses synchronously and places the row in its first frame.
   let placed = false;
   const check = (): Position | undefined => {
@@ -448,7 +547,7 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
           userId={userId}
           post={target ?? parent}
           collapsedThreads
-          teamId={"t".repeat(26)}
+          teamId={native?.teamId ?? "t".repeat(26)}
           controlsHost={null}
           locale="en"
           online
@@ -496,7 +595,23 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
       (!gap() || !host.querySelector(`article[data-post-id="${saved[0].id}"]`))
     )
       throw Error("Missing saved notification context");
+    const announcement = gap()?.querySelector('[role="status"]');
+    if (
+      target &&
+      (!announcement?.textContent ||
+        announcement.getBoundingClientRect().height <= 1 ||
+        gap()?.querySelector("button"))
+    )
+      throw Error("Missing notification gap or unexpected paging action");
     (first === "up" ? gateUp : gateDown).release();
+    if (native)
+      await waitFor(
+        () => {
+          if (reader.getSnapshot()[first].status !== "end")
+            throw Error("Missing first SQLite page " + first);
+        },
+        { timeout: 5000 },
+      );
     await frames.nextPair();
     capture();
     if (completed.length !== 1 || completed[0] !== first)
@@ -524,26 +639,61 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
       capture();
       if (failure) throw failure;
     }
+    if (native && first === "down") {
+      // Hold the older response until the delayed edge has been painted.
+      await waitFor(
+        () => {
+          if (failure) throw failure;
+          if (!gap()?.querySelector(".page-edge__progress"))
+            throw Error("Missing progress for a slow notification gap");
+        },
+        { timeout: 3000 },
+      );
+      await frames.nextPair();
+      capture();
+      if (failure) throw failure;
+      if (
+        !announcement ||
+        announcement !== gap()?.querySelector(".page-edge__progress") ||
+        !announcement.textContent
+      )
+        throw Error("Replaced or empty notification status");
+    }
+    if (native) await native.release();
     gateUp.release();
     gateDown.release();
     await opening;
     await frames.nextPair();
     capture();
     if (failure) throw failure;
+    if (native && dispatched.slice().sort().join() !== "down,up")
+      throw Error("Unexpected notification page requests " + dispatched);
     const { up, down } = reader.getSnapshot();
     if (
       up.status !== "end" ||
       down.status !== "end" ||
       confirmed === undefined ||
       completed.join() !== (first === "up" ? "up,down" : "down,up") ||
-      (target &&
-        (gap() ||
-          !host.querySelector(
-            `article[data-post-id="${saved[count - 1].id}"]`,
-          ))) ||
+      (target && gap()) ||
       !reader.hasCheckedOpening()
     )
       throw Error("Missing paired content " + [confirmed, completed]);
+    if (target) {
+      const expected = [...saved, target];
+      const mounted = host.querySelectorAll<HTMLElement>(
+        ".thread-reply article[data-post-id]",
+      );
+      if (
+        mounted.length !== expected.length ||
+        expected.some(
+          (reply, index) => mounted[index].dataset.postId !== reply.id,
+        )
+      )
+        throw Error(
+          "Wrong notification reply sequence " +
+            [first, mounted.length, expected.length],
+        );
+    }
     return confirmed;
   } finally {
     gateUp.release();
