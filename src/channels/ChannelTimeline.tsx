@@ -157,6 +157,7 @@ export type TimelineProps = {
   author: TimelineAuthor;
   onOpenThread?: (post: LocalPost) => void;
   openThreadPostId?: string;
+  threadHidden?: boolean;
   collapsedThreads?: boolean;
   address?: { requestId: number; anchorId: string; threadContext?: boolean };
   restoredPosition?: { requestId: number; place: TimelinePlace };
@@ -1042,6 +1043,7 @@ export function ChannelTimeline({
   author,
   onOpenThread,
   openThreadPostId,
+  threadHidden = false,
   collapsedThreads,
   address,
   restoredPosition,
@@ -1425,7 +1427,8 @@ export function ChannelTimeline({
                 menuDate={time}
                 ownName={ownName}
                 onOpenThread={onOpenThread}
-                expanded={openThreadPostId === row.post.id}
+                expanded={!threadHidden && openThreadPostId === row.post.id}
+                parkedThread={threadHidden && openThreadPostId === row.post.id}
                 collapsedThreads={collapsedThreads}
               />
             </Fragment>

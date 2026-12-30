@@ -79,7 +79,10 @@ type FrameLabels = {
 
 type FrameProps = {
   compact?: boolean;
-  onConversationVisibilityChange?: (visible: boolean) => void;
+  onConversationVisibilityChange?: (
+    visible: boolean,
+    canPairThread: boolean,
+  ) => void;
   saveDrafts?: SaveUpdateDrafts;
   labels: FrameLabels;
   teamName: string;
@@ -144,6 +147,7 @@ type FrameProps = {
   inboxPlaceholder?: { title: string; message: string };
   conversationFocus?: number;
   thread?: {
+    preferChannel?: boolean;
     id: string;
     title: string;
     subtitle?: string;
@@ -333,7 +337,7 @@ export function ChannelsFrame({
     : openThread
       ? "thread"
       : "conversation";
-  const visiblePage = drawerOpen
+  const routePage = drawerOpen
     ? "navigation"
     : contentPage === "conversation"
       ? page
@@ -347,7 +351,7 @@ export function ChannelsFrame({
   const backDestinationId = conversationBack?.destinationId;
   const sourceRouteChanged = useEffectEvent(() => onSourceRouteChange?.());
   const priorRoute = useRef({
-    page: visiblePage,
+    page: routePage,
     contentPage,
     id: routeId,
     backDestinationId,
@@ -363,12 +367,12 @@ export function ChannelsFrame({
     const enteringAddress =
       addressRequestId !== undefined &&
       addressRequestId !== old.addressRequestId;
-    const paneChanged = old.page !== visiblePage || old.id !== routeId;
+    const paneChanged = old.page !== routePage || old.id !== routeId;
     // A route chosen in the still-interactive source supersedes any deferred destination.
     if (paneChanged || enteringAddress) sourceRouteChanged();
     if (routePending) return;
     priorRoute.current = {
-      page: visiblePage,
+      page: routePage,
       contentPage,
       id: routeId,
       backDestinationId,
@@ -397,7 +401,7 @@ export function ChannelsFrame({
       !restoringEditorSource &&
       Boolean(channelId) &&
       !workspaceSection &&
-      visiblePage === "conversation" &&
+      routePage === "conversation" &&
       (old.page === "navigation" ||
         old.page === "conversation" ||
         (channelSwitchRequest !== undefined &&
@@ -410,10 +414,10 @@ export function ChannelsFrame({
           old.id === routeId &&
           old.channelId === channelId
         : restoringEditorSource ||
-          (visiblePage === "navigation" && !drawerOpen) ||
-          (visiblePage === "conversation" && old.page !== "conversation") ||
-          (old.page === "details" && visiblePage === "thread") ||
-          (visiblePage === "details" && returningToPanel);
+          (routePage === "navigation" && !drawerOpen) ||
+          (routePage === "conversation" && old.page !== "conversation") ||
+          (old.page === "details" && routePage === "thread") ||
+          (routePage === "details" && returningToPanel);
     const direction = channelSwitch ? "switch" : returning ? "back" : "forward";
     let cancel: (() => void) | undefined;
     const enterVisiblePane = () => {
@@ -437,7 +441,7 @@ export function ChannelsFrame({
     };
   }, [
     searchDrawer,
-    visiblePage,
+    routePage,
     contentPage,
     workspaceSection,
     backDestinationId,
@@ -451,10 +455,14 @@ export function ChannelsFrame({
     addressFromDialog,
     returningToAddress,
   ]);
+  // The focused editor chooses the visible pane, not a new route. A resize
+  // must leave an in-flight navigation from this channel intact.
+  const visiblePage =
+    routePage === "thread" && thread?.preferChannel ? page : routePage;
   const inboxSplit = !showingPanel && Boolean(inboxPlaceholder);
   const paneMode = inboxSplit
     ? "thread"
-    : contentPage === "thread"
+    : openThread && !showingPanel
       ? "channelThread"
       : showingPanel && !standalonePanel
         ? "right"
@@ -463,7 +471,10 @@ export function ChannelsFrame({
   const geometry = panes.geometry;
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
-  const threadVisible = !compact || visiblePage === "thread";
+  // Keep the hidden editor mounted while details occupy its column.
+  const canPairThread = !compact && !singleThread && !showingPanel;
+  const parked = Boolean(thread?.preferChannel && !canPairThread);
+  const threadVisible = !parked && (!compact || visiblePage === "thread");
   const showChannelProgress =
     refreshingChannel !== undefined && channel && !workspaceSection;
   const panelVisible =
@@ -490,10 +501,13 @@ export function ChannelsFrame({
     showThread,
   );
   useLayoutEffect(() => {
-    onConversationVisibilityChange?.(conversationVisible);
-  }, [conversationVisible, onConversationVisibilityChange]);
+    onConversationVisibilityChange?.(conversationVisible, canPairThread);
+  }, [conversationVisible, canPairThread, onConversationVisibilityChange]);
   const returnInThread =
-    Boolean(openThread) && (compact || singleThread) && !conversationBack;
+    Boolean(openThread) &&
+    !parked &&
+    (compact || singleThread) &&
+    !conversationBack;
   const adjustable =
     paneMode !== "closed" &&
     geometry &&
@@ -531,6 +545,7 @@ export function ChannelsFrame({
     singleThread,
     compact,
     returnInThread,
+    parked,
   });
   const unavailableThread = thread?.unavailable;
 
@@ -575,6 +590,7 @@ export function ChannelsFrame({
       singleThread,
       compact,
       returnInThread,
+      parked,
     };
     // The results heading owns focus when search replaces a collection or channel details.
     if (searchOpen) return;
@@ -650,6 +666,14 @@ export function ChannelsFrame({
     )
       threadOpener.current = lastConversationControl.current;
     if (
+      old.parked &&
+      !parked &&
+      openThread &&
+      openThread === old.openThread &&
+      (compact || singleThread)
+    )
+      threadHeading.current?.focus({ preventScroll: true });
+    else if (
       conversationFocus !== undefined &&
       conversationFocus !== old.conversationFocus
     )
@@ -707,6 +731,7 @@ export function ChannelsFrame({
     } else if (
       singleThread &&
       !old.singleThread &&
+      !parked &&
       openThread &&
       focused &&
       focused.getClientRects().length === 0 &&
@@ -741,6 +766,7 @@ export function ChannelsFrame({
     singleThread,
     compact,
     returnInThread,
+    parked,
   ]);
 
   // Keep the focused button mounted when it moves between Back and Close.
@@ -1120,8 +1146,12 @@ export function ChannelsFrame({
               <PanelState variant="empty" message={inboxPlaceholder.message} />
             </aside>
           )}
-          {!showingPanel && thread && (
-            <aside className="channels-thread" aria-labelledby={threadId}>
+          {(!showingPanel || parked) && thread && (
+            <aside
+              className="channels-thread"
+              hidden={parked}
+              aria-labelledby={threadId}
+            >
               <header className="channels-pane-head channels-thread-head">
                 {(singleThread || leadingThreadBack) && threadClose}
                 <div className="thread-heading">
@@ -1221,6 +1251,7 @@ export function ChannelsFrame({
             showingPanel && standalonePanel
               ? "details"
               : !showingPanel &&
+                  !parked &&
                   (thread || (singleThread && !conversationVisible))
                 ? "thread"
                 : "conversation"

@@ -298,6 +298,9 @@
   flex: 0 0 var(--right-choice, 400px);
   border-inline-start: 1px solid var(--divider);
 }
+.channels-thread[hidden] {
+  display: none;
+}
 .pane-resizer {
   position: absolute;
   z-index: 3;

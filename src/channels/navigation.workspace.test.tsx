@@ -1561,3 +1561,258 @@ test.each(["switch", "picker", "directory"])(
     expect(account.openRecipientConversation).not.toHaveBeenCalled();
   },
 );
+
+function mockVisibleEditor(editor: HTMLElement) {
+  // jsdom otherwise reports every editor as hidden during a resize.
+  const boxes = vi
+    .spyOn(editor, "getClientRects")
+    .mockReturnValue([new DOMRect(0, 0, 180, 48)] as unknown as DOMRectList);
+  onTestFinished(() => {
+    boxes.mockRestore();
+  });
+}
+
+test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
+  "narrowing keeps the active %s editor and both draft selections",
+  async (active) => {
+    const resize = resizeWorkspace(1194, ".workspace-window, .channels-frame");
+    const { account } = fixture({ collapsed: true });
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts:
+        channelId === root.channelId
+          ? [
+              {
+                ...root,
+                threadSummary: {
+                  replyCount: 1,
+                  participantIds: [],
+                  lastReplyAt: root.createAt + 1,
+                },
+              },
+            ]
+          : [],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const item = (await screen.findByText(root.message)).closest("article");
+    if (!item) throw Error("Missing message");
+    const open = within(item).getByRole("button", { name: /Open thread/ });
+    fireEvent.click(open);
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const panes = thread.closest(".channels-panes");
+    const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Design…",
+    });
+    const reply = await within(thread).findByRole<HTMLTextAreaElement>(
+      "textbox",
+      { name: "Reply in thread…" },
+    );
+    fireEvent.change(draft, { target: { value: "Channel draft" } });
+    fireEvent.change(reply, { target: { value: "Thread draft" } });
+    const editor = active === "channel" ? draft : reply;
+    mockVisibleEditor(editor);
+    act(() => editor.focus());
+    editor.setSelectionRange(2, 5);
+    for (const width of [820, 375, 1194, 375, 1194]) {
+      resize(width);
+      if (width < 1000)
+        expect(panes?.getAttribute("data-page")).toBe(
+          active === "channel" ? "conversation" : "thread",
+        );
+      expect(thread.hidden).toBe(width < 1000 && active === "channel");
+      expect(document.activeElement).toBe(editor);
+      expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
+      expect(draft.value).toBe("Channel draft");
+      expect(reply.value).toBe("Thread draft");
+    }
+    if (active === "channel") {
+      act(() => draft.blur());
+      expect(document.activeElement).toBe(document.body);
+      for (const width of [820, 375]) {
+        resize(width);
+        expect(thread.hidden).toBe(false);
+        expect(panes?.getAttribute("data-page")).toBe("thread");
+        resize(1194);
+      }
+      act(() => draft.focus());
+      resize(820);
+      act(() => draft.blur());
+      expect(item.hasAttribute("data-parked-thread")).toBe(true);
+      expect(open.getAttribute("aria-expanded")).toBe("false");
+      resize(1194);
+      resize(375);
+      expect(thread.hidden).toBe(false);
+      resize(1194);
+      act(() => draft.focus());
+      resize(375);
+      expect(screen.getByRole("button", { name: /^Back/ })).toBeTruthy();
+      expect(item.hasAttribute("data-parked-thread")).toBe(true);
+      expect(open.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(open);
+      expect(item.hasAttribute("data-parked-thread")).toBe(false);
+      expect(open.getAttribute("aria-expanded")).toBe("true");
+      expect(thread.hidden).toBe(false);
+      expect(document.activeElement).toBe(
+        within(thread).getByRole("heading", { name: "Thread" }),
+      );
+      expect(reply.value).toBe("Thread draft");
+      resize(1194);
+      act(() => draft.focus());
+      reply.setSelectionRange(2, 5);
+      resize(820);
+      act(() => draft.blur());
+      const results = await search();
+      expect(
+        document
+          .querySelector(".search-drawer-layer")
+          ?.getAttribute("data-surface"),
+      ).toBe("conversation");
+      fireEvent.click(results.getByRole("button", { name: "Close search" }));
+      fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Close channel info" }),
+      );
+      expect(panes?.getAttribute("data-page")).toBe("conversation");
+      expect(item.hasAttribute("data-parked-thread")).toBe(true);
+      expect(draft.value).toBe("Channel draft");
+      fireEvent.click(open);
+      expect(
+        await screen.findByRole("textbox", { name: "Reply in thread…" }),
+      ).toBe(reply);
+      expect([reply.selectionStart, reply.selectionEnd]).toEqual([2, 5]);
+      resize(1194);
+      act(() => draft.focus());
+      resize(375);
+      fireEvent.click(screen.getByRole("button", { name: /^Back/ }));
+      await screen.findByRole("main", { name: "Home" });
+      expect(panes?.querySelector(".channels-thread")).toBeNull();
+    }
+  },
+);
+
+test.skipIf(targetPlatform !== "ios").each(["permalink", "flat history"])(
+  "narrowing a reply from %s keeps its editor when the root reveals it",
+  async (source) => {
+    const resize = resizeWorkspace(1194, ".workspace-window, .channels-frame");
+    const { account } = fixture({ collapsed: source === "permalink" });
+    if (source === "flat history") {
+      account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+        posts: channelId === root.channelId ? [reply, root] : [],
+        older: { kind: "end" },
+        newer: { kind: "end" },
+        firstInaccessiblePostTime: 0,
+      }));
+      fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+      const row = (await screen.findByText(reply.message)).closest("article");
+      if (!row) throw Error("Missing reply");
+      fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+    } else {
+      vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
+      vi.mocked(getCurrentAccountId).mockResolvedValue(user);
+      const original = await screen.findByRole("textbox", {
+        name: "Message #Home…",
+      });
+      fireEvent.keyDown(original, findChannelShortcut);
+      const picker = within(
+        await screen.findByRole("dialog", { name: "Find a channel" }),
+      );
+      fireEvent.change(picker.getByRole("combobox"), {
+        target: { value: `https://example.test/_redirect/pl/${reply.id}` },
+      });
+      fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
+    }
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    await within(thread).findByText(reply.message);
+    const editor = await within(thread).findByRole<HTMLTextAreaElement>(
+      "textbox",
+      { name: "Reply in thread…" },
+    );
+    const channel = screen.getByRole("main", { name: "Design" });
+    const item = within(channel).getByText(root.message).closest("article");
+    if (!item) throw Error("Missing root");
+    const draft = within(channel).getByRole("textbox", {
+      name: "Message #Design…",
+    });
+    fireEvent.change(editor, { target: { value: "Linked reply" } });
+    editor.setSelectionRange(2, 5);
+    mockVisibleEditor(draft);
+    act(() => draft.focus());
+    expect(document.activeElement).toBe(draft);
+    resize(375);
+    expect(thread.hidden).toBe(true);
+    expect(item.hasAttribute("data-parked-thread")).toBe(true);
+    fireEvent.click(within(item).getByRole("button", { name: /Open thread/ }));
+    await waitFor(() => expect(thread.hidden).toBe(false));
+    expect(screen.getByRole("textbox", { name: "Reply in thread…" })).toBe(
+      editor,
+    );
+    expect(editor.value).toBe("Linked reply");
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
+  },
+);
+
+test.skipIf(targetPlatform !== "ios")(
+  "widening keeps a pending navigation to a different thread",
+  async () => {
+    const resize = resizeWorkspace(1194, ".workspace-window, .channels-frame");
+    const { account } = fixture({ collapsed: true });
+    const next = {
+      ...root,
+      id: "n".repeat(26),
+      message: "Second topic",
+      createAt: 456,
+      updateAt: 456,
+    };
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts: channelId === design ? [next, root] : [],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const channel = within(await screen.findByRole("main", { name: "Design" }));
+    async function open(message: string) {
+      const row = (await channel.findByText(message)).closest("article");
+      if (!row) throw Error("Missing root");
+      fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+    }
+    await open(root.message);
+    const pane = () =>
+      within(screen.getByRole("complementary", { name: "Thread" }));
+    await screen.findByRole("complementary", { name: "Thread" });
+    await pane().findByText(reply.message);
+    const draft = channel.getByRole("textbox", { name: "Message #Design…" });
+    mockVisibleEditor(draft);
+    act(() => draft.focus());
+    resize(820);
+    act(() => draft.blur());
+    let release!: () => void;
+    const pending = new Promise<void>((done) => {
+      release = done;
+    });
+    account.readThreadWindow.mockClear().mockImplementationOnce(async () => {
+      await pending;
+      return {
+        kind: "ready",
+        root: next,
+        replies: [],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      };
+    });
+    await open(next.message);
+    await waitFor(() =>
+      expect(account.readThreadWindow).toHaveBeenCalledWith(
+        expect.objectContaining({ rootId: next.id }),
+        { signal: expect.any(AbortSignal) },
+      ),
+    );
+    const signal = account.readThreadWindow.mock.calls[0][1]?.signal;
+    resize(1194);
+    await act(async () => release());
+    expect(signal?.aborted).toBe(false);
+    await waitFor(() => expect(pane().getByText(next.message)).toBeTruthy());
+  },
+);

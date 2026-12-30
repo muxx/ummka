@@ -334,6 +334,7 @@ type TimelinePostProps = {
   collapsedThreads?: boolean;
   onOpenThread?: (post: LocalPost) => void;
   expanded?: boolean;
+  parkedThread?: boolean;
 };
 
 type RowProps = Omit<TimelinePostProps, "author"> & {
@@ -646,6 +647,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
   collapsedThreads,
   onOpenThread,
   expanded = false,
+  parkedThread,
   editing,
   threadInbox,
   hasVerification,
@@ -821,6 +823,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
       }
       ref={postElement}
       data-post-id={post.id}
+      data-parked-thread={parkedThread || undefined}
       data-body-opens-thread={bodyOpensThread || undefined}
       onClick={
         bodyOpensThread
