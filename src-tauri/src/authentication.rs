@@ -91,7 +91,7 @@ pub struct NativeAuthentication {
     #[cfg(target_os = "ios")]
     password_owner: Option<uuid::Uuid>,
     #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
-    pub(crate) fixture: Option<std::sync::Arc<dyn Fn(Request) -> Response + Send + Sync>>,
+    pub(crate) fixture: Option<crate::ios_session_check::AuthFixture>,
 }
 
 impl NativeAuthentication {
@@ -252,8 +252,13 @@ impl NativeAuthentication {
         let mut response = if let Some(send) = self.fixture.clone() {
             tauri::async_runtime::spawn_blocking(move || send(request))
                 .await
-                .unwrap()
+                .unwrap()?
         } else {
+            if std::env::var("UMMKA_IOS_SESSION_CHECK").as_deref() == Ok("password-switch") {
+                crate::ios_session_check::UNEXPECTED_AUTH
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                return Err(TransportError::Network.into());
+            }
             self.http.send(request).await?
         };
         #[cfg(not(all(target_os = "ios", target_env = "sim", feature = "ios-session-check")))]

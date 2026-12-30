@@ -44,9 +44,16 @@ pub(crate) async fn exercise(stage: &str) -> Result<(), CredentialError> {
             "password draft"
         );
         assert_eq!(
-            passwords.forget_current(signed).await.unwrap(),
+            passwords.forget_current(signed.clone()).await.unwrap(),
             Removal::Removed
         );
+        assert!(
+            passwords
+                .restore(signed.account().installation(), signed.account().user_id())
+                .await
+                .is_err()
+        );
+        assert!(passwords.open_history(signed).await.is_err());
         crate::authentication::system_browser::check_saved_return(&sessions).await;
         sessions
             .activate(other.installation(), &id, "fixture-two")

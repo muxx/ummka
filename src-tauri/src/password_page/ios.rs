@@ -5,7 +5,7 @@ use super::{
 };
 use crate::authentication::{
     AuthError, Revocation, SignInError,
-    form::{PasswordFormError, PasswordResult},
+    form::{PasswordFormError, PasswordResult, PasswordStage},
 };
 use block2::RcBlock;
 use objc2_foundation::{MainThreadMarker, NSString};
@@ -29,7 +29,7 @@ unsafe extern "C" {
         appearance: i32,
         submit: *const c_void,
     ) -> bool;
-    fn UmmkaPasswordError(id: &NSString, message: &NSString, select: bool);
+    fn UmmkaPasswordStep(id: &NSString, code: bool, message: &NSString, rejected: bool);
     fn UmmkaClosePassword(id: &NSString);
 }
 
@@ -50,6 +50,7 @@ impl<R: Runtime> Drop for Page<R> {
 enum Action {
     Back,
     Submit(String, String),
+    Code(String),
 }
 
 fn open<R: Runtime>(
@@ -63,16 +64,20 @@ fn open<R: Runtime>(
             if MainThreadMarker::new().is_none() || PAGES.waiting() != Some(id) {
                 return;
             }
-            let action = RcBlock::new(move |login: *mut NSString, password: *mut NSString| {
-                // UIKit lends these strings only during the call. A nil pair means Back.
-                let value = match unsafe { (login.as_ref(), password.as_ref()) } {
-                    (Some(login), Some(password)) => {
-                        Action::Submit(login.to_string(), password.to_string())
-                    }
-                    _ => Action::Back,
-                };
-                let _ = sender.try_send(value);
-            });
+            let action = RcBlock::new(
+                move |login: *mut NSString, password: *mut NSString, code: *mut NSString| {
+                    // UIKit lends these strings only during the call. All nil means Back.
+                    let value = match unsafe { (login.as_ref(), password.as_ref(), code.as_ref()) }
+                    {
+                        (Some(login), Some(password), None) => {
+                            Action::Submit(login.to_string(), password.to_string())
+                        }
+                        (None, None, Some(token)) => Action::Code(token.to_string()),
+                        _ => Action::Back,
+                    };
+                    let _ = sender.try_send(value);
+                },
+            );
             let style = match options.appearance {
                 Appearance::System => 0,
                 Appearance::Light => 1,
@@ -96,6 +101,22 @@ fn open<R: Runtime>(
         .map_err(|_| OpenError::Unavailable)
 }
 
+impl<R: Runtime> Page<R> {
+    fn show(&self, code: bool, message: &'static str, rejected: bool) -> Result<(), OpenError> {
+        let id = self.owner.0;
+        self.window
+            .run_on_main_thread(move || unsafe {
+                UmmkaPasswordStep(
+                    &NSString::from_str(&id.to_string()),
+                    code,
+                    &NSString::from_str(message),
+                    rejected,
+                );
+            })
+            .map_err(|_| OpenError::Unavailable)
+    }
+}
+
 pub(super) async fn run<R: Runtime>(
     window: WebviewWindow<R>,
     owner: Reservation,
@@ -116,30 +137,42 @@ pub(super) async fn run<R: Runtime>(
     let outcome = loop {
         let action = tokio::select! {
             biased;
-            _ = &mut dismissed => Action::Back,
+            _ = &mut dismissed => {
+                form.cancel();
+                break Outcome::Back;
+            },
             item = actions.recv() => item.ok_or(OpenError::Unavailable)?,
         };
-        let Action::Submit(login, password) = action else {
-            form.cancel();
-            break Outcome::Back;
+        // Finish any exchange even if the owner reloads during persistence.
+        let result = match action {
+            Action::Submit(login, password) => {
+                form.submit_password(&login, password, ldap_only).await
+            }
+            Action::Code(token) => form.submit_code(&token).await,
+            Action::Back if form.back() => {
+                page.show(false, "", false)?;
+                continue;
+            }
+            Action::Back => {
+                form.cancel();
+                break Outcome::Back;
+            }
         };
-        // Do not drop a pending exchange on a page reload. The native
-        // account must finish saving or revoke the issued session.
-        let result = form.submit_password(&login, password, ldap_only).await;
-        let (en, ru, select) = match result {
+        let (en, ru, rejected) = match result {
             Ok(PasswordResult::SignedIn(account)) => {
                 break Outcome::SignedIn {
                     user_id: account.user_id().to_owned(),
                 };
             }
-            Ok(PasswordResult::SecondFactorRequired) => {
-                form.back();
-                (
-                    "This account needs a code. Code entry is not available yet.",
-                    "Для входа нужен код. Ввод кода пока недоступен.",
-                    false,
-                )
+            Ok(PasswordResult::SecondFactorRequired) => ("", "", false),
+            Err(PasswordFormError::InvalidCode) => {
+                ("Enter six digits.", "Введите шесть цифр.", false)
             }
+            Err(PasswordFormError::RejectedCode) => (
+                "Incorrect code. Enter a new code from your authenticator.",
+                "Неверный код. Введите новый из приложения.",
+                true,
+            ),
             Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
                 error,
             )))) if error.status_code == 401
@@ -211,6 +244,13 @@ pub(super) async fn run<R: Runtime>(
                     false,
                 )
             }
+            Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
+                error,
+            )))) if error.status_code >= 500 || error.status_code == 429 => (
+                "The server is busy. Try again.",
+                "Сервер занят. Попробуйте ещё раз.",
+                false,
+            ),
             Err(PasswordFormError::SignIn(SignInError::Authentication(AuthError::Transport(
                 _,
             )))) => (
@@ -241,15 +281,11 @@ pub(super) async fn run<R: Runtime>(
             Language::En => en,
             Language::Ru => ru,
         };
-        page.window
-            .run_on_main_thread(move || unsafe {
-                UmmkaPasswordError(
-                    &NSString::from_str(&id.to_string()),
-                    &NSString::from_str(message),
-                    select,
-                );
-            })
-            .map_err(|_| OpenError::Unavailable)?;
+        page.show(
+            form.stage() == PasswordStage::SecondFactor,
+            message,
+            rejected,
+        )?;
     };
     Ok(PresentationResult {
         outcome,
@@ -262,16 +298,26 @@ pub(super) async fn run<R: Runtime>(
 #[cfg(all(target_env = "sim", feature = "ios-session-check"))]
 pub(crate) async fn check<R: Runtime>(
     window: WebviewWindow<R>,
-    save: bool,
+    stage: &str,
 ) -> Result<(), OpenError> {
     use crate::{authentication::NativeAuthentication, sessions::AccountSessions};
     assert!(unsafe { UmmkaPasswordKeyboardCheck() });
+    let server = "https://chat.example.org/mattermost";
+    use crate::registry_ipc::{connect_installation, forget_installation};
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    if stage == "password-switch" {
+        connect_installation(app.clone(), server.into())
+            .await
+            .unwrap();
+    }
     let (id, dismissed) = PAGES.reserve().map_err(|_| OpenError::Busy)?;
     let owner = Reservation(id);
-    let server = "https://chat.example.org/mattermost";
     let sessions = AccountSessions::for_application("io.github.muxx.ummka.test.password".into());
     let mut client = NativeAuthentication::new(server).unwrap();
-    client.fixture = Some(Arc::new(|request| {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let busy = AtomicBool::new(true);
+    client.fixture = Some(Arc::new(move |request| {
         assert_eq!(request.url().path(), "/mattermost/api/v4/users/login");
         assert_eq!(request.method(), reqwest::Method::POST);
         let body: serde_json::Value =
@@ -284,48 +330,72 @@ pub(crate) async fn check<R: Runtime>(
             } else {
                 ""
             };
-            return response.status(401)
+            return Ok(response.status(401)
                 .body(format!(r#"{{"id":"api.user.check_user_login_attempts.too_many{suffix}.app_error","status_code":401}}"#))
-                .unwrap().into();
-        }
-        if body["password"] == "challenge" {
-            return response
-                .status(401)
-                .body(r#"{"id":"mfa.validate_token.authenticate.app_error","status_code":401}"#)
-                .unwrap()
-                .into();
+                .unwrap().into());
         }
         if body["password"] == "alternate" {
-            return response
+            return Ok(response
                 .status(401)
                 .body(r#"{"id":"api.user.login.invalid_credentials_sso","status_code":401}"#)
                 .unwrap()
-                .into();
+                .into());
         }
         if body["password"] == "disabled-user" {
-            return response
+            return Ok(response
                 .status(401)
                 .body(r#"{"id":"api.user.login.inactive.app_error","status_code":401}"#)
                 .unwrap()
-                .into();
+                .into());
         }
         if body["password"] == "fixture" {
-            return response.status(401)
+            return Ok(response.status(401)
                 .body(r#"{"id":"api.user.login.invalid_credentials_email_username","status_code":401}"#)
-                .unwrap().into();
+                .unwrap().into());
         }
         assert!(body["password"] == " valid ");
-        response
+        match body["token"].as_str() {
+            None => {
+                return Ok(response
+                    .status(400)
+                    .body(r#"{"id":"mfa.validate_token.authenticate.app_error","status_code":400}"#)
+                    .unwrap()
+                    .into());
+            }
+            Some("246810") if busy.swap(false, Ordering::Relaxed) => {
+                return Err(crate::native_http::TransportError::Network);
+            }
+            Some("456789") if busy.swap(false, Ordering::Relaxed) => {
+                return Ok(response.status(503).body("{}").unwrap().into());
+            }
+            Some("123456" | "456789") => {
+                return Ok(response
+                    .status(401)
+                    .body(
+                        r#"{"id":"api.user.check_user_mfa.bad_code.app_error","status_code":401}"#,
+                    )
+                    .unwrap()
+                    .into());
+            }
+            Some("987654") => {
+                return Ok(response.status(401)
+                    .body(r#"{"id":"api.user.login.invalid_credentials_email_username","status_code":401}"#)
+                    .unwrap().into());
+            }
+            Some("246810") => (),
+            _ => panic!("unexpected code in simulator fixture"),
+        }
+        Ok(response
             .header("Token", "fixture-password-token")
             .body(format!(r#"{{"id":"{}"}}"#, "b".repeat(26)))
             .unwrap()
-            .into()
+            .into())
     }));
     let form = Arc::new(PasswordForm::new(
         client.for_password_page(id),
         sessions.clone(),
     ));
-    let options = Presentation {
+    let options = |server: &str| Presentation {
         server_url: server.into(),
         site_name: "Северное сияние".into(),
         login_label: "Почта или имя пользователя".into(),
@@ -334,10 +404,55 @@ pub(crate) async fn check<R: Runtime>(
         password_identifiers: vec![LoginIdentifier::Email, LoginIdentifier::Username],
         language: Language::Ru,
     };
-    use tauri::Manager;
-    let app = window.app_handle().clone();
-    let result = run(window, owner, options, form, dismissed).await?;
-    if save {
+    if stage == "password-switch" {
+        let signal =
+            crate::ios_session_check::BrowserSignal::new(c"app.ummka.check.switch").unwrap();
+        let reopen =
+            crate::ios_session_check::BrowserSignal::new(c"app.ummka.check.reopen").unwrap();
+        let other = "https://other.example.test";
+        let change = async {
+            signal.wait().await.unwrap();
+            assert_eq!(form.stage(), PasswordStage::SecondFactor);
+            connect_installation(app.clone(), other.into())
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(
+            run(window, owner, options(server), form.clone(), dismissed),
+            change
+        );
+        assert!(matches!(result?.outcome, Outcome::Back));
+        assert_eq!(form.stage(), PasswordStage::Cancelled);
+        assert_eq!(
+            form.submit_code("246810").await,
+            Err(PasswordFormError::Unavailable)
+        );
+        // Enter through the command that checks the selected installation and
+        // creates its own client. The simulator rejects any inherited request.
+        // The dismissal runs on the main queue. Wait until XCTest observes it
+        // before presenting the new installation's password method.
+        reopen.wait().await.unwrap();
+        let result = super::present_password_sign_in(
+            app.get_webview_window("main").unwrap().as_ref().clone(),
+            Presentation {
+                site_name: "Юг".into(),
+                login_label: "Почта".into(),
+                password_identifiers: vec![LoginIdentifier::Email],
+                ..options(other)
+            },
+            tauri::ipc::Channel::new(|_| Ok(())),
+        )
+        .await?;
+        assert!(matches!(result.outcome, Outcome::Back));
+        assert!(!crate::ios_session_check::UNEXPECTED_AUTH.load(Ordering::SeqCst));
+        for base in [other, server] {
+            assert!(sessions.current_account_id(base).await.unwrap().is_none());
+            forget_installation(app.clone(), base.into()).await.unwrap();
+        }
+        return Ok(());
+    }
+    let result = run(window, owner, options(server), form, dismissed).await?;
+    if stage == "password-login" {
         assert!(
             matches!(result.outcome, Outcome::SignedIn { user_id } if user_id == "b".repeat(26))
         );
@@ -382,15 +497,15 @@ async fn check_superseded<R: Runtime>(
         let response = tauri::http::Response::builder();
         if request.url().path() == "/mattermost/api/v4/users/logout" {
             assert!(request.headers()["authorization"] == "Bearer late-grant");
-            return response.body(r#"{"status":"OK"}"#).unwrap().into();
+            return Ok(response.body(r#"{"status":"OK"}"#).unwrap().into());
         }
         assert_eq!(request.url().path(), "/mattermost/api/v4/users/login");
         tauri::async_runtime::block_on(connect_installation(change.clone(), other.into())).unwrap();
-        response
+        Ok(response
             .header("Token", "late-grant")
             .body(format!(r#"{{"id":"{}"}}"#, "b".repeat(26)))
             .unwrap()
-            .into()
+            .into())
     }));
     let form = PasswordForm::new(client, sessions.clone());
     assert!(matches!(

@@ -2,6 +2,17 @@
 use tauri::{Manager, Runtime, Webview};
 const STAGE: &str = "UMMKA_IOS_SESSION_CHECK";
 
+// The switch test runs in its own process. PasswordForm can turn a failed
+// request into a recoverable error, so remember attempts until the final check.
+pub(crate) static UNEXPECTED_AUTH: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) type AuthFixture = std::sync::Arc<
+    dyn Fn(reqwest::Request) -> Result<reqwest::Response, crate::native_http::TransportError>
+        + Send
+        + Sync,
+>;
+
 // Only the two public installation requests from the methods-screen test.
 pub(crate) fn profile(
     request: &reqwest::Request,
@@ -47,13 +58,16 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
     let Ok(stage) = std::env::var(STAGE) else {
         return;
     };
-    if !matches!(stage.as_str(), "browser" | "password" | "password-login") {
+    if !matches!(
+        stage.as_str(),
+        "browser" | "password" | "password-login" | "password-switch"
+    ) {
         return;
     }
     let window = view.get_webview_window("main").unwrap();
     tauri::async_runtime::spawn(async move {
         let passed = if stage != "browser" {
-            crate::password_page::check_ios(window, stage == "password-login")
+            crate::password_page::check_ios(window, &stage)
                 .await
                 .is_ok()
         } else {

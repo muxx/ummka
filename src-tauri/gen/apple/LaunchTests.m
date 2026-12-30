@@ -156,14 +156,98 @@
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт деактивирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
     [app typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];
-    [secret typeText:@"challenge"];
+    [secret typeText:@" valid "];
     [submit tap];
-    XCTAssertTrue([app.staticTexts[@"Для входа нужен код. Ввод кода пока недоступен."] waitForExistenceWithTimeout:10]);
+    XCUIElement *code = app.textFields[@"verification-code"];
+    XCUIElement *confirm = app.buttons[@"Подтвердить"];
+    XCUIElement *retry = app.buttons[@"Повторить"];
+    XCTAssertTrue([code waitForExistenceWithTimeout:10]);
+    XCTAssertTrue([code.label containsString:@"boris"]);
+    XCTAssertFalse(secret.exists);
+    XCTAssertFalse(confirm.enabled);
+    XCTAttachment *challenge = [XCTAttachment attachmentWithScreenshot:app.screenshot];
+    challenge.name = @"CodeEntry";
+    challenge.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:challenge];
+    [code tap];
+    [app typeText:@"\n"];
+    XCTAssertTrue([app.staticTexts[@"Введите код из приложения."] waitForExistenceWithTimeout:5]);
+    [app typeText:@"12345"];
+    XCTAssertFalse(confirm.enabled);
+    [app typeText:@"\n"];
+    XCTAssertTrue([app.staticTexts[@"Код состоит из 6 цифр."] waitForExistenceWithTimeout:5]);
+    [code typeText:@"6"];
+    XCTAssertTrue(confirm.enabled);
+    [app typeText:@"\n"];
+    XCTAssertTrue([app.staticTexts[@"Неверный код. Введите новый из приложения."] waitForExistenceWithTimeout:10]);
+    XCTAssertFalse(confirm.enabled);
+    [code typeText:@"456789"];
+    [confirm tap];
+    XCTAssertTrue([app.staticTexts[@"Сервер занят. Попробуйте ещё раз."] waitForExistenceWithTimeout:10]);
+    XCTAssertEqualObjects(code.value, @"456789");
+    XCTAssertTrue(retry.enabled);
+    [retry tap];
+    XCTAssertTrue([app.staticTexts[@"Неверный код. Введите новый из приложения."] waitForExistenceWithTimeout:10]);
+    XCTAssertFalse(confirm.enabled);
+    [code typeText:@"987654"];
+    [confirm tap];
+    XCUIElement *refusal = app.staticTexts[@"Проверьте логин и пароль."];
+    XCTAssertTrue([refusal waitForExistenceWithTimeout:10]);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(refusal.frame), CGRectGetMinY(login.frame));
+    XCTAssertTrue(secret.hittable);
+    CGFloat passwordTop = CGRectGetMinY(app.buttons[@"Назад"].frame) + 48;
+    XCTAssertGreaterThanOrEqual(CGRectGetMinY(secret.frame), passwordTop - 1);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(secret.frame), passwordTop + 121);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(secret.frame), CGRectGetMinY(keyboard.frame));
+    XCTAssertFalse(submit.enabled);
+    XCTAssertEqualObjects(login.value, @" boris");
+    [secret typeText:@" valid "];
+    [submit tap];
+    XCTAssertTrue([code waitForExistenceWithTimeout:10]);
+    XCTAssertFalse(confirm.enabled);
+    [app.buttons[@"Назад"] tap];
+    XCTAssertTrue([secret waitForExistenceWithTimeout:10]);
+    XCTAssertEqualObjects(login.value, @" boris");
+    XCTAssertFalse(submit.enabled);
     [self expectPasswordResult];
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
     [app terminate];
+    app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-switch"};
+    [app launch];
+    XCTAssertTrue([login waitForExistenceWithTimeout:60]);
+    [login tap];
+    [login typeText:@"boris"];
+    [secret tap];
+    [secret typeText:@" valid "];
+    [submit tap];
+    XCTAssertTrue([code waitForExistenceWithTimeout:10]);
+    [code typeText:@"456789"];
+    [confirm tap];
+    XCTAssertTrue([app.staticTexts[@"Сервер занят. Попробуйте ещё раз."] waitForExistenceWithTimeout:10]);
+    XCTAssertEqualObjects(code.value, @"456789");
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+    CGFloat top = CGRectGetMinY(app.buttons[@"Назад"].frame) + 48;
+    for (XCUIElement *item in @[code, retry]) {
+        XCTAssertGreaterThanOrEqual(CGRectGetMinY(item.frame), top - 1);
+        XCTAssertLessThanOrEqual(CGRectGetMaxY(item.frame), top + 241);
+    }
+    [self expectPasswordResult];
+    XCTAssertEqual(notify_post("app.ummka.check.switch"), NOTIFY_STATUS_OK);
+    XCTAssertTrue([code waitForNonExistenceWithTimeout:10]);
+    XCTAssertEqual(notify_post("app.ummka.check.reopen"), NOTIFY_STATUS_OK);
+    XCUIElement *otherLogin = app.textFields[@"Почта"];
+    XCTAssertTrue([otherLogin waitForExistenceWithTimeout:15], @"%@", app.debugDescription);
+    XCTAssertTrue(secret.exists);
+    XCTAssertFalse([otherLogin.value length]);
+    XCTAssertFalse([secret.value length]);
+    XCTAssertFalse(submit.enabled);
+    [app.buttons[@"Назад"] tap];
+    XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
+    [self waitForExpectationsWithTimeout:20 handler:nil];
+    [app terminate];
+
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-login"};
     [app launch];
     XCTAssertTrue([login waitForExistenceWithTimeout:60]);
@@ -185,10 +269,46 @@
     [secret typeText:@" valid "];
     [self expectPasswordResult];
     [submit tap];
-    XCTAssertTrue([secret waitForNonExistenceWithTimeout:20]);
+    XCTAssertTrue([code waitForExistenceWithTimeout:10]);
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(code.frame), CGRectGetMinY(keyboard.frame));
+    XCTAttachment *large = [XCTAttachment attachmentWithScreenshot:app.screenshot];
+    large.name = @"DarkCode";
+    large.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:large];
+    [code tap];
+    XCTDarwinNotificationExpectation *pasting = [[XCTDarwinNotificationExpectation alloc]
+        initWithNotificationName:@"app.ummka.check.pasting"];
+    XCTAssertEqual(notify_post("app.ummka.check.paste"), NOTIFY_STATUS_OK);
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[pasting] timeout:5], XCTWaiterResultCompleted);
+    XCTNSPredicateExpectation *pasted = [[XCTNSPredicateExpectation alloc]
+        initWithPredicate:[NSPredicate predicateWithFormat:@"enabled == YES"] object:confirm];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[pasted] timeout:8], XCTWaiterResultCompleted, @"%@", code.debugDescription);
+    XCTAssertEqualObjects(code.value, @"246810");
+    BOOL phone = CGRectGetWidth(app.frame) < 520;
+    if (phone) {
+        XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeLeft;
+        XCTAssertGreaterThan(CGRectGetWidth(app.frame), CGRectGetHeight(app.frame));
+    }
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (attempt) {
+            XCTAssertTrue([app.staticTexts[@"Проверьте связь и повторите вход."] waitForExistenceWithTimeout:10]);
+        }
+        XCUIElement *action = attempt ? retry : confirm;
+        XCTAssertEqualObjects(code.value, @"246810");
+        XCTAssertTrue(action.enabled);
+        XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+        for (XCUIElement *item in @[code, action]) {
+            XCTAssertGreaterThanOrEqual(CGRectGetMinY(item.frame), CGRectGetMaxY(app.buttons[@"Назад"].frame));
+            XCTAssertLessThanOrEqual(CGRectGetMaxY(item.frame), CGRectGetMinY(keyboard.frame));
+        }
+        [action tap];
+    }
+    XCTAssertTrue([code waitForNonExistenceWithTimeout:20]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
     [app terminate];
 
+    if (phone) XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
     // Start from the regular WebView. Only the config and license HTTP
     // responses are synthetic. Tap through the actual IPC and registry gate.
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-method"};

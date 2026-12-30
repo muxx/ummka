@@ -32,8 +32,8 @@ if [[ $# == 2 ]]; then
             "simctl delete") echo "delete $3" >> events ;;
             "xcresulttool export")
                 mkdir -p "$7"
-                echo '[{"attachments":[{"suggestedHumanReadableName":"PasswordEntry_1.png","exportedFileName":"id.png"},{"suggestedHumanReadableName":"DarkPassword_1.png","exportedFileName":"dark.png"}]}]' > "$7/manifest.json"
-                touch "$7/id.png" "$7/dark.png" ;;
+                echo '[{"attachments":[{"suggestedHumanReadableName":"PasswordEntry_1.png","exportedFileName":"id.png"},{"suggestedHumanReadableName":"DarkPassword_1.png","exportedFileName":"dark.png"},{"suggestedHumanReadableName":"CodeEntry.png","exportedFileName":"code.png"},{"suggestedHumanReadableName":"DarkCode.png","exportedFileName":"large.png"}]}]' > "$7/manifest.json"
+                touch "$7/id.png" "$7/dark.png" "$7/code.png" "$7/large.png" ;;
             "xcresulttool get")
                 if [[ $scenario == empty ]]; then
                     echo '{"result":"Passed","totalTestCount":0,"passedTests":0,"skippedTests":0}'
@@ -51,6 +51,7 @@ if [[ $# == 2 ]]; then
         if [[ $scenario != password-error ]]; then
             echo passed > "$device/tmp/session-password"
             echo passed > "$device/tmp/session-password-login"
+            echo passed > "$device/tmp/session-password-switch"
         fi
         if [[ $scenario == failed && "$*" == *iPad* ]]; then return 65; fi
     }
