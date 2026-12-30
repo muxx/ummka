@@ -670,14 +670,26 @@ async function renderPair(
       down.status !== "end" ||
       confirmed === undefined ||
       completed.join() !== (first === "up" ? "up,down" : "down,up") ||
-      (target &&
-        (gap() ||
-          !host.querySelector(
-            `article[data-post-id="${saved[count - 1].id}"]`,
-          ))) ||
+      (target && gap()) ||
       !reader.hasCheckedOpening()
     )
       throw Error("Missing paired content " + [confirmed, completed]);
+    if (target) {
+      const expected = [...saved, target];
+      const mounted = host.querySelectorAll<HTMLElement>(
+        ".thread-reply article[data-post-id]",
+      );
+      if (
+        mounted.length !== expected.length ||
+        expected.some(
+          (reply, index) => mounted[index].dataset.postId !== reply.id,
+        )
+      )
+        throw Error(
+          "Wrong notification reply sequence " +
+            [first, mounted.length, expected.length],
+        );
+    }
     return confirmed;
   } finally {
     gateUp.release();
