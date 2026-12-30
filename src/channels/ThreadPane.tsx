@@ -118,6 +118,7 @@ import {
   type RemovedThreadRoot,
   type ReplyPageObserver,
   type StoredThreadSeed,
+  threadJumpPost,
 } from "./thread-reply-window.ts";
 import {
   playThreadSelectionMotion,
@@ -497,6 +498,28 @@ export function ThreadPane(props: Props) {
       if (removedRoot) {
         // The signed deletion can be known before a body or an interval exists.
         setOpening({ post: removedRoot, current, handoff });
+        return;
+      }
+      if (initial.takeThreadSeed) {
+        // A publication expired the handoff. Never use the captured permalink
+        // body as a substitute for the replacement history window.
+        const address = {
+          channelId: initial.post.channelId,
+          teamId,
+          rootId,
+          collapsedThreads,
+        };
+        const seed =
+          snapshot.kind === "ready" &&
+          savedThreadSeed(connection, address, snapshot);
+        const post = seed && threadJumpPost(seed, address, initial.post.id);
+        if (!seed || !post) {
+          unwatch();
+          publishLocalRead(false);
+          return;
+        }
+        publishLocalRead(true);
+        setOpening({ post, seed, current, handoff });
         return;
       }
       publishLocalRead(snapshot.kind === "ready");

@@ -380,33 +380,74 @@ function HeldPane({
   return ready ? children : null;
 }
 
-test("a delayed pane takes the prepared replies after the selection completes", async () => {
-  const { account, back } = await leaveReply();
-  const Pane = threadPane.ThreadPane;
-  let mount: (() => void) | undefined;
-  const gate = vi
-    .spyOn(threadPane, "ThreadPane")
-    .mockImplementation((props) => (
-      <HeldPane
-        release={(show) => {
-          mount = show;
-        }}
-      >
-        <Pane {...props} />
-      </HeldPane>
-    ));
-  network(false);
-  try {
-    fireEvent.click(back);
-    await waitFor(() => expect(mount).toBeDefined());
-    account.readThreadWindow.mockResolvedValue({ kind: "missing" });
-    await act(async () => mount?.());
-    await focused();
-    expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
-  } finally {
-    gate.mockRestore();
-  }
-});
+test.each(["unchanged", "expired offline", "expired online"])(
+  "a delayed pane takes the prepared replies (%s)",
+  async (mode) => {
+    const { account, back } = await leaveReply();
+    const Pane = threadPane.ThreadPane;
+    let mount: (() => void) | undefined;
+    const gate = vi
+      .spyOn(threadPane, "ThreadPane")
+      .mockImplementation((props) => (
+        <HeldPane
+          release={(show) => {
+            mount = show;
+          }}
+        >
+          <Pane {...props} />
+        </HeldPane>
+      ));
+    if (mode !== "expired online") network(false);
+    try {
+      fireEvent.click(back);
+      await waitFor(() => expect(mount).toBeDefined());
+      if (mode !== "unchanged") {
+        act(() =>
+          account.notifyChannelHistoryChanged(design, undefined, [
+            { ...origin, kind: "save", message: "Edited" },
+          ]),
+        );
+      }
+      const windowRead = account.readThreadWindow.getMockImplementation();
+      const signed = account.readThreadPage.getMockImplementation();
+      if (!windowRead || !signed) throw new Error("Missing fixtures");
+      const hold = deferred();
+      account.readThreadWindow.mockResolvedValue({ kind: "missing" });
+      account.readThreadPage.mockImplementation(async (...args) => {
+        await hold.promise;
+        account.readThreadWindow.mockImplementation(windowRead);
+        return signed(...args);
+      });
+      await act(async () => mount?.());
+      if (mode === "expired offline") {
+        await screen.findByText("Couldn’t go back: you’re offline");
+        expect(
+          screen.queryByRole("link", { name: "Continue to the root" }),
+        ).toBeNull();
+        expect(observedReadingHistory().getSnapshot()?.postId).toBe(reply.id);
+        gate.mockRestore();
+        network(true);
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Try again" }),
+        );
+      }
+      if (mode !== "unchanged") {
+        await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+        expect(
+          screen.queryByRole("link", { name: "Continue to the root" }),
+        ).toBeNull();
+        gate.mockRestore();
+      }
+      await act(async () => hold.resolve());
+      await focused();
+      if (mode === "unchanged")
+        expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
+      else expect(account.readPostDestination).toHaveBeenCalled();
+    } finally {
+      gate.mockRestore();
+    }
+  },
+);
 
 test("an edit during cross-team verification reopens both windows offline", async () => {
   const { account, source } = publishedConversation(

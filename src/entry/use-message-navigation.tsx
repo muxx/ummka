@@ -129,6 +129,7 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
+    retry?: () => void;
     savedWindow?: Pick<
       ReturnType<typeof watchChannelReturn>,
       "takeThread" | "close"
@@ -241,6 +242,11 @@ export type MessageNavigation = {
     back: (
       collapsedThreads: boolean,
       inbox?: ActiveInbox,
+      scope?: ChannelReturnScope,
+    ) => void;
+    expired?: (
+      requestId: number,
+      collapsedThreads: boolean,
       scope?: ChannelReturnScope,
     ) => void;
     landed: (requestId: number, notice?: PublishedLinkLanding) => void;
@@ -1312,6 +1318,9 @@ export function useMessageNavigation(
                 thread,
                 threadRoot,
                 fromHistory: !!cached,
+                retry: cached?.seed
+                  ? publishedReading.prepareRetry(origin)
+                  : undefined,
                 savedWindow: watch,
               },
               ...(origin.collection?.kind === "saved-team" && {
@@ -1528,6 +1537,28 @@ export function useMessageNavigation(
               : undefined,
           notice: readingNotice,
           back: returnToReading,
+          expired(id, collapsedThreads, scope) {
+            const saved = position?.readingReturn;
+            if (
+              !saved?.retry ||
+              position?.request.requestId !== id ||
+              counter.current !== id
+            )
+              return;
+            saved.retry();
+            if (publishedReading.getSnapshot() !== saved.origin) return;
+            setPosition(null);
+            const team = directory?.teams.find(
+              ({ id }) => id === saved.origin.teamId,
+            );
+            if (!navigator.onLine || !team) {
+              setReadingNotice(team ? "offline" : "unavailable");
+              return;
+            }
+            if (current.current?.kind === "saved-history")
+              current.current = null;
+            void returnToReading(collapsedThreads, undefined, scope, team);
+          },
           landed(requestId: number, notice?: PublishedLinkLanding) {
             if (position?.request.requestId !== requestId) return;
             if (notice) setReadingNotice(notice);

@@ -471,6 +471,8 @@ export function createPublishedReadingHistory(account: Account) {
         ...history.capture(origin),
       };
     },
+    prepareRetry: (origin: PublishedReadingOrigin) =>
+      history.capture(origin).shown,
     interrupt: history.interrupt,
     leaveInboxThread() {
       history.interrupt();
