@@ -51,7 +51,7 @@ function reverseScroll(pane: HTMLElement) {
 
 // Only the browser can reproduce a range clamp between two style changes.
 // Sample on successive frames, including the first one after resize delivery.
-async function resizeCards(pane: HTMLElement) {
+async function resizeCards(pane: HTMLElement, commit: () => void) {
   const articles = pane.querySelectorAll("article[data-post-id]");
   const tail = articles[articles.length - 1];
   const cards = pane.querySelectorAll<HTMLElement>("[data-published-card]");
@@ -71,13 +71,15 @@ async function resizeCards(pane: HTMLElement) {
     "early",
     "reverse",
     "small",
+    "commit",
     "delivered",
     "fraction",
   ]) {
     const fraction = mode === "fraction";
     if (fraction && pane.style.zoom === "1") return;
     const manual = mode !== "end" && !fraction;
-    const growth = mode === "small" || mode === "delivered" ? 102 : 237;
+    const growth =
+      mode === "early" || mode === "reverse" || !manual ? 237 : 102;
     first.style.paddingBottom = fraction ? "109px" : "110px";
     second.style.paddingBottom = fraction ? "11px" : "10px";
     await frame();
@@ -115,10 +117,12 @@ async function resizeCards(pane: HTMLElement) {
     void pane.scrollHeight;
     if (pane.scrollTop !== before)
       throw Error(`Intermediate clamp ${label} ${mode}`);
-    if (mode === "reverse" || mode === "small") reverseScroll(pane);
+    if (mode === "reverse" || mode === "small" || mode === "commit")
+      reverseScroll(pane);
     const top = pane.scrollTop;
     if (manual && top >= bottom) throw Error(`No manual movement ${label}`);
     second.style.paddingBottom = `${10 + growth}px`;
+    if (mode === "commit") commit();
     for (let i = 0; i < 3; i++) {
       await frame();
       if (Math.abs(pane.scrollHeight - extent - (growth - 100)) > 1)
@@ -197,58 +201,63 @@ export async function checkFeedResize(host: HTMLElement) {
   const root = createRoot(container);
   try {
     for (const thread of [false, true]) {
-      flushSync(() =>
-        root.render(
-          thread ? (
-            <ThreadFeed
-              paneVisible
-              reader={reader}
-              state={reader.getSnapshot()}
-              messages={replies}
-              label="Replies"
-              online={false}
-              locale="en"
-              outgoingTail={false}
-              placeOpeningAtEnd
-              newOpeningUnread={false}
-              canPageRemote={false}
-              waitingForMark={false}
-              openingAtUnread={false}
-              checkingSavedUnread={false}
-            >
-              {replies.map((post) => (
-                <div key={post.id} className="thread-reply">
-                  <article data-post-id={post.id} style={{ paddingBlock: 20 }}>
-                    {post.message}
-                    {post.cards.length > 0 && (
-                      <div data-published-card="0">Checks</div>
-                    )}
-                  </article>
-                </div>
-              ))}
-            </ThreadFeed>
-          ) : (
-            <ChannelTimeline
-              channelId={channelId}
-              locale="en"
-              offline={false}
-              author={() => ({ name: "Ada Example" })}
-              page={{
-                posts: rows.slice().reverse(),
-                older: { kind: "end" },
-                newer: { kind: "end" },
-                firstInaccessiblePostTime: 0,
-              }}
-            />
+      const commit = () =>
+        flushSync(() =>
+          root.render(
+            thread ? (
+              <ThreadFeed
+                paneVisible
+                reader={reader}
+                state={reader.getSnapshot()}
+                messages={replies}
+                label="Replies"
+                online={false}
+                locale="en"
+                outgoingTail={false}
+                placeOpeningAtEnd
+                newOpeningUnread={false}
+                canPageRemote={false}
+                waitingForMark={false}
+                openingAtUnread={false}
+                checkingSavedUnread={false}
+              >
+                {replies.map((post) => (
+                  <div key={post.id} className="thread-reply">
+                    <article
+                      data-post-id={post.id}
+                      style={{ paddingBlock: 20 }}
+                    >
+                      {post.message}
+                      {post.cards.length > 0 && (
+                        <div data-published-card="0">Checks</div>
+                      )}
+                    </article>
+                  </div>
+                ))}
+              </ThreadFeed>
+            ) : (
+              <ChannelTimeline
+                channelId={channelId}
+                locale="en"
+                offline={false}
+                author={() => ({ name: "Ada Example" })}
+                page={{
+                  posts: rows.slice().reverse(),
+                  older: { kind: "end" },
+                  newer: { kind: "end" },
+                  firstInaccessiblePostTime: 0,
+                }}
+              />
+            ),
           ),
-        ),
-      );
+        );
+      commit();
       const pane = container.querySelector<HTMLElement>(".timeline-scroll");
       if (!pane) throw Error("Missing resize pane");
       pane.style.overflowY = "scroll";
       for (const zoom of [1, 1.25]) {
         pane.style.zoom = String(zoom);
-        await resizeCards(pane);
+        await resizeCards(pane, commit);
       }
     }
   } finally {

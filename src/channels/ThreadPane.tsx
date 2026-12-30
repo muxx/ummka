@@ -2588,6 +2588,13 @@ type FeedPlace = ThreadReadingPlace & {
   fragment?: ReadingFragment;
   manualGap?: boolean;
 };
+
+// React can commit between a resize and its observer delivery. Both paths
+// must honor the same reading anchor. New replies have their own policy.
+function followsThreadResize(place: FeedPlace) {
+  return place.atEnd && !place.manualGap;
+}
+
 type FeedSnapshot = {
   focused?: HTMLElement;
   revealUnread?: () => void;
@@ -2831,8 +2838,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         pane,
         place,
         this.confirmedOnReturn,
-        place.atEnd &&
-          !place.manualGap &&
+        followsThreadResize(place) &&
           !this.openingLink &&
           this.props.state.down.status === "end",
       );
@@ -3697,7 +3703,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.watchContent(pane);
     const { state } = this.props;
     const liveEnd =
-      place.atEnd &&
+      followsThreadResize(place) &&
       previous.state.down.status === "end" &&
       state.down.status === "end";
     const { openingAnchor, followsReply } = snapshot;
