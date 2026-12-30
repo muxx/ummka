@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -129,6 +130,11 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
+    retry?: () => void;
+    savedWindow?: Pick<
+      ReturnType<typeof watchChannelReturn>,
+      "takeThread" | "close"
+    >;
     thread?: ReturnType<typeof openThreadReplyWindow>;
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
@@ -282,7 +288,9 @@ export function useMessageNavigation(
   );
   const [readingNotice, setReadingNotice] = useState<ReadingNotice>();
   const readingThread = position?.readingReturn?.thread;
+  const savedWindow = position?.readingReturn?.savedWindow;
   useLayoutEffect(() => () => readingThread?.close(), [readingThread]);
+  useLayoutEffect(() => () => savedWindow?.close(), [savedWindow]);
   const [savedReturn, setSavedReturn] = useState<SavedCollectionReturn | null>(
     null,
   );
@@ -880,11 +888,33 @@ export function useMessageNavigation(
       if (current.current?.controller === task) current.current = null;
     }
   }
+  // Either reader can lose its prepared window. Recover against the
+  // selected team at mount, which may differ from the team we left.
+  const retrySigned = useEffectEvent(
+    (
+      origin: PublishedReadingOrigin,
+      collapsedThreads: boolean,
+      scope?: ChannelReturnScope,
+    ) => {
+      if (!navigator.onLine) {
+        setReadingNotice("offline");
+        return;
+      }
+      const team = directory?.teams.find(({ id }) => id === origin.teamId);
+      if (!team) {
+        setReadingNotice("unavailable");
+        return;
+      }
+      if (current.current?.kind === "saved-history") current.current = null;
+      void returnToReading(collapsedThreads, undefined, scope, team);
+    },
+  );
   async function returnToReading(
     collapsedThreads: boolean,
     inbox?: ActiveInbox,
     scope?: ChannelReturnScope,
-  ) {
+    signedFallback?: JoinedTeam,
+  ): Promise<void> {
     if (
       !connection ||
       !directory?.selectedTeam ||
@@ -935,9 +965,9 @@ export function useMessageNavigation(
       scope.teamId === directory.selectedTeam &&
       !previous.inbox &&
       !previous.collection &&
-      !previous.rootId &&
       scope.channelId &&
-      (scope.teamId !== previous.teamId ||
+      (previous.rootId ||
+        scope.teamId !== previous.teamId ||
         scope.channelId !== previous.channelId)
         ? scope
         : undefined;
@@ -950,7 +980,10 @@ export function useMessageNavigation(
     const task = new AbortController();
     current.current = {
       controller: task,
-      kind: channel || (mounted && !mounted.post) ? "saved-history" : "reading",
+      kind:
+        !signedFallback && (channel || (mounted && !mounted.post))
+          ? "saved-history"
+          : "reading",
     };
     setReadingNotice("busy");
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
@@ -1040,12 +1073,12 @@ export function useMessageNavigation(
           return;
         }
       }
-      let sourceTeam: JoinedTeam | undefined;
+      let sourceTeam = signedFallback;
       const result = await publishedReading.prepareReturn(
         task.signal,
         mounted,
         local?.reader.signal,
-        channel
+        channel && !signedFallback
           ? async (origin, signal, commit) => {
               attemptSignal = signal;
               watch = watchChannelReturn(connection, origin, () => {
@@ -1087,7 +1120,8 @@ export function useMessageNavigation(
         }
         return;
       }
-      const { origin, post, threadRoot, signal, commit } = result;
+      const { origin, signal, commit } = result;
+      let { post, threadRoot } = result;
       attemptSignal = signal;
       consume = commit;
       function unavailable() {
@@ -1179,7 +1213,7 @@ export function useMessageNavigation(
         }
         prepared = result;
       }
-      if (threadRoot) {
+      if (threadRoot && !cached) {
         const reader = openThreadReplyWindow(
           threadHistoryAccount(connection, team.id),
           {
@@ -1213,8 +1247,9 @@ export function useMessageNavigation(
       // Selecting the sidebar and the team are separate writes. A newer
       // sidebar can withdraw access between them without a history event.
       let refused = false;
+      let lostInterval = false;
       let acceptedSidebar = sidebar;
-      const verify =
+      const verifyTeam =
         channel && team.id !== fromTeam
           ? async () => {
               // Read team selection and channel membership atomically. A
@@ -1244,6 +1279,39 @@ export function useMessageNavigation(
               return true;
             }
           : undefined;
+      // Before consuming Back, replace both windows if a publication
+      // overtook the sidebar write. A root address alone opens the channel.
+      const verify =
+        channel && cached?.seed && watch
+          ? async () => {
+              if (verifyTeam && !(await verifyTeam())) return false;
+              if (watch?.retryMiss()) {
+                const fresh = await savedLinkReturn(
+                  connection,
+                  origin,
+                  { ...channel, teamId: team.id },
+                  collapsedThreads,
+                  signal,
+                  watch.retryMiss,
+                );
+                if (fresh.kind !== "ready" || !fresh.seed) {
+                  refused = fresh.kind === "unavailable";
+                  lostInterval = fresh.kind === "missing";
+                  return false;
+                }
+                post = fresh.post;
+                threadRoot = fresh.seed.root;
+                acceptedSidebar = fresh.sidebar;
+                prepared = { ...fresh.prepared, takeSaved: watch.take };
+                watch.holdThread(fresh.seed);
+                // Membership can change during the replacement read. Leave
+                // any further edits visible to the timeline handoff.
+                if (verifyTeam) return verifyTeam();
+              }
+              return true;
+            }
+          : verifyTeam;
+      if (cached?.seed) watch?.holdThread(cached.seed);
       if (
         !(await selectTeam(
           team,
@@ -1251,6 +1319,16 @@ export function useMessageNavigation(
           () => {
             if (!commit()) return;
             presented = true;
+            const rearm = cached?.seed && publishedReading.prepareRetry(origin);
+            const retry =
+              rearm &&
+              (() => {
+                if (counter.current !== requestId) return;
+                rearm();
+                if (publishedReading.getSnapshot() !== origin) return;
+                setPosition(null);
+                retrySigned(origin, collapsedThreads, scope);
+              });
             setPosition({
               request: {
                 kind: "focus",
@@ -1258,7 +1336,10 @@ export function useMessageNavigation(
                 rid: connection.rid,
                 teamId: team.id,
                 post,
-                prepared,
+                prepared:
+                  prepared && retry
+                    ? { ...prepared, onSavedMiss: retry }
+                    : prepared,
               },
               sidebar: acceptedSidebar,
               membership: "",
@@ -1267,6 +1348,8 @@ export function useMessageNavigation(
                 thread,
                 threadRoot,
                 fromHistory: !!cached,
+                retry,
+                savedWindow: watch,
               },
               ...(origin.collection?.kind === "saved-team" && {
                 saved: origin.collection.source,
@@ -1287,6 +1370,21 @@ export function useMessageNavigation(
         !signal.aborted
       ) {
         if (refused) return unavailable();
+        if (
+          lostInterval &&
+          !signedFallback &&
+          current.current?.controller === task
+        ) {
+          if (!navigator.onLine) {
+            setReadingNotice("offline");
+            return;
+          }
+          // The tentative selection has rolled back. The Back step remains
+          // current, so retry once through the ordinary signed path.
+          watch?.close();
+          current.current = null;
+          return returnToReading(collapsedThreads, inbox, scope, team);
+        }
         if (channel && team.id !== fromTeam) {
           const access = await readReturnAccess(
             connection,
@@ -1308,8 +1406,10 @@ export function useMessageNavigation(
         else setReadingNotice("failed");
       }
     } finally {
-      watch?.close();
-      if (!presented) thread?.close();
+      if (!presented) {
+        watch?.close();
+        thread?.close();
+      }
       if (current.current?.controller === task) {
         current.current = null;
         setReadingNotice((value) => (value === "busy" ? undefined : value));

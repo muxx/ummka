@@ -4298,14 +4298,23 @@ export function ChannelsWorkspace({
     linkPlacement?.threadRoot?.id === threadRootId
       ? linkPlacement
       : undefined;
-  const readingReady = readingInbox
+  // Timeline selection can finish before a deferred pane has mounted.
+  // Wait for that pane's local opening before scheduling link focus.
+  const [openedLink, setOpenedLink] = useState<number>();
+  const surfaceReady = readingInbox
     ? inbox.visible && selection?.post?.id === linkPlacement?.origin.rootId
     : timeline.focus?.requestId === focusRequest?.requestId;
+  const readingReady =
+    surfaceReady &&
+    (!linkPlacement?.savedWindow ||
+      !linkPlacement.threadRoot ||
+      openedLink === focusRequest?.requestId);
   const restoreLinkFocus = usePublishedReadingReturn({
     connection,
     online,
     chosen,
     collapsed: settings?.collapsedThreads,
+    surfaceReady,
     savedLatest: Boolean(
       awaitingVerification && timeline.latestJump === "saved",
     ),
@@ -5609,6 +5618,9 @@ export function ChannelsWorkspace({
                           )
                         : undefined)
                     }
+                    takeThreadSeed={
+                      visibleLinkPlacement?.savedWindow?.takeThread
+                    }
                     returningToLink={Boolean(visibleLinkPlacement)}
                     arrivalRequest={
                       timeline.focus?.focusedReply === panePost &&
@@ -5674,7 +5686,12 @@ export function ChannelsWorkspace({
                     onLocalRead={
                       selection
                         ? (ready) => inbox.localRead(selection.id, ready)
-                        : undefined
+                        : visibleLinkPlacement?.savedWindow
+                          ? (ready) => {
+                              if (ready) setOpenedLink(focusRequest?.requestId);
+                              else visibleLinkPlacement.retry?.();
+                            }
+                          : undefined
                     }
                     onOpened={
                       selection

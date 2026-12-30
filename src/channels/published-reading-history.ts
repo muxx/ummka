@@ -471,6 +471,8 @@ export function createPublishedReadingHistory(account: Account) {
         ...history.capture(origin),
       };
     },
+    prepareRetry: (origin: PublishedReadingOrigin) =>
+      history.capture(origin).shown,
     interrupt: history.interrupt,
     leaveInboxThread() {
       history.interrupt();
@@ -525,7 +527,7 @@ export function createPublishedReadingHistory(account: Account) {
               kind: "ready",
               origin,
               post: cached.post,
-              threadRoot: undefined,
+              threadRoot: cached.seed?.root,
               cached,
               signal,
               commit,

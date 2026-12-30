@@ -50,9 +50,9 @@ import { compareReplies, linkedReplyPlacement } from "./thread-page-policy.ts";
 import { timelinePreparation } from "./timeline-paging.ts";
 import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
+  canRetryHistoryProbe,
   type HistoryPageFailure,
   historyPageFailure,
-  mayKeepCache,
   workspaceFailure,
 } from "./workspace-data.ts";
 
@@ -199,6 +199,32 @@ export type StoredThreadSeed = {
   up: RetainedEdge;
   down: RetainedEdge;
 };
+export function recoverThreadProbe(error: unknown) {
+  if (!canRetryHistoryProbe(error)) throw error;
+  return { kind: "missing" as const };
+}
+
+// A root jump needs the start of the discussion, not a local tail containing
+// the same root. Check the same identity and edge for mounted and reopened links.
+export function threadJumpPost(
+  seed: StoredThreadSeed,
+  { channelId, rootId }: Pick<Scope, "channelId" | "rootId">,
+  postId: string,
+) {
+  if (
+    seed.root.id !== rootId ||
+    seed.root.channelId !== channelId ||
+    seed.root.rootId
+  )
+    return;
+  if (postId === rootId)
+    return seed.up.status === "ready" ? undefined : seed.root;
+  return seed.replies.find(
+    (row) =>
+      row.id === postId && row.channelId === channelId && row.rootId === rootId,
+  );
+}
+
 type ReadLocalEdge = (
   direction: Direction,
   cursor: Cursor,
@@ -1961,16 +1987,8 @@ export function openThreadReplyWindow(
         const local = await account
           .readJumpWindow?.(scope, signal, target)
           .catch((error: unknown) => {
-            // A failed probe says nothing about a link to another channel.
-            // Keep the normal routing path available unless access was denied.
-            if (
-              !target ||
-              !("lookup" in target) ||
-              error instanceof PostObservationSuperseded ||
-              !mayKeepCache(workspaceFailure(error, "storage"))
-            )
-              throw error;
-            return { kind: "missing" as const };
+            if (!target || !("lookup" in target)) throw error;
+            return recoverThreadProbe(error);
           });
         signal.throwIfAborted();
         // A miss publishes nothing. A refusal can describe the source
@@ -2005,20 +2023,8 @@ export function openThreadReplyWindow(
         if (local?.kind !== "ready") return false;
         seed = local.seed;
         if (target) {
-          if (seed.root.id !== rootId || seed.root.channelId !== channelId)
-            return false;
-          if (target.id === rootId) {
-            if (seed.up.status === "ready") return false;
-          } else if (
-            !seed.replies.some(
-              (row) =>
-                row.id === target.id &&
-                row.channelId === channelId &&
-                row.rootId === rootId &&
-                canShow(row),
-            )
-          )
-            return false;
+          const post = threadJumpPost(seed, scope, target.id);
+          if (!post || (target.id !== rootId && !canShow(post))) return false;
         }
         await preparePageAuthors(seed.root, seed.replies, signal);
         signal.throwIfAborted();

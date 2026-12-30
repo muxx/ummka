@@ -43,6 +43,7 @@ import {
 } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
+  canRetryHistoryProbe,
   channelPageSize,
   type EdgeResult,
   type HistoryPageFailure,
@@ -1378,22 +1379,42 @@ export function createTimelineReader(
           return;
         }
         const post = target.post;
+        const thread =
+          target.prepared?.takeSaved && target.prepared.focusedReply;
+        // Keep the full root address for a signed refill. Only the
+        // replacement page can supply content to the channel.
+        const address = thread
+          ? target.prepared?.page.posts.find(
+              (row) =>
+                row.id === (thread.rootId ?? thread.id) &&
+                row.channelId === channelId &&
+                !row.rootId,
+            )
+          : post;
+        if (!address) {
+          clearPage("unavailable");
+          return;
+        }
         function overtaken() {
           if (snapshotRevision === historyRevision) return false;
           snapshotRevision = historyRevision;
           return true;
         }
+        const recover = prepared?.onSavedMiss;
         const readFocus = (allowNetwork: boolean) =>
           prepareFocusedConversation(
             account,
-            post,
+            address,
             collapsedThreads,
             signal,
             allowNetwork,
             undefined,
             permittedPage,
             overtaken,
-          );
+          ).catch((error: unknown) => {
+            if (!recover || !canRetryHistoryProbe(error)) throw error;
+            return { status: online ? "storage" : "offline" } as const;
+          });
         let result =
           (handoff === "expired" ? undefined : prepared) ??
           (await readFocus(online));
@@ -1406,7 +1427,25 @@ export function createTimelineReader(
         }
         if (signal.aborted) return;
         if (result.status === "ready") {
-          const { page, anchorId, focusedReply } = result;
+          const { page, anchorId } = result;
+          // An edit can land between selection and mount. Keep the requested
+          // surface, but only use the root from the newly checked page.
+          const focusedReply =
+            result.focusedReply ??
+            (thread &&
+              (thread.rootId
+                ? thread
+                : page.posts.find(
+                    (row) => row.id === anchorId && !row.rootId,
+                  )));
+          if (
+            thread &&
+            focusedReply &&
+            (hides(focusedReply) || focusedReply.createAt <= confirmedCutoff)
+          ) {
+            clearPage("unavailable");
+            return;
+          }
           publish({
             page,
             edges: state.edges,
@@ -1422,6 +1461,9 @@ export function createTimelineReader(
             firstInaccessiblePostTime: page.firstInaccessiblePostTime,
           });
         } else {
+          // A missing root window prevents the pane from mounting at all.
+          if (result.status === "offline" || result.status === "storage")
+            recover?.();
           clearPage(
             result.status,
             result.status === "inaccessible"

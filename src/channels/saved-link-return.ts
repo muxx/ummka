@@ -7,6 +7,12 @@ import {
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { prepareFocusedConversation } from "./prepare-focused-conversation.ts";
 import type { PublishedReadingOrigin } from "./published-reading-history.ts";
+import { threadHistoryAccount } from "./read-saved-thread.ts";
+import {
+  recoverThreadProbe,
+  type StoredThreadSeed,
+  threadJumpPost,
+} from "./thread-reply-window.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -26,6 +32,8 @@ export function watchChannelReturn(
   origin: PublishedReadingOrigin,
   invalidate: () => void,
 ) {
+  const source = (id: string) => id === origin.postId || id === origin.rootId;
+  let thread: StoredThreadSeed | undefined;
   let valid = true;
   let stale = false;
   const changed = () => {
@@ -37,10 +45,8 @@ export function watchChannelReturn(
     origin.channelId,
     (_source, posts, _order, _time, _reaction, access) => {
       if (
-        access?.some(
-          (a) => a.kind !== "cutoff" && a.postId === origin.postId,
-        ) ||
-        posts?.some((p) => p.kind === "remove" && p.id === origin.postId)
+        access?.some((a) => a.kind !== "cutoff" && source(a.postId)) ||
+        posts?.some((p) => p.kind === "remove" && source(p.id))
       )
         changed();
       else stale = true;
@@ -49,7 +55,7 @@ export function watchChannelReturn(
     (change) => {
       if (
         change.kind === "left" ||
-        (change.kind === "deleted" && change.postId === origin.postId)
+        (change.kind === "deleted" && source(change.postId))
       )
         changed();
       else if (change.kind === "deleted" || change.kind === "edited")
@@ -57,6 +63,7 @@ export function watchChannelReturn(
     },
   );
   function close() {
+    thread = undefined;
     if (!subscribed) return;
     subscribed = false;
     unsubscribe();
@@ -68,9 +75,19 @@ export function watchChannelReturn(
       stale = false;
       return true;
     },
+    // Stop retaining the prepared replies as soon as the pane owns them or
+    // either side loses observation during the team selection.
+    holdThread(seed: StoredThreadSeed) {
+      if (subscribed) thread = seed;
+    },
+    takeThread() {
+      const current = subscribed && valid && !stale ? thread : undefined;
+      close();
+      return current;
+    },
     take(): "invalid" | "ready" | "expired" {
       const active = subscribed;
-      close();
+      if (!thread) close();
       if (!valid) return "invalid";
       return active && !stale ? "ready" : "expired";
     },
@@ -116,42 +133,93 @@ export async function savedLinkReturn(
   signal: AbortSignal,
   retryMiss: () => boolean,
 ) {
-  const { channelId, postId } = origin;
+  const { channelId, postId, rootId, teamId } = origin;
   const visit = await readReturnAccess(connection, origin, scope, signal);
   if (visit.kind !== "ready") return visit;
-  // Channel IDs belong to the account. Keep any known restriction for this
-  // exact ID, including DMs shared across teams and channels moved between them.
-  function select(window: LocalChannelWindow) {
-    const current = scope.access.get(channelId);
-    const hidden = new Map(current?.unavailablePosts);
-    return restrictedPage(
-      window,
-      current?.cutoff ?? 0,
-      (row) => current?.revoked || isPostHidden(hidden, row.id, row.rootId),
+  const attempt = async () => {
+    // Channel IDs belong to the account. Keep any known restriction for this
+    // exact ID, including DMs shared across teams and channels moved between them.
+    function select(window: LocalChannelWindow) {
+      const current = scope.access.get(channelId);
+      const hidden = new Map(current?.unavailablePosts);
+      return restrictedPage(
+        window,
+        current?.cutoff ?? 0,
+        (row) => current?.revoked || isPostHidden(hidden, row.id, row.rootId),
+      );
+    }
+    const missing = { kind: "missing", team: visit.team } as const;
+    const unavailable = { kind: "unavailable" } as const;
+    const blocked = () => {
+      const access = scope.access.get(channelId);
+      return (
+        access?.revoked ||
+        access?.unavailablePosts?.has(postId) ||
+        (rootId && access?.unavailablePosts?.has(rootId))
+      );
+    };
+    if (blocked()) return unavailable;
+    const prepared = await prepareFocusedConversation(
+      connection,
+      { id: rootId ?? postId, channelId },
+      collapsedThreads,
+      signal,
+      false,
+      undefined,
+      select,
+      retryMiss,
     );
-  }
-  const prepared = await prepareFocusedConversation(
-    connection,
-    { id: postId, channelId },
-    collapsedThreads,
-    signal,
-    false,
-    undefined,
-    select,
-    retryMiss,
-  );
-  const access = scope.access.get(channelId);
-  if (access?.revoked || access?.unavailablePosts?.has(postId))
-    return { kind: "unavailable" } as const;
-  if (prepared.status === "offline")
-    return { kind: "missing", team: visit.team } as const;
-  if (prepared.status !== "ready") return { kind: "unavailable" } as const;
-  const post = prepared.page.posts.find(
-    (row) => row.id === postId && row.channelId === channelId,
-  );
-  if (!post || (collapsedThreads && post.rootId))
-    return { kind: "missing", team: visit.team } as const;
-  return { ...visit, post, prepared } as const;
+    if (blocked()) return unavailable;
+    if (prepared.status === "offline") return missing;
+    if (prepared.status !== "ready") return unavailable;
+    const anchor = prepared.page.posts.find(
+      (row) => row.id === prepared.anchorId && row.channelId === channelId,
+    );
+    if (!anchor || ((collapsedThreads || rootId) && anchor.rootId))
+      return missing;
+    if (!rootId)
+      return { ...visit, post: anchor, prepared, seed: undefined } as const;
+
+    const history = threadHistoryAccount(connection, teamId);
+    const local = await history
+      .readJumpWindow({ channelId, rootId, collapsedThreads }, signal, {
+        id: postId,
+        lookup: "return",
+      })
+      .catch(recoverThreadProbe);
+    signal.throwIfAborted();
+    if (
+      blocked() ||
+      local.kind === "unavailable" ||
+      !select(prepared.page).posts.some((row) => row.id === rootId)
+    )
+      return unavailable;
+    if (local.kind !== "ready") return missing;
+    const { seed } = local;
+    if (
+      seed.replies.some(
+        (row) => row.channelId !== channelId || row.rootId !== rootId,
+      )
+    )
+      return unavailable;
+    const post = threadJumpPost(seed, { channelId, rootId }, postId);
+    if (!post) return missing;
+    return {
+      ...visit,
+      post,
+      prepared: { ...prepared, focusedReply: post },
+      seed,
+    } as const;
+  };
+  const saved = await attempt();
+  signal.throwIfAborted();
+  // A commit during the thread read can invalidate both windows. Retry the
+  // pair once. Continued traffic is handled by the normal handoff checks.
+  return rootId &&
+    (saved.kind === "ready" || saved.kind === "missing") &&
+    retryMiss()
+    ? attempt()
+    : saved;
 }
 
 // A background check can update the active page, but never selects a conversation.

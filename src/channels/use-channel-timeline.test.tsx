@@ -4890,3 +4890,50 @@ test("a saved address excludes inaccessible rows before quote preparation", asyn
   expect(result).toMatchObject({ status: "ready", page: { posts: [root] } });
   expect(native.prepareOpeningPosts).not.toHaveBeenCalled();
 });
+
+test("an expired thread root return keeps the pane and uses the fresh root", async () => {
+  const native = account();
+  const edited = { ...root, message: "Latest root" };
+  native.readChannelWindow.mockResolvedValue(page(edited));
+  const request = focus();
+  request.prepared = {
+    status: "ready",
+    page: page(root),
+    anchorId: root.id,
+    focusedReply: root,
+    takeSaved: () => "expired",
+  };
+  const view = open(native, { request, collapsed: true, online: false });
+  await waitFor(() =>
+    expect(view.result.current.focus?.focusedReply).toEqual(edited),
+  );
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test.each([true, false])(
+  "an expired flat-channel reply return keeps the root anchor and reply pane (online %s)",
+  async (online) => {
+    const native = account();
+    if (online) native.readChannelWindow.mockResolvedValueOnce(null);
+    native.readChannelWindow.mockResolvedValue(page(root, reply));
+    const request = focus(reply);
+    request.prepared = {
+      status: "ready",
+      page: page(root, reply),
+      anchorId: root.id,
+      focusedReply: reply,
+      takeSaved: () => "expired",
+    };
+    const view = open(native, { request, collapsed: false, online });
+    await waitFor(() =>
+      expect(view.result.current.focus).toMatchObject({
+        anchorId: root.id,
+        focusedReply: reply,
+      }),
+    );
+    expect(native.readChannelWindow.mock.calls[0][0]).toMatchObject({
+      postId: root.id,
+    });
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(online ? 1 : 0);
+  },
+);
