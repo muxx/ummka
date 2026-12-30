@@ -8,14 +8,16 @@ on:
 permissions:
   contents: read
 
+# Each PR has its own merge ref. Never interrupt tag builds or publication.
+concurrency:
+  group: native-host-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 env:
   POSTHOG_PROJECT_TOKEN: ${{ github.ref_type == 'tag' && vars.POSTHOG_PROJECT_TOKEN || '' }}
 
 jobs:
   javascript:
-    concurrency:
-      group: native-host-javascript-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -37,9 +39,6 @@ jobs:
         if: *full-ci
 
   mattermost:
-    concurrency:
-      group: native-host-mattermost-${{ matrix.version }}-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -83,9 +82,6 @@ jobs:
 
   linux-appimage:
     if: *full-ci
-    concurrency:
-      group: native-host-appimage-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -199,9 +195,6 @@ jobs:
 
   linux:
     if: *full-ci
-    concurrency:
-      group: native-host-linux-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -293,9 +286,6 @@ jobs:
 
   macos:
     if: github.ref_type == 'tag'
-    concurrency:
-      group: native-host-macos-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: macos-26
     timeout-minutes: 180
     env:
@@ -392,10 +382,6 @@ jobs:
           if-no-files-found: error
 
   android:
-    concurrency:
-      # Every master revision publishes an APK. Other checks follow the newest ref.
-      group: native-host-${{ matrix.task }}-${{ github.ref == 'refs/heads/master' && matrix.task == 'check-android-package' && github.sha || github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:

@@ -110,3 +110,20 @@ test("only a version bump may skip the platform suites", (t) => {
   writeFileSync(join(cwd, "scripts/release-pr.ts"), "");
   reject("1.2.3");
 });
+
+test("supersede the entire PR or master run and isolate publication", () => {
+  const { concurrency, jobs } = parse(
+    readFileSync(".github/workflows/ci.yml", "utf8"),
+  );
+  assert.deepEqual(concurrency, {
+    group: `native-host-\${{ github.ref_type == 'tag' && github.run_id || github.ref }}`,
+    "cancel-in-progress": `\${{ github.ref_type != 'tag' }}`,
+  });
+  for (const job of Object.values(jobs))
+    assert(!Object.hasOwn(job as object, "concurrency"));
+  const { workflows } = parse(readFileSync("codemagic.yaml", "utf8"));
+  for (const workflow of [workflows.ios, workflows.macos]) {
+    assert.equal(workflow.triggering.cancel_previous_builds, true);
+    assert.deepEqual(workflow.triggering.events, ["pull_request", "push"]);
+  }
+});
