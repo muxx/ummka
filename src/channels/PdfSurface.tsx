@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import {
   type PageLayout,
@@ -22,6 +22,29 @@ type Frame = Props & {
   strips: ReturnType<typeof previewStrips>;
 };
 type Strip = Frame["strips"][number];
+
+const displayDensity = () => window.devicePixelRatio || 1;
+
+// A monitor change can leave both the CSS viewport and scroll offset intact.
+// Each query only reports crossing its own density, so replace it on change.
+function watchDensity(notify: () => void) {
+  function listen() {
+    const query = window.matchMedia?.(`(resolution: ${displayDensity()}dppx)`);
+    if (query?.addEventListener) {
+      query.addEventListener("change", changed);
+      return () => query.removeEventListener("change", changed);
+    }
+    query?.addListener?.(changed);
+    return () => query?.removeListener?.(changed);
+  }
+  function changed() {
+    stop();
+    stop = listen();
+    notify();
+  }
+  let stop = listen();
+  return () => stop();
+}
 
 // Learning a neighbour's size creates a new layout, but often leaves every
 // visible sheet in place. Never copy across a zoom or a recentered window.
@@ -116,9 +139,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
     // WebKit can filter an already sharp 2× raster through a half-size
     // image. Skip interpolation only for a one-to-one device pixel mapping.
     element.style.imageRendering =
-      Number.isInteger(scale) && scale === window.devicePixelRatio
-        ? "pixelated"
-        : "";
+      Number.isInteger(scale) && scale === displayDensity() ? "pixelated" : "";
     const context = contextOf(element);
     if (shown && sameGeometry(shown, frame)) {
       shiftPixels(
@@ -224,7 +245,9 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
   }
 
   return {
-    update(props: Props) {
+    update(props: Props, density: number) {
+      if (shown && shown.plan.scale !== density)
+        element.style.imageRendering = "";
       const { layout, viewport } = props;
       next = null;
       if (
@@ -237,11 +260,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
         )
       )
         return;
-      const plan = viewportTiles(
-        layout,
-        viewport,
-        window.devicePixelRatio || 1,
-      );
+      const plan = viewportTiles(layout, viewport, density);
       // Home/End can replace the page window before the parent restores
       // its scroll position. An empty plan must not replace a complete frame.
       if (!plan.tiles.length) return;
@@ -279,6 +298,7 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
 }
 
 export const PdfSurface = memo(function PdfSurface(props: Props) {
+  const density = useSyncExternalStore(watchDensity, displayDensity);
   const canvas = useRef<HTMLCanvasElement>(null);
   const current = useRef<ReturnType<typeof reader> | null>(null);
   useLayoutEffect(() => {
@@ -290,6 +310,9 @@ export const PdfSurface = memo(function PdfSurface(props: Props) {
       current.current = null;
     };
   }, [props.document]);
-  useLayoutEffect(() => current.current?.update(props), [props]);
+  useLayoutEffect(
+    () => current.current?.update(props, density),
+    [props, density],
+  );
   return <canvas ref={canvas} inert className="pdf-surface" />;
 });

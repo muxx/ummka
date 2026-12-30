@@ -132,8 +132,9 @@ function markedPageTwo(
 
 export async function checkVisiblePdfReader(
   signed: Connection,
-  checkScroll: boolean,
+  mode: "scroll" | "static" | "double-density",
 ) {
+  const checkScroll = mode === "scroll";
   const mount = document.body.appendChild(document.createElement("div"));
   const root = createRoot(mount);
   const ui = within(mount);
@@ -205,13 +206,18 @@ export async function checkVisiblePdfReader(
       await waitFor(() => markedPageTwo(inside, canvas), { timeout: 9000 });
       const surface = canvas.getBoundingClientRect();
       const ratio = window.devicePixelRatio;
-      if (
+      const exact =
         Number.isInteger(ratio) &&
         surface.width * ratio === canvas.width &&
-        surface.height * ratio === canvas.height &&
-        getComputedStyle(canvas).imageRendering !== "pixelated"
-      )
-        throw Error("The WebView can resample a device-resolution PDF");
+        surface.height * ratio === canvas.height;
+      const filter = getComputedStyle(canvas).imageRendering;
+      if (filter !== (exact ? "pixelated" : "auto"))
+        throw Error(`Unexpected PDF filter ${filter} at density ${ratio}`);
+      if (mode === "double-density") {
+        if (ratio !== 2 || !exact)
+          throw Error("Missing the 2× Android PDF pixel check");
+        return;
+      }
       samples.push(performance.now() - start);
       if (canvas.width * canvas.height > 4_194_304)
         throw Error("PDF surface exceeded the viewport limit");

@@ -467,3 +467,44 @@ test("Retina slides present sharp pixels directly until a zoom step exceeds the 
   }
   expect(fail).not.toHaveBeenCalled();
 });
+
+test("moving a stationary PDF between displays re-arms the density query and retires its old filter immediately", async () => {
+  const { at, renderPageRegion, fail } = fixture();
+  const queries = new Map<string, EventTarget>();
+  vi.stubGlobal("matchMedia", (media: string) => {
+    const query = new EventTarget();
+    queries.set(media, query);
+    return query;
+  });
+  const ui = render(at(2));
+  await act(async () => {});
+  const canvas = ui.container.querySelector("canvas");
+  expect(canvas?.width).toBe(1980);
+  const held = heldTile();
+  renderPageRegion.mockImplementationOnce(() => held.promise);
+  function move(previous: number, next: number) {
+    vi.stubGlobal("devicePixelRatio", next);
+    act(() => {
+      queries
+        .get(`(resolution: ${previous}dppx)`)
+        ?.dispatchEvent(new Event("change"));
+    });
+  }
+  try {
+    move(2, 1.5);
+    expect(canvas?.style.imageRendering).toBe("");
+  } finally {
+    await act(async () => held.resolve(new Uint8ClampedArray(4)));
+  }
+  expect(canvas?.width).toBe(1485);
+  move(1.5, 2);
+  await act(async () => {});
+  expect(canvas?.width).toBe(1980);
+  expect(canvas?.style.imageRendering).toBe("pixelated");
+  ui.unmount();
+  expect(queries.get("(resolution: 2dppx)")).toBeDefined();
+  const queryCount = queries.size;
+  move(2, 3);
+  expect(queries.size).toBe(queryCount);
+  expect(fail).not.toHaveBeenCalled();
+});
