@@ -366,6 +366,11 @@ pub(crate) async fn check<R: Runtime>(
                     .unwrap()
                     .into();
             }
+            Some("987654") => {
+                return response.status(401)
+                    .body(r#"{"id":"api.user.login.invalid_credentials_email_username","status_code":401}"#)
+                    .unwrap().into();
+            }
             Some("246810") => (),
             _ => panic!("unexpected code in simulator fixture"),
         }

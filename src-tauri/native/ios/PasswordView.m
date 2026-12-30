@@ -10,7 +10,7 @@ typedef void (^PasswordAction)(NSString *, NSString *, NSString *);
 @property(nonatomic, strong) UIStackView *card;
 @property(nonatomic, strong) UIImageView *sky, *brand;
 @property(nonatomic, strong) UIButton *back, *eye, *submit;
-@property(nonatomic, strong) UILabel *error, *missingLogin, *codeError, *lead, *hint;
+@property(nonatomic, strong) UILabel *error, *refusal, *missingLogin, *codeError, *lead, *hint;
 @property(nonatomic, strong) NSArray<UIView *> *credentials, *challenge;
 @property(nonatomic, strong) UIStackView *row;
 @property(nonatomic, strong) UITextField *code;
@@ -187,6 +187,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
                          style:UIFontTextStyleTitle3];
     title.accessibilityTraits |= UIAccessibilityTraitHeader;
     [self.card setCustomSpacing:14 afterView:title];
+    self.refusal = [self errorLabel];
     self.login = [self field:self.identifier type:UITextContentTypeUsername];
     self.missingLogin = [self errorLabel];
     self.login.keyboardType = UIKeyboardTypeEmailAddress;
@@ -288,10 +289,15 @@ bool UmmkaPasswordKeyboardCheck(void) {
     self.card.layoutMargins = UIEdgeInsetsMake(18, inset, sheet ? 30 + self.view.safeAreaInsets.bottom : 26, inset);
     self.card.layer.maskedCorners = sheet ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner :
         kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
-    BOOL inlineButton = self.confirming && height < 240 && w >= 340 &&
-        !UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
-    if (inlineButton && self.submit.superview != self.row) [self.row addArrangedSubview:self.submit];
-    if (!inlineButton && self.submit.superview != self.card) [self.card addArrangedSubview:self.submit];
+    if (self.confirming && height < 240) {
+        CGFloat digits = [@"888888" sizeWithAttributes:@{NSFontAttributeName: self.code.font}].width + 26;
+        CGFloat button = [self.submit sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width;
+        self.row.axis = ceil(digits + self.row.spacing + button) <= w - 2 * inset
+            ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+        if (self.submit.superview != self.row) [self.row addArrangedSubview:self.submit];
+    } else if (self.submit.superview != self.card) {
+        [self.card addArrangedSubview:self.submit];
+    }
     CGFloat h = ceil([self.card systemLayoutSizeFittingSize:CGSizeMake(w, 0)
           withHorizontalFittingPriority:UILayoutPriorityRequired
           verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height);
@@ -313,6 +319,8 @@ bool UmmkaPasswordKeyboardCheck(void) {
         CGRect rect = [field convertRect:field.bounds toView:self.scroll];
         UILabel *problem = field == self.login ? self.missingLogin : self.error;
         if (self.confirming) problem = self.codeError;
+        else if (!self.refusal.hidden) problem = self.refusal;
+        if (self.submit.superview == self.row) rect = [self.row convertRect:self.row.bounds toView:self.scroll];
         if (!problem.hidden) {
             CGRect error = [problem convertRect:problem.bounds toView:self.scroll];
             CGRect both = CGRectUnion(rect, error);
@@ -367,7 +375,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
         [self signIn];
         return NO;
     }
-    self.error.hidden = self.missingLogin.hidden = YES;
+    self.refusal.hidden = self.error.hidden = self.missingLogin.hidden = YES;
     problem.hidden = NO;
     [self.view setNeedsLayout];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, problem.text);
@@ -388,7 +396,7 @@ bool UmmkaPasswordKeyboardCheck(void) {
 }
 
 - (void)edited {
-    self.error.hidden = self.missingLogin.hidden = YES;
+    self.refusal.hidden = self.error.hidden = self.missingLogin.hidden = YES;
     self.codeError.hidden = YES;
     NSString *title;
     if (self.confirming) {
@@ -483,7 +491,13 @@ bool UmmkaOpenPassword(UIView *view, NSString *attempt, NSString *server, NSStri
 void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rejected) {
     UmmkaPasswordView *page = active;
     if (![page.attempt isEqual:attempt]) return;
+    BOOL returned = page.confirming && !code && message.length;
     if (page.confirming != code) {
+#if TARGET_OS_SIMULATOR && defined(UMMKA_PASSWORD_PROBE)
+        if (code && [NSProcessInfo.processInfo.environment[@"UMMKA_IOS_SESSION_CHECK"] isEqual:@"password-login"]) {
+            page.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityMedium;
+        }
+#endif
         page.confirming = code;
         page.password.text = page.code.text = @"";
         for (UIView *item in page.credentials) item.hidden = code;
@@ -494,7 +508,7 @@ void UmmkaPasswordStep(NSString *attempt, bool code, NSString *message, bool rej
     }
     if (code && rejected) page.code.text = @"";
     page.busy = NO;
-    UILabel *problem = code ? page.codeError : page.error;
+    UILabel *problem = code ? page.codeError : returned ? page.refusal : page.error;
     problem.text = message;
     problem.hidden = !message.length;
     [page.view setNeedsLayout];

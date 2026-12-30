@@ -187,6 +187,18 @@
     [confirm tap];
     XCTAssertTrue([app.staticTexts[@"Неверный код. Введите новый из приложения."] waitForExistenceWithTimeout:10]);
     XCTAssertFalse(confirm.enabled);
+    [code typeText:@"987654"];
+    [confirm tap];
+    XCUIElement *refusal = app.staticTexts[@"Проверьте логин и пароль."];
+    XCTAssertTrue([refusal waitForExistenceWithTimeout:10]);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(refusal.frame), CGRectGetMinY(login.frame));
+    XCTAssertTrue(secret.exists);
+    XCTAssertFalse(submit.enabled);
+    XCTAssertEqualObjects(login.value, @" boris");
+    [secret typeText:@" valid "];
+    [submit tap];
+    XCTAssertTrue([code waitForExistenceWithTimeout:10]);
+    XCTAssertFalse(confirm.enabled);
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForExistenceWithTimeout:10]);
     XCTAssertEqualObjects(login.value, @" boris");
@@ -224,14 +236,25 @@
     large.name = @"DarkCode";
     large.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:large];
+    BOOL phone = CGRectGetWidth(app.frame) < 520;
+    if (phone) {
+        XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeLeft;
+        XCTAssertGreaterThan(CGRectGetWidth(app.frame), CGRectGetHeight(app.frame));
+    }
     [app typeKey:@"v" modifierFlags:XCUIKeyModifierCommand];
     XCTAssertEqualObjects(code.value, @"246810");
     XCTAssertTrue(confirm.enabled);
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+    for (XCUIElement *item in @[code, confirm]) {
+        XCTAssertGreaterThanOrEqual(CGRectGetMinY(item.frame), CGRectGetMaxY(app.buttons[@"Назад"].frame));
+        XCTAssertLessThanOrEqual(CGRectGetMaxY(item.frame), CGRectGetMinY(keyboard.frame));
+    }
     [confirm tap];
     XCTAssertTrue([code waitForNonExistenceWithTimeout:20]);
     [self waitForExpectationsWithTimeout:20 handler:nil];
     [app terminate];
 
+    if (phone) XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
     // Start from the regular WebView. Only the config and license HTTP
     // responses are synthetic. Tap through the actual IPC and registry gate.
     app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-method"};
