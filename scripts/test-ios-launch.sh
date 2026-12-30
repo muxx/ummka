@@ -50,7 +50,11 @@ if [[ $# == 2 ]]; then
     xcodebuild() {
         [[ "$*" == *-only-testing:LaunchTests/LaunchTests/testWebViewMultilineText* ]] || return 1
         mkdir -p "$device/tmp"
-        if [[ $scenario != browser-error ]]; then echo passed > "$device/tmp/session-browser"; fi
+        case "$scenario" in
+            browser-error) echo failed > "$device/tmp/session-browser" ;;
+            browser-missing) ;;
+            *) echo passed > "$device/tmp/session-browser" ;;
+        esac
         if [[ $device == *iPad* && $scenario != wrong-family ]]; then
             echo passed > "$device/tmp/session-ipad"
         else
@@ -89,6 +93,7 @@ phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "cleanup $p
 pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "cleanup $pad" "stop $pad" "delete $pad")
 verify passed 0 "${phone_ok[@]}" "${pad_ok[@]}"
 verify denied 1 "save $phone" "stop $phone" "restore $phone" "capture $phone" "delete $phone"
+verify browser-missing 1 "capture $phone" "delete $phone"
 verify browser-error 1 "capture $phone" "delete $phone"
 verify password-error 1 "capture $phone" "delete $phone"
 verify wrong-family 1 "${phone_ok[@]}" "capture $pad" "delete $pad"

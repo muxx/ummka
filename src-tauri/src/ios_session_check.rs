@@ -105,10 +105,8 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 .is_ok()
         };
         report(&stage, passed);
-        // A dismissed form alone does not mean that the draft was saved.
-        if stage != "browser" {
-            unsafe { notify_post(c"app.ummka.check.password-finished".as_ptr()) };
-        }
+        // XCTest can now stop this process. The driver checks the receipt separately.
+        unsafe { notify_post(c"app.ummka.check.finished".as_ptr()) };
     });
 }
 
