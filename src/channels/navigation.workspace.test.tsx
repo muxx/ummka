@@ -1663,6 +1663,13 @@ test.skipIf(targetPlatform !== "ios").each(["channel", "thread"])(
       reply.setSelectionRange(2, 5);
       resize(820);
       act(() => draft.blur());
+      const results = await search();
+      expect(
+        document
+          .querySelector(".search-drawer-layer")
+          ?.getAttribute("data-surface"),
+      ).toBe("conversation");
+      fireEvent.click(results.getByRole("button", { name: "Close search" }));
       fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
       fireEvent.click(
         await screen.findByRole("button", { name: "Close channel info" }),

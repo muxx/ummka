@@ -1251,6 +1251,7 @@ export function ChannelsFrame({
             showingPanel && standalonePanel
               ? "details"
               : !showingPanel &&
+                  !parked &&
                   (thread || (singleThread && !conversationVisible))
                 ? "thread"
                 : "conversation"
