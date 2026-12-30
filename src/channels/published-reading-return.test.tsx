@@ -610,6 +610,7 @@ test.each([
   { cross: false, status: 0, saved: "slow" },
   { cross: false, status: 0, saved: "expired" },
   { cross: true, status: 0, saved: "expired" },
+  { cross: true, status: 0, saved: "disconnect during recovery" },
   { cross: false, status: 0, saved: "removed" },
   { cross: false, status: 0, saved: "reopen" },
   { cross: false, status: 404, saved: "withdrawn" },
@@ -942,9 +943,18 @@ test.each([
     // a missing target and the list denying access after returning.
     const offline =
       saved === "offline" || saved === "offline miss" || saved === "expired";
+    const disconnect = saved === "disconnect during recovery";
+    if (disconnect) {
+      const readPage = account.readThreadPage.getMockImplementation();
+      if (!readPage) throw Error("Missing page fixture");
+      account.readThreadPage.mockImplementationOnce(async (...args) => {
+        await held.promise;
+        return readPage(...args);
+      });
+    }
     const Pane = threadPane.ThreadPane;
     const delayed =
-      saved === "expired"
+      saved === "expired" || disconnect
         ? vi.spyOn(threadPane, "ThreadPane").mockImplementation((props) => (
             <Pane
               {...props}
@@ -980,6 +990,15 @@ test.each([
     else fireEvent.click(back);
     if (delayed) {
       try {
+        if (disconnect) {
+          await waitFor(() =>
+            expect(account.readThreadPage.mock.calls.length).toBeGreaterThan(
+              returnPageStart,
+            ),
+          );
+          changeNetwork(false);
+          await act(async () => held.resolve());
+        }
         await screen.findByText("Couldn’t go back: you’re offline");
         expect(
           screen.queryByRole("link", { name: "Second occurrence" }),
@@ -991,6 +1010,10 @@ test.each([
         expect((await account.readJoinedTeams())?.selectedTeam).toBe(
           cross ? summer : winter,
         );
+        if (disconnect) {
+          changeNetwork(true);
+          return;
+        }
       } finally {
         delayed.mockRestore();
       }

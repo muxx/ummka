@@ -299,6 +299,7 @@ export function useMessageNavigation(
   const current = useRef<{
     controller: AbortController;
     kind: "open" | "return" | "reading" | "saved-history";
+    onOffline?: () => void;
   } | null>(null);
   const counter = useRef(0);
   const beginRequest = () => ++counter.current;
@@ -437,9 +438,11 @@ export function useMessageNavigation(
     )
       return;
     if (current.current.kind === "reading") {
-      current.current.controller.abort();
+      const { controller, onOffline } = current.current;
       current.current = null;
-      setReadingNotice("offline");
+      controller.abort();
+      if (onOffline) onOffline();
+      else setReadingNotice("offline");
     } else if (current.current.kind === "return") {
       current.current.controller.abort();
       current.current = null;
@@ -955,8 +958,10 @@ export function useMessageNavigation(
       origin: PublishedReadingOrigin,
       collapsedThreads: boolean,
       scope?: ChannelReturnScope,
+      onOffline?: () => void,
     ) => {
-      if (!navigator.onLine) {
+      if (!navigator.onLine || !online) {
+        if (onOffline) return onOffline();
         setReadingNotice("offline");
         return;
       }
@@ -966,7 +971,7 @@ export function useMessageNavigation(
         return;
       }
       if (current.current?.kind === "saved-history") current.current = null;
-      void returnToReading(collapsedThreads, undefined, scope, team);
+      void returnToReading(collapsedThreads, undefined, scope, team, onOffline);
     },
   );
   async function returnToReading(
@@ -974,6 +979,7 @@ export function useMessageNavigation(
     inbox?: ActiveInbox,
     scope?: ChannelReturnScope,
     signedFallback?: JoinedTeam,
+    onOffline?: () => void,
   ): Promise<void> {
     if (
       !connection ||
@@ -1040,6 +1046,7 @@ export function useMessageNavigation(
     const task = new AbortController();
     current.current = {
       controller: task,
+      onOffline,
       kind:
         !signedFallback && (channel || (mounted && !mounted.post))
           ? "saved-history"
@@ -1373,6 +1380,8 @@ export function useMessageNavigation(
           () => {
             if (!commit()) return;
             presented = true;
+            if (current.current?.controller === task)
+              current.current.onOffline = undefined;
             const destination =
               origin.inbox &&
               scope &&
@@ -1391,16 +1400,18 @@ export function useMessageNavigation(
                 rearm();
                 if (publishedReading.getSnapshot() !== origin) return;
                 setPosition(null);
-                if (!navigator.onLine && destination && previousTeam && scope) {
-                  void restoreDestination(
-                    team.id,
-                    previousTeam,
-                    destination,
-                    scope.userId,
-                  );
-                  return;
-                }
-                retrySigned(origin, collapsedThreads, scope);
+                const restore =
+                  destination && previousTeam && scope
+                    ? () => {
+                        void restoreDestination(
+                          team.id,
+                          previousTeam,
+                          destination,
+                          scope.userId,
+                        );
+                      }
+                    : undefined;
+                retrySigned(origin, collapsedThreads, scope, restore);
               });
             setPosition({
               request: {
@@ -1485,7 +1496,16 @@ export function useMessageNavigation(
       }
       if (current.current?.controller === task) {
         current.current = null;
-        setReadingNotice((value) => (value === "busy" ? undefined : value));
+        // The rejected transport can settle before the offline effect runs.
+        if (
+          !presented &&
+          onOffline &&
+          !navigator.onLine &&
+          publishedReading.getSnapshot() === previous
+        )
+          onOffline();
+        else
+          setReadingNotice((value) => (value === "busy" ? undefined : value));
       }
     }
   }
