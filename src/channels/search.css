@@ -1045,8 +1045,8 @@ dialog.search-query-editor[data-layout="screen"] {
 }
 .search-drawer-layer[data-layout="screen"] {
   z-index: 32;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right)
-    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: env(safe-area-inset-top) var(--pane-inset-right)
+    env(safe-area-inset-bottom) var(--pane-inset-left);
 }
 
 @media (prefers-reduced-motion: no-preference) {

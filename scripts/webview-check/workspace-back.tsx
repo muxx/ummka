@@ -41,6 +41,7 @@ import {
 } from "./published-post-actions.ts";
 import { tapQuickSwitchField } from "./quick-switch-touch.ts";
 import {
+  checkSearchInsets,
   checkSearchTouchActions,
   checkShortChannelSearch,
 } from "./search-drawer-layout.ts";
@@ -637,8 +638,10 @@ export async function verifyWorkspaceBack(
       name: "Search found this fixture post",
     });
     const layer = resultsNode.closest<HTMLElement>(".search-drawer-layer");
-    if (layer?.dataset.layout === "screen")
+    if (layer?.dataset.layout === "screen") {
       await waitFor(() => checkSearchTouchActions(layer));
+      checkSearchInsets(layer);
+    }
     if (layer?.dataset.layout === "anchored") {
       const field = search.closest(".channels-search-field");
       const editor = reply.closest(".draft-box");

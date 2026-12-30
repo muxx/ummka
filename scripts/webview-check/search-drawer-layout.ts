@@ -1,5 +1,29 @@
 import { waitFor, within } from "@testing-library/dom";
-import { checkListProgress } from "./list-progress.ts";
+import { checkListProgress, checkPixels } from "./list-progress.ts";
+
+// Full-screen search is inside the frame. Only the space still reserved
+// by that frame should be inset, even if the device has a wider system strip.
+export function checkSearchInsets(layer: HTMLElement) {
+  const pane = layer.querySelector(".search-results-pane");
+  if (!pane) throw Error("Missing full-screen results");
+  try {
+    for (const [left, right] of [
+      [84, 0],
+      [0, 84],
+      [0, 0],
+    ] as const) {
+      layer.style.setProperty("--pane-inset-left", left + "px");
+      layer.style.setProperty("--pane-inset-right", right + "px");
+      const outer = layer.getBoundingClientRect();
+      const inner = pane.getBoundingClientRect();
+      checkPixels("Search left inset", inner.left - outer.left, left);
+      checkPixels("Search right inset", outer.right - inner.right, right);
+    }
+  } finally {
+    layer.style.removeProperty("--pane-inset-left");
+    layer.style.removeProperty("--pane-inset-right");
+  }
+}
 
 export function checkSearchTouchActions(layer: HTMLElement) {
   const actions = layer.querySelectorAll<HTMLButtonElement>(
