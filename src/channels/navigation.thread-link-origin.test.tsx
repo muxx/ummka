@@ -15,6 +15,7 @@ import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { isAndroid } from "../build-platform.ts";
 import { design, reply, root, winter } from "./navigation-app.test-utils.tsx";
+import * as savedLink from "./saved-link-return.ts";
 import * as threadPane from "./ThreadPane.tsx";
 
 function network(online: boolean) {
@@ -366,6 +367,45 @@ test("a delayed local return cannot reopen a reply after the conversation change
     screen.queryByRole("link", { name: "Continue to the root" }),
   ).toBeNull();
   expect(screen.getByRole("textbox", { name: "Message #Home…" })).toBeTruthy();
+});
+
+test("a replacement channel miss keeps the reply Back step offline", async () => {
+  const { account, back } = await leaveReply();
+  const watch = savedLink.watchChannelReturn;
+  const gate = vi
+    .spyOn(savedLink, "watchChannelReturn")
+    .mockImplementationOnce((...args) => {
+      const observer = watch(...args);
+      return {
+        ...observer,
+        take() {
+          account.notifyChannelHistoryChanged(design, undefined, [
+            { ...root, kind: "save", message: "Edited root" },
+          ]);
+          account.readChannelWindow
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null);
+          return observer.take();
+        },
+      };
+    });
+  network(false);
+  try {
+    fireEvent.click(back);
+    await screen.findByText("Couldn’t go back: you’re offline");
+    expect(observedReadingHistory().getSnapshot()?.postId).toBe(reply.id);
+    expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Try again",
+        description: /Couldn’t go back/,
+      }),
+    );
+    await focused();
+  } finally {
+    gate.mockRestore();
+  }
 });
 
 function HeldPane({

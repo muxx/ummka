@@ -1456,6 +1456,8 @@ export function createTimelineReader(
             firstInaccessiblePostTime: page.firstInaccessiblePostTime,
           });
         } else {
+          // A missing root window prevents the pane from mounting at all.
+          if (result.status === "offline") target.prepared?.onSavedMiss?.();
           clearPage(
             result.status,
             result.status === "inaccessible"

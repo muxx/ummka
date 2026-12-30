@@ -120,4 +120,7 @@ export async function prepareFocusedConversation(
 export type PreparedConversation = Extract<
   Awaited<ReturnType<typeof prepareFocusedConversation>>,
   { status: "ready" }
-> & { takeSaved?: () => "ready" | "invalid" | "expired" };
+> & {
+  takeSaved?: () => "ready" | "invalid" | "expired";
+  onSavedMiss?: () => void;
+};

@@ -129,7 +129,7 @@ type Position = {
   readingReturn?: {
     origin: PublishedReadingOrigin;
     fromHistory?: boolean;
-    retry?: () => void;
+    retry?: () => boolean;
     savedWindow?: Pick<
       ReturnType<typeof watchChannelReturn>,
       "takeThread" | "close"
@@ -1302,6 +1302,17 @@ export function useMessageNavigation(
           () => {
             if (!commit()) return;
             presented = true;
+            const rearm = cached?.seed && publishedReading.prepareRetry(origin);
+            const retry =
+              rearm &&
+              (() => {
+                if (counter.current !== requestId) return false;
+                rearm();
+                if (publishedReading.getSnapshot() !== origin) return false;
+                setPosition(null);
+                setReadingNotice("offline");
+                return true;
+              });
             setPosition({
               request: {
                 kind: "focus",
@@ -1309,7 +1320,10 @@ export function useMessageNavigation(
                 rid: connection.rid,
                 teamId: team.id,
                 post,
-                prepared,
+                prepared:
+                  prepared && retry
+                    ? { ...prepared, onSavedMiss: retry }
+                    : prepared,
               },
               sidebar: acceptedSidebar,
               membership: "",
@@ -1318,9 +1332,7 @@ export function useMessageNavigation(
                 thread,
                 threadRoot,
                 fromHistory: !!cached,
-                retry: cached?.seed
-                  ? publishedReading.prepareRetry(origin)
-                  : undefined,
+                retry,
                 savedWindow: watch,
               },
               ...(origin.collection?.kind === "saved-team" && {
@@ -1540,19 +1552,16 @@ export function useMessageNavigation(
           expired(id, collapsedThreads, scope) {
             const saved = position?.readingReturn;
             if (
-              !saved?.retry ||
               position?.request.requestId !== id ||
-              counter.current !== id
+              !saved?.retry?.() ||
+              !navigator.onLine
             )
               return;
-            saved.retry();
-            if (publishedReading.getSnapshot() !== saved.origin) return;
-            setPosition(null);
             const team = directory?.teams.find(
               ({ id }) => id === saved.origin.teamId,
             );
-            if (!navigator.onLine || !team) {
-              setReadingNotice(team ? "offline" : "unavailable");
+            if (!team) {
+              setReadingNotice("unavailable");
               return;
             }
             if (current.current?.kind === "saved-history")
