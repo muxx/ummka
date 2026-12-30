@@ -1,6 +1,10 @@
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { targetPlatform } from "../build-platform";
-import { revealTextareaCaret } from "./textarea-caret.ts";
+import {
+  type CaretSide,
+  caretSideFromNavigation,
+  revealTextareaCaret,
+} from "./textarea-caret.ts";
 
 // Older WKWebViews ignore field-sizing. Shrinking the live textarea to
 // measure it also expands the timeline and can move the reader off the end.
@@ -39,6 +43,18 @@ export function useComposerHeight(
     );
     const thread = wrap.closest(".thread-window");
     const feed = thread?.querySelector(".timeline-frame");
+    let side: CaretSide = "start";
+    const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
+      side = caretSideFromNavigation(event) ?? side;
+    };
+    const rememberInput = () => {
+      side = "end";
+    };
+    if (targetPlatform === "ios" && !preview) {
+      field.addEventListener("pointerdown", rememberNavigation);
+      field.addEventListener("keydown", rememberNavigation);
+      field.addEventListener("input", rememberInput);
+    }
     let width = 0;
     let text: string | undefined;
     let line = 0;
@@ -140,7 +156,11 @@ export function useComposerHeight(
             field,
             caret,
             field.clientHeight,
-            backward ? "start" : "end",
+            field.selectionStart === field.selectionEnd
+              ? side
+              : backward
+                ? "start"
+                : "end",
           );
       }
     };
@@ -186,6 +206,9 @@ export function useComposerHeight(
       });
     }
     return () => {
+      field.removeEventListener("pointerdown", rememberNavigation);
+      field.removeEventListener("keydown", rememberNavigation);
+      field.removeEventListener("input", rememberInput);
       mutations.disconnect();
       observer?.disconnect();
       window.removeEventListener("resize", schedule);

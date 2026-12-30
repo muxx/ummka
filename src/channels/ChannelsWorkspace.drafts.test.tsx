@@ -1878,9 +1878,11 @@ test.skipIf(buildPlatform.targetPlatform !== "ios")(
   },
 );
 
-test.skipIf(buildPlatform.targetPlatform !== "ios")(
-  "a shorter reply editor reveals the selection on the second line",
-  async () => {
+test
+  .skipIf(buildPlatform.targetPlatform !== "ios")
+  .each(["selection", "Home", "End"])(
+  "a shorter reply editor reveals the active line after %s",
+  async (move) => {
     const fits = watchEditSizes();
     onTestFinished(() => {
       vi.unstubAllGlobals();
@@ -1908,19 +1910,26 @@ test.skipIf(buildPlatform.targetPlatform !== "ios")(
     );
     const rects = vi
       .spyOn(HTMLSpanElement.prototype, "getClientRects")
-      .mockReturnValue([new DOMRect(0, 31, 50, 31)] as unknown as DOMRectList);
+      .mockImplementation(function (this: HTMLSpanElement) {
+        const y = move === "selection" || this.previousSibling ? 31 : 0;
+        return [new DOMRect(0, y, 50, 31)] as unknown as DOMRectList;
+      });
     onTestFinished(() => rects.mockRestore());
     act(() => field.focus());
-    fireEvent.change(field, { target: { value: "First\nSecond line" } });
-    field.setSelectionRange(8, 11, "backward");
-    field.scrollTop = 0;
+    fireEvent.change(field, { target: { value: "Wrapped second line" } });
+    if (move === "selection") field.setSelectionRange(8, 11, "backward");
+    else {
+      fireEvent.keyDown(field, { key: move });
+      field.setSelectionRange(8, 8, "forward");
+    }
+    field.scrollTop = move === "End" ? 31 : 0;
     height = 31;
     fits.get(field)?.();
-    await waitFor(() => expect(field.scrollTop).toBe(31));
+    await waitFor(() => expect(field.scrollTop).toBe(move === "End" ? 0 : 31));
     expect([
       field.selectionStart,
       field.selectionEnd,
       field.selectionDirection,
-    ]).toEqual([8, 11, "backward"]);
+    ]).toEqual(move === "selection" ? [8, 11, "backward"] : [8, 8, "forward"]);
   },
 );

@@ -1,12 +1,33 @@
 import { timelineZoom } from "./timeline-scroll-range.ts";
 
+export type CaretSide = "start" | "end" | number;
+
+// A soft wrap has one character offset for two visual caret positions.
+export function caretSideFromNavigation(
+  event: KeyboardEvent | PointerEvent,
+): CaretSide | undefined {
+  if (event instanceof PointerEvent) {
+    const field = event.target;
+    if (field instanceof HTMLTextAreaElement)
+      return (
+        (event.clientY - field.getBoundingClientRect().top) /
+          timelineZoom(field) +
+        field.scrollTop
+      );
+  } else if (/^(Arrow|Home$|End$|Page)/.test(event.key)) {
+    return event.key === "End" || (event.metaKey && event.key === "ArrowRight")
+      ? "end"
+      : "start";
+  }
+}
+
 // A textarea has no DOM range for its caret. Only measure wrapped text when
 // the reader has moved off the end and even the field no longer fits.
 export function revealTextareaCaret(
   field: HTMLTextAreaElement,
   offset: number,
   available: number,
-  side: "start" | "end" | number,
+  side: CaretSide,
 ) {
   const style = getComputedStyle(field);
   const mirror = document.createElement("div");

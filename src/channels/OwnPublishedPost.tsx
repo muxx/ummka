@@ -61,7 +61,11 @@ import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
-import { revealTextareaCaret } from "./textarea-caret.ts";
+import {
+  type CaretSide,
+  caretSideFromNavigation,
+  revealTextareaCaret,
+} from "./textarea-caret.ts";
 import { timelineZoom } from "./timeline-scroll-range.ts";
 import {
   setTimelineScrollTop,
@@ -188,7 +192,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
     field.selectionDirection === "backward"
       ? field.selectionStart
       : field.selectionEnd;
-  let side: "start" | "end" | number = "start";
+  let side: CaretSide = "start";
   const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
     if (event instanceof PointerEvent) {
       const field = event.target;
@@ -202,16 +206,9 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
           !field.disabled
         )
           readerStayed = trackTimelineReader(pane);
-        side =
-          (event.clientY - field.getBoundingClientRect().top) /
-            timelineZoom(field) +
-          field.scrollTop;
       }
-    } else if (/^(Arrow|Home$|End$|Page)/.test(event.key))
-      side =
-        event.key === "End" || (event.metaKey && event.key === "ArrowRight")
-          ? "end"
-          : "start";
+    }
+    side = caretSideFromNavigation(event) ?? side;
   };
   const layout = (opening = false) => {
     const viewport = pane.getBoundingClientRect();
