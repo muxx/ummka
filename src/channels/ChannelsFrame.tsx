@@ -287,20 +287,6 @@ export function ChannelsFrame({
   const statusDescription = useId();
   const profileDescription = accountDescription ?? labels.account;
   const root = useRef<HTMLDivElement>(null);
-  const bar = useRef<HTMLElement>(null);
-  const [collapsedBar, setCollapsedBar] = useState(false);
-  useLayoutEffect(() => {
-    const node = bar.current;
-    if (targetPlatform !== "ios" || !node) return;
-    // Follow the CSS container query. Keep a single Back command, including
-    // its source, disabled state and retry action, in the visible heading.
-    const measure = () =>
-      setCollapsedBar(getComputedStyle(node).display === "none");
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    measure();
-    return () => observer.disconnect();
-  }, []);
   useLayoutEffect(() => {
     const documentRoot = root.current?.ownerDocument.documentElement;
     documentRoot?.setAttribute("data-channels-workspace", "");
@@ -484,6 +470,10 @@ export function ChannelsFrame({
         : "closed";
   const panes = usePaneWidths(root, paneMode);
   const geometry = panes.geometry;
+  // Match the short-window container query in this render. Waiting for the
+  // bar to resize would unmount the list opener during drawer dismissal.
+  const collapsedBar =
+    panes.shortWindow && !geometry && visiblePage !== "navigation";
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
   // Keep the hidden editor mounted while details occupy its column.
@@ -844,7 +834,6 @@ export function ChannelsFrame({
       )}
       <header
         {...workspaceLock}
-        ref={bar}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}

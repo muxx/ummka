@@ -80,6 +80,7 @@ export function usePaneWidths(
   }
   return {
     geometry,
+    shortWindow: stacked,
     panelKey,
     storageFailure,
     expanded: expanded[panelKey],

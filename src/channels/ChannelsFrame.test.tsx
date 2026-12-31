@@ -40,6 +40,7 @@ import {
 import { PaneVisible } from "./pane-visible.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { ReadingPaneLoading, ThreadRefreshing } from "./ReadingPaneLoading.tsx";
+import { useChannelSelection } from "./use-channel-selection.ts";
 import { AvatarPresenceScope } from "./use-visible-avatar-presence.ts";
 
 beforeEach(() => {
@@ -1537,3 +1538,51 @@ test("announce a covered retry only on return to the same visit", () => {
   view.rerender(layout(false, false, { current: null }));
   expect(screen.queryByText("Messages updated")).toBeNull();
 });
+
+test("a short iPhone keeps the list opener mounted with workspace Back", () => {
+  const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
+  const target = vi
+    .spyOn(platform, "targetPlatform", "get")
+    .mockReturnValue("ios");
+  document.documentElement.setAttribute("data-ios-low", "");
+  onTestFinished(() => {
+    mobile.mockRestore();
+    target.mockRestore();
+    document.documentElement.removeAttribute("data-ios-low");
+  });
+  render(<ShortPhoneDrawer />);
+  const opener = within(screen.getByRole("main")).getByRole("button", {
+    name: "Channels",
+  });
+  opener.focus();
+  fireEvent.click(opener);
+  const dismiss = screen.getByRole("button", { name: "Close list" });
+  dismiss.focus();
+  fireEvent.click(dismiss);
+  expect(document.activeElement).toBe(opener);
+});
+
+function ShortPhoneDrawer() {
+  const workspace = { team: { id: "team" } } as TeamWorkspace;
+  const list = useChannelSelection(workspace, true, () => ({
+    channelId: "general",
+    retry: vi.fn(),
+  }));
+  return (
+    <ChannelsFrame
+      {...frame()}
+      compact
+      page={list.page}
+      globalBack={
+        <button type="button" className="global-back">
+          Back
+        </button>
+      }
+      drawerOpen={Boolean(list.drawerOpener)}
+      onNavigation={(opener) =>
+        list.setPage({ opener, covering: list.contentPage })
+      }
+      dismissNavigation={{ label: "Close list", run: list.dismissDrawer }}
+    />
+  );
+}
