@@ -1,4 +1,4 @@
-import { openDialog } from "./open-dialog.ts";
+import { openDialog, watchDialogs } from "./open-dialog.ts";
 
 // WKWebView's history is not the workspace history. Follow one finger at
 // the edge of this window without taking over scrolling in the rest of it.
@@ -48,6 +48,9 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       doc.getSelection()?.isCollapsed !== false;
     const controller = new AbortController();
     drag = controller;
+    const stopWatching = watchDialogs(() => {
+      if (!stillCurrent()) cancel();
+    });
     const options = { capture: true, signal: controller.signal };
     let mark: HTMLElement | undefined;
     let peak = 0;
@@ -111,6 +114,7 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
     controller.signal.addEventListener(
       "abort",
       () => {
+        stopWatching();
         mark?.remove();
         track = undefined;
         drag = undefined;

@@ -110,6 +110,18 @@ test("turning vertical gives up the drag until the next touch", () => {
   expect(back).not.toHaveBeenCalled();
 });
 
+test("a dialog opening and closing between moves invalidates the drag", async () => {
+  start();
+  move(165);
+  const account = document.body.appendChild(document.createElement("dialog"));
+  account.open = true;
+  await Promise.resolve();
+  account.remove();
+  expect(document.querySelector(".ios-edge-back")).toBeNull();
+  finish();
+  expect(back).not.toHaveBeenCalled();
+});
+
 test("another finger, a modal, rotation or teardown cancels the gesture", () => {
   start();
   move(165);
