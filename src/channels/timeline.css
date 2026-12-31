@@ -391,6 +391,11 @@
   background: var(--row-hover);
   border-color: var(--divider);
 }
+[data-mobile-ui]
+  .timeline-thread-count:enabled:not([aria-disabled="true"]):active {
+  background: var(--row-hover);
+  border-color: var(--divider);
+}
 .timeline-post-body
   .timeline-thread-count:is(
     :hover:where(:not([data-mobile-ui] *)),
