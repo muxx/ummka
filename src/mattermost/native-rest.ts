@@ -1220,7 +1220,6 @@ export async function openAccountRestConnection(
   const queueReactionReads = queueLiveReactionReads(
     readAndPublishPostReactions,
     accountLifetime.signal,
-    !isAndroid,
   );
   async function confirmAccountReaction(
     address: PostReactionAddress,
@@ -2641,7 +2640,7 @@ export async function openAccountRestConnection(
             },
             owner === "desktop",
             viewChannel
-              ? isAndroid
+              ? owner === "workspace"
                 ? "workspace"
                 : "channelVisits"
               : undefined,

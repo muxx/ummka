@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { targetPlatform } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import {
   releaseAbortSignal,
   withAbortSignals,
@@ -418,7 +418,7 @@ export function useAccountPostObserver(
             connectionChanged(available);
           },
           () => active.current?.channelId ?? null,
-          targetPlatform === "android" ? "workspace" : undefined,
+          isMobile ? "workspace" : undefined,
         )
         .catch((error) => {
           if (owner.signal.aborted) return;

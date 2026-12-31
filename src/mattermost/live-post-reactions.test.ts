@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { isAndroid } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import { queueLiveReactionReads } from "./live-post-reactions.ts";
 
 const root = { channelId: "c".repeat(26), postId: "r".repeat(26) };
@@ -196,7 +196,7 @@ test("hidden desktop accounts keep dirty reads, never treat skipped or supersede
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
     .mockResolvedValueOnce(null)
     .mockResolvedValueOnce("unavailable");
-  const queue = queueLiveReactionReads(read, scope, !isAndroid);
+  const queue = queueLiveReactionReads(read, scope);
   const account = { done: vi.fn(), failed: vi.fn() };
   const visibility = vi
     .spyOn(document, "visibilityState", "get")
@@ -205,10 +205,12 @@ test("hidden desktop accounts keep dirty reads, never treat skipped or supersede
     queue([reply], scope);
     queue([root], scope, false, undefined, account);
     await vi.runAllTimersAsync();
-    if (isAndroid) {
+    if (isMobile) {
       expect(read).not.toHaveBeenCalled();
       expect(account.done).toHaveBeenCalledWith(false);
-      return;
+      visibility.mockReturnValue("visible");
+      queue([root], scope, false, undefined, account);
+      await vi.runAllTimersAsync();
     }
     expect(read).toHaveBeenCalledExactlyOnceWith(
       root,
