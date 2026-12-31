@@ -74,7 +74,7 @@
 }
 
 /* Reserve separate space for the menu and the activity indicator. */
-@media (hover: hover) and (pointer: fine) {
+@media (any-pointer: fine) {
   [data-mobile-ui] .sidebar-conversation-actions {
     --sidebar-trigger-opacity: 1;
     --sidebar-activity-visibility: visible;
@@ -90,7 +90,7 @@
     background: var(--navigation-hover);
   }
 }
-@media (hover: hover) and (pointer: fine) and (max-width: 740px) {
+@media (any-pointer: fine) and (max-width: 740px) {
   [data-mobile-ui] .sidebar-conversation-actions {
     --sidebar-row-end: 44px;
   }

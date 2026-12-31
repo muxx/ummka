@@ -2851,9 +2851,7 @@ test.runIf(isMobile)(
     const pointer = new EventTarget() as MediaQueryList;
     Object.defineProperty(pointer, "matches", { value: true, writable: true });
     vi.stubGlobal("matchMedia", (query: string) =>
-      query === "(hover: hover) and (pointer: fine)"
-        ? pointer
-        : { matches: false },
+      query === "(any-pointer: fine)" ? pointer : { matches: false },
     );
     const { resize } = startMute(1180, true, true);
     await draft();

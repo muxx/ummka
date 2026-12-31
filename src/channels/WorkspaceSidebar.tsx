@@ -127,9 +127,7 @@ export function WorkspaceSidebar({
   }, [menuOpen, onMenuOpenChange]);
   const lastRowMenu = useRef<string>(null);
   const [pointer] = useState(() =>
-    isMobile
-      ? window.matchMedia?.("(hover: hover) and (pointer: fine)")
-      : undefined,
+    isMobile ? window.matchMedia?.("(any-pointer: fine)") : undefined,
   );
   const [hasMouse, setHasMouse] = useState(pointer?.matches ?? false);
   useLayoutEffect(() => {

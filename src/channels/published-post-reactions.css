@@ -152,6 +152,11 @@ button.post-reaction:focus-visible {
   block-size: 16px;
 }
 
+[data-mobile-ui] .post-reaction-add:enabled:not([aria-disabled="true"]):active {
+  border-color: var(--divider);
+  background: var(--row-hover);
+  color: var(--accent);
+}
 .post-reaction-add:is(:hover:where(:not([data-mobile-ui] *)), :focus-visible) {
   border-color: var(--divider);
   background: var(--row-hover);

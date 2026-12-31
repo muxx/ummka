@@ -263,15 +263,22 @@
   background: var(--row-hover);
 }
 /* On mobile with a mouse the permalink and menu need permanent hit targets. */
-@media (hover: hover) and (pointer: fine) {
-  :where(:root:not([data-mobile-ui])) .timeline-post {
-    --timeline-group-start: 5px;
-  }
+@media (any-pointer: fine) {
+  /* Reserve the same digit width for authors and continuations, including
+     WebViews that scale text without scaling the avatar or rem lengths. */
   [data-mobile-ui] .channel-timeline:not([data-hour12]) .timeline-post {
-    grid-template-columns: minmax(var(--post-avatar-width), max-content) minmax(
-        0,
-        1fr
-      );
+    grid-template-columns: minmax(
+        max(var(--post-avatar-width), 1.875rem),
+        max-content
+      ) minmax(0, 1fr);
+  }
+  [data-mobile-ui] .channel-timeline:not([data-hour12]) .timeline-post::before {
+    content: "";
+    grid-area: 1 / 1;
+    font-size: 0.61rem;
+    font-variant-numeric: tabular-nums;
+    inline-size: 4.75ch;
+    pointer-events: none;
   }
   [data-mobile-ui] .timeline-continuation-time {
     opacity: 1;
@@ -288,6 +295,11 @@
     min-width: 44px;
     min-height: 32px;
     margin: 0;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(:root:not([data-mobile-ui])) .timeline-post {
+    --timeline-group-start: 5px;
   }
   :where(:root:not([data-mobile-ui])) .timeline-post-tools:not(:empty) {
     position: absolute;
