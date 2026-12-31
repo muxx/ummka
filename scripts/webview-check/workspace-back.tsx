@@ -640,7 +640,7 @@ export async function verifyWorkspaceBack(
     const layer = resultsNode.closest<HTMLElement>(".search-drawer-layer");
     if (layer?.dataset.layout === "screen") {
       await waitFor(() => checkSearchTouchActions(layer));
-      checkSearchInsets(layer);
+      await checkSearchInsets(layer);
     }
     if (layer?.dataset.layout === "anchored") {
       const field = search.closest(".channels-search-field");

@@ -3,9 +3,18 @@ import { checkListProgress, checkPixels } from "./list-progress.ts";
 
 // Full-screen search is inside the frame. Only the space still reserved
 // by that frame should be inset, even if the device has a wider system strip.
-export function checkSearchInsets(layer: HTMLElement) {
-  const pane = layer.querySelector(".search-results-pane");
+export async function checkSearchInsets(layer: HTMLElement) {
+  const pane = layer.querySelector<HTMLElement>(".search-results-pane");
   if (!pane) throw Error("Missing full-screen results");
+  // Android slides the pane 24px inside the stationary layer on entry.
+  // Measure each inset once, after the pane reaches its reading position.
+  await waitFor(
+    () => {
+      if (pane.getAnimations().length)
+        throw Error("The search results pane is still moving");
+    },
+    { container: pane },
+  );
   try {
     for (const [left, right] of [
       [84, 0],
