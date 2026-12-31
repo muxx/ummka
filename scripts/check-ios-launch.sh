@@ -74,6 +74,8 @@ check_device() (
     echo "Verified server address before and after relaunch on $type"
     local data
     data=$(xcrun simctl get_app_container "$device" io.github.muxx.ummka.dev.keychain data)
+    grep -Fxq passed "$data/tmp/session-image" || { echo "Missing or failed WebKit image handoff on $type" >&2; return 1; }
+    echo "Verified main-thread WebKit image denial on $type"
     local family=iphone
     if [[ $type == *iPad* ]]; then family=ipad; fi
     grep -Fxq passed "$data/tmp/session-$family" || return 1

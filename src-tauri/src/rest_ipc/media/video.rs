@@ -506,7 +506,6 @@ pub(crate) fn serve<R: Runtime>(
         return;
     };
     let accounts = ctx.app_handle().state::<AccountSessions>().inner().clone();
-    #[cfg(target_os = "macos")]
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn(async move {
         let video = action.video.get().unwrap();
@@ -529,10 +528,7 @@ pub(crate) fn serve<R: Runtime>(
                 fail(S::FORBIDDEN)
             });
         };
-        #[cfg(target_os = "macos")]
-        let _ = app.run_on_main_thread(deliver);
-        #[cfg(not(target_os = "macos"))]
-        deliver();
+        crate::rest_ipc::deliver_media(&app, deliver);
     });
 }
 

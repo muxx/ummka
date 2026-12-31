@@ -413,6 +413,33 @@ fn attachment_withdrawn(error: Option<ImageFailure>, handoff: bool, denied: bool
     }
 }
 
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+pub(crate) fn probe_image<R: Runtime>(view: &Webview<R>) {
+    // Exercise the real asynchronous response without credentials or network.
+    // Only the simulator probe creates a grant on an anonymous connection.
+    let owner =
+        Session::new(crate::rest::RestConnection::new("https://image.example.test").unwrap());
+    let source = ImageSource::Profile {
+        id: "p".repeat(26),
+        version: None,
+    };
+    let nonce = Uuid::new_v4();
+    let grant = owner.open_resources().unwrap().add(Grant {
+        nonce,
+        content: Content::Remote {
+            route: source.route().unwrap(),
+            source,
+        },
+        lifetime: owner.lifetime.child_token(),
+        result: Default::default(),
+    });
+    let rid = view.resources_table().add(owner);
+    view.eval(format!(
+        "new Image().src = 'ummka-image://localhost/{rid}/{grant}/{nonce}'"
+    ))
+    .unwrap();
+}
+
 pub(crate) fn serve<R: Runtime>(
     ctx: tauri::UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
@@ -535,18 +562,21 @@ pub(crate) fn serve<R: Runtime>(
                 Ok(()) => response,
                 Err(status) => failure(status),
             };
+            #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+            let checked = objc2_foundation::MainThreadMarker::new().is_some()
+                && response.status() == StatusCode::FORBIDDEN
+                && response.body().is_empty();
             responder.respond(response);
             // WKWebView consumes the response head before passing its bytes to the task.
             drop(handoff);
             drop(live);
             drop(generation);
+            #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+            if owner.http.account().is_none() {
+                crate::ios_session_check::report("image", checked);
+            }
         };
-        // WKWebView and WebKitGTK finish the native response on the window thread.
-        // Hold the file and session guards there until the response is handed off.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let _ = app.run_on_main_thread(deliver);
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        deliver();
+        super::deliver_media(&app, deliver);
     });
 }
 

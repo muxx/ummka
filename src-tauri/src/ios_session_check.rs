@@ -33,7 +33,7 @@ pub(crate) fn profile(
         .into())
 }
 
-fn report(stage: &str, passed: bool) {
+pub(crate) fn report(stage: &str, passed: bool) {
     let directory = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp");
     let target = directory.join(format!("session-{stage}"));
     let pending = target.with_extension("pending");
@@ -59,6 +59,7 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
         return;
     };
     if stage == "keyboard" {
+        crate::rest_ipc::image_resource::probe_image(view);
         // Check multiline input in the installed WebView. External keyboard
         // shortcuts require a device with an attached keyboard.
         view.eval(
