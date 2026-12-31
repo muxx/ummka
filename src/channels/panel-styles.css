@@ -107,7 +107,9 @@
 .panel-navigation__item[aria-current="page"] > svg {
   color: inherit;
 }
-.workspace-row.panel-navigation__item[aria-current="page"]:hover {
+.workspace-row.panel-navigation__item[aria-current="page"]:hover:where(
+  :not([data-mobile-ui] *)
+) {
   background: color-mix(in srgb, var(--selected) 90%, var(--on-selected));
 }
 .workspace-row.panel-navigation__item[aria-current="page"]:active {
@@ -211,7 +213,7 @@
 .panel-state--stale .panel-state__action {
   justify-self: end;
 }
-.panel-state__action:not(:disabled):hover {
+.panel-state__action:not(:disabled):hover:where(:not([data-mobile-ui] *)) {
   text-decoration: underline;
 }
 .panel-state__action:disabled {

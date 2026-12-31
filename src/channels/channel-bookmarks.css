@@ -53,8 +53,8 @@
 .channel-bookmark-row:disabled {
   cursor: default;
 }
-.channel-bookmark-row:not(:disabled):hover,
-.bookmark-action:hover {
+.channel-bookmark-row:not(:disabled):hover:where(:not([data-mobile-ui] *)),
+.bookmark-action:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .bookmark-actions {
@@ -129,7 +129,7 @@
   color: var(--muted);
   cursor: pointer;
 }
-.bookmark-dismiss:hover {
+.bookmark-dismiss:hover:where(:not([data-mobile-ui] *)) {
   background: var(--canvas);
 }
 .bookmark-dismiss svg {
@@ -144,7 +144,10 @@
   font-size: 0.85rem;
   font-weight: 510;
 }
-.bookmark-action:is(:hover, :where([data-keyboard-navigation] :focus-visible))
+.bookmark-action:is(
+    :hover:where(:not([data-mobile-ui] *)),
+    :where([data-keyboard-navigation] :focus-visible)
+  )
   svg {
   color: var(--accent);
 }
@@ -168,7 +171,7 @@
 .channel-bookmark-body .bookmark-add {
   cursor: pointer;
 }
-.channel-bookmark-body .bookmark-add:hover {
+.channel-bookmark-body .bookmark-add:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .channel-bookmark-body .bookmark-add:disabled {

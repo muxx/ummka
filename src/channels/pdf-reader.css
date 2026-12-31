@@ -42,7 +42,8 @@
   cursor: pointer;
 }
 @media (hover: hover) {
-  .pdf-content button:not([aria-disabled="true"]):hover {
+  .pdf-content
+    button:not([aria-disabled="true"]):hover:where(:not([data-mobile-ui] *)) {
     background: var(--canvas);
   }
 }

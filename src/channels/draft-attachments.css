@@ -68,8 +68,10 @@
   color: var(--muted);
   cursor: pointer;
 }
-.draft-attach:hover:not([aria-disabled="true"]),
-.draft-attachment__remove:hover:not([aria-disabled="true"]) {
+.draft-attach:hover:where(:not([data-mobile-ui] *)):not([aria-disabled="true"]),
+.draft-attachment__remove:hover:where(:not([data-mobile-ui] *)):not(
+  [aria-disabled="true"]
+) {
   background: var(--surface);
   color: var(--text);
 }
@@ -292,8 +294,10 @@
   color: var(--muted);
   cursor: default;
 }
-button.draft-attachment__name:hover span,
-.draft-attachment__retry:hover:not([aria-disabled="true"]) {
+button.draft-attachment__name:hover:where(:not([data-mobile-ui] *)) span,
+.draft-attachment__retry:hover:where(:not([data-mobile-ui] *)):not(
+  [aria-disabled="true"]
+) {
   text-decoration: underline;
 }
 

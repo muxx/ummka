@@ -51,7 +51,7 @@ body {
   color: inherit;
   cursor: pointer;
 }
-.entry-back:hover {
+.entry-back:hover:where(:not([data-mobile-ui] *)) {
   background: #ffffff26;
 }
 .entry-back:focus {

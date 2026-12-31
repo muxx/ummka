@@ -129,7 +129,9 @@
 .timeline-post:focus {
   --focus-offset: -2px;
 }
-.timeline-post[data-parked-thread],
+.timeline-post[data-parked-thread] {
+  background: var(--message-hover);
+}
 :root:not([data-mobile-ui]) .timeline-post:hover {
   background: var(--message-hover);
 }
@@ -280,7 +282,7 @@
   block-size: var(--post-avatar-width);
 }
 @media (hover: hover) {
-  .timeline-author-profile:hover {
+  .timeline-author-profile:hover:where(:not([data-mobile-ui] *)) {
     text-decoration: underline;
   }
 }
@@ -322,7 +324,7 @@
   color: var(--link);
   cursor: pointer;
 }
-.timeline-boundary button:hover {
+.timeline-boundary button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 
@@ -385,10 +387,13 @@
 .timeline-participants .timeline-avatar + .timeline-avatar {
   margin-inline-start: -3px;
 }
-.timeline-post[data-parked-thread] [data-post-focus="thread-replies"],
+.timeline-post[data-parked-thread] [data-post-focus="thread-replies"] {
+  background: var(--row-hover);
+  border-color: var(--divider);
+}
 .timeline-post-body
   .timeline-thread-count:is(
-    :hover,
+    :hover:where(:not([data-mobile-ui] *)),
     :where([data-keyboard-navigation] :focus-visible),
     [aria-expanded="true"]
   ) {
@@ -436,7 +441,7 @@
 .timeline-post-save[aria-disabled="true"] {
   cursor: default;
 }
-.timeline-post:is(:hover, :focus-within)
+.timeline-post:is(:hover:where(:not([data-mobile-ui] *)), :focus-within)
   .timeline-post-save[aria-disabled="true"] {
   opacity: 0.65;
 }
@@ -802,7 +807,9 @@
   color: var(--muted);
   cursor: default;
 }
-.outside-mention-action:hover:not([aria-disabled]) {
+.outside-mention-action:hover:where(:not([data-mobile-ui] *)):not(
+  [aria-disabled]
+) {
   text-decoration: underline;
 }
 .window-form.outside-mention-dialog {

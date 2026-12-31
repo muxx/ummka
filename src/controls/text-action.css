@@ -9,7 +9,9 @@
   font-weight: 650;
   cursor: pointer;
 }
-.text-action:hover:not(:disabled):not([aria-disabled="true"]) {
+.text-action:hover:where(:not([data-mobile-ui] *)):not(:disabled):not(
+  [aria-disabled="true"]
+) {
   text-decoration: underline;
 }
 .text-action:disabled,

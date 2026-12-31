@@ -50,7 +50,7 @@
   width: 16px;
   height: 16px;
 }
-.media-video-recovery:hover {
+.media-video-recovery:hover:where(:not([data-mobile-ui] *)) {
   background: white;
 }
 .media-video-recovery:active {
@@ -161,7 +161,9 @@
   padding-inline: 8px;
   font: inherit;
 }
-.media-action:where(:not(:disabled, [aria-disabled="true"])):hover {
+.media-action:where(:not(:disabled, [aria-disabled="true"])):hover:where(
+  :not([data-mobile-ui] *)
+) {
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .media-action:where(:not(:disabled, [aria-disabled="true"])):active {

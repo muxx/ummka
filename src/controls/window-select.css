@@ -74,7 +74,9 @@
 }
 
 @media (hover: hover) {
-  .window-select__trigger:hover:not([aria-disabled="true"]) {
+  .window-select__trigger:hover:where(:not([data-mobile-ui] *)):not(
+    [aria-disabled="true"]
+  ) {
     background: var(--row-hover);
   }
 }

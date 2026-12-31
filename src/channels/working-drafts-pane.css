@@ -150,7 +150,9 @@
   cursor: default;
 }
 
-.working-draft-action:not([aria-disabled]):hover {
+.working-draft-action:not([aria-disabled]):hover:where(
+  :not([data-mobile-ui] *)
+) {
   text-decoration: underline;
 }
 

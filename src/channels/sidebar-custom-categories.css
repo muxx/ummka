@@ -26,7 +26,7 @@
 
 .workspace-category__menu.channels-icon-action:is(
   :focus-visible,
-  :hover,
+  :hover:where(:not([data-mobile-ui] *)),
   [aria-expanded="true"]
 ) {
   background: var(--navigation-hover);

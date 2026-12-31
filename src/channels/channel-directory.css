@@ -101,7 +101,7 @@
   background: transparent;
   cursor: pointer;
 }
-.directory-channel:hover {
+.directory-channel:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .directory-channel-info {
@@ -211,7 +211,7 @@
 .directory-create-action button {
   cursor: pointer;
 }
-.directory-create-action button:hover {
+.directory-create-action button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 @media (max-width: 740px) {

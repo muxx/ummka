@@ -205,7 +205,7 @@
   font: inherit;
   cursor: pointer;
 }
-.own-post-history-link:hover {
+.own-post-history-link:hover:where(:not([data-mobile-ui] *)) {
   text-decoration: underline;
 }
 @media (max-width: 740px), (pointer: coarse) {
@@ -224,8 +224,16 @@
 .post-actions-options .post-actions-destructive {
   color: var(--error);
 }
-.own-post-editor__footer button:hover:not(:disabled, [aria-disabled="true"]),
-.own-post-dialog__footer button:hover:not(:disabled, [aria-disabled="true"]) {
+.own-post-editor__footer
+  button:hover:where(:not([data-mobile-ui] *)):not(
+    :disabled,
+    [aria-disabled="true"]
+  ),
+.own-post-dialog__footer
+  button:hover:where(:not([data-mobile-ui] *)):not(
+    :disabled,
+    [aria-disabled="true"]
+  ) {
   filter: brightness(0.95);
 }
 

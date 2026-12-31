@@ -22,12 +22,13 @@ button.message-metadata-link {
   text-decoration: underline;
 }
 @media (hover: hover) {
-  a.message-metadata-link[href]:hover,
-  button.message-metadata-link:hover,
-  button:not([aria-disabled="true"]) [data-post-timestamp]:hover,
+  a.message-metadata-link[href]:hover:where(:not([data-mobile-ui] *)),
+  button.message-metadata-link:hover:where(:not([data-mobile-ui] *)),
+  button:not([aria-disabled="true"])
+    [data-post-timestamp]:hover:where(:not([data-mobile-ui] *)),
   .post-excerpt-action:not([aria-disabled="true"])
     + label
-    [data-post-timestamp]:hover {
+    [data-post-timestamp]:hover:where(:not([data-mobile-ui] *)) {
     text-decoration: underline;
   }
 }

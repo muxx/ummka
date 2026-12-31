@@ -30,7 +30,7 @@
   padding: 10px 8px 8px;
   text-align: center;
 }
-.inbox-tabs .panel-tabs__tab:hover {
+.inbox-tabs .panel-tabs__tab:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
   color: var(--text);
 }

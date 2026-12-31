@@ -21,11 +21,18 @@
   background: var(--canvas);
   cursor: pointer;
 }
-.channel-notifications-dialog :where(form) button:hover:not(:disabled) {
+.channel-notifications-dialog
+  :where(form)
+  button:hover:where(:not([data-mobile-ui] *)):not(:disabled) {
   background: var(--row-hover);
 }
-.channel-notifications-dialog .primary,
-.channel-notifications-dialog .primary:hover:not(:disabled) {
+.channel-notifications-dialog .primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.channel-notifications-dialog
+  .primary:hover:where(:not([data-mobile-ui] *)):not(:disabled) {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
@@ -113,7 +120,8 @@
     cursor: pointer;
   }
 }
-.channel-notifications-dialog :is(.notify-check, .notify-option):hover {
+.channel-notifications-dialog
+  :is(.notify-check, .notify-option):hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .channel-notifications-dialog :is(.notify-check, .notify-option) input {

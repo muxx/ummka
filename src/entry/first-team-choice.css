@@ -71,7 +71,10 @@
   text-align: start;
   cursor: pointer;
 }
-.entry-first-team-option:hover:not(:disabled, [aria-disabled="true"]) {
+.entry-first-team-option:hover:where(:not([data-mobile-ui] *)):not(
+  :disabled,
+  [aria-disabled="true"]
+) {
   border-color: var(--field-border);
   background: var(--row-hover);
 }
@@ -186,8 +189,8 @@
 .entry-team-check {
   justify-self: start;
 }
-.entry-team-error-retry:hover,
-.entry-team-check:hover {
+.entry-team-error-retry:hover:where(:not([data-mobile-ui] *)),
+.entry-team-check:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .entry-team-error-retry > svg {

@@ -108,7 +108,7 @@
   font: inherit;
   cursor: pointer;
 }
-.published-card-image-retry:hover {
+.published-card-image-retry:hover:where(:not([data-mobile-ui] *)) {
   text-decoration: underline;
 }
 @media (pointer: coarse) {

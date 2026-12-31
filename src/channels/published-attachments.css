@@ -30,7 +30,7 @@
 .post-file[data-unnamed] {
   border-style: dashed;
 }
-.post-file:hover {
+.post-file:hover:where(:not([data-mobile-ui] *)) {
   border-color: var(--focus);
 }
 

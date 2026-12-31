@@ -12,7 +12,7 @@
   text-align: start;
   cursor: pointer;
 }
-.reading-disclosure-action:hover {
+.reading-disclosure-action:hover:where(:not([data-mobile-ui] *)) {
   text-decoration: underline;
 }
 .reading-disclosure-action:focus {

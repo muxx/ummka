@@ -31,8 +31,8 @@
   color: var(--muted);
   cursor: pointer;
 }
-.composer-format-row :is(button, a):hover,
-.composer-tool-buttons > button:hover {
+.composer-format-row :is(button, a):hover:where(:not([data-mobile-ui] *)),
+.composer-tool-buttons > button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
   color: var(--text);
 }
@@ -151,7 +151,8 @@
   font-weight: 650;
   cursor: pointer;
 }
-.composer-formatting-status button:hover:not([aria-disabled="true"]) {
+.composer-formatting-status
+  button:hover:where(:not([data-mobile-ui] *)):not([aria-disabled="true"]) {
   text-decoration: underline;
 }
 .composer-formatting-status button[aria-disabled="true"],

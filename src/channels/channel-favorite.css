@@ -46,9 +46,14 @@
   color: var(--on-selected);
 }
 
-.sidebar-conversation-actions:hover,
 [data-sidebar-focus="menu"],
 .sidebar-conversation-actions[data-sidebar-menu-open] {
+  --sidebar-trigger-opacity: 1;
+  --sidebar-row-end: 29px;
+  --sidebar-activity-visibility: hidden;
+}
+
+.sidebar-conversation-actions:hover:where(:not([data-mobile-ui] *)) {
   --sidebar-trigger-opacity: 1;
   --sidebar-row-end: 29px;
   --sidebar-activity-visibility: hidden;

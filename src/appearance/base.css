@@ -121,12 +121,17 @@ a:any-link {
   text-align: start;
   border-radius: 3px;
 }
-button.appearance-reset:not([aria-disabled="true"]):hover {
+button.appearance-reset:not([aria-disabled="true"]):hover:where(
+  :not([data-mobile-ui] *)
+) {
   text-decoration: underline;
 }
 
 /* A long press can open a sheet under the same finger. WebKit can select
    the new label without dispatching selectstart to the held element. */
+[data-mobile-ui] {
+  -webkit-tap-highlight-color: transparent;
+}
 [data-mobile-ui] button,
 [data-mobile-ui] summary,
 [data-mobile-ui] label,

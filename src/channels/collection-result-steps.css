@@ -59,17 +59,27 @@
 .result-traversal-search .collection-step-count[data-waiting] {
   color: var(--muted);
 }
-.result-traversal-search .channels-icon-action:hover {
+.result-traversal-search
+  .channels-icon-action:hover:where(:not([data-mobile-ui] *)) {
   background: transparent;
 }
 @media (hover: hover) {
   .result-traversal-search
-    .channels-icon-action:not([aria-disabled="true"]):hover {
+    .channels-icon-action:not([aria-disabled="true"]):hover:where(
+      :not([data-mobile-ui] *)
+    ) {
     background: var(--row-hover);
   }
 }
-.result-traversal-search .channels-icon-action[aria-disabled="true"],
-.result-traversal-search .channels-icon-action[aria-disabled="true"]:hover {
+.result-traversal-search .channels-icon-action[aria-disabled="true"] {
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
+.result-traversal-search
+  .channels-icon-action[aria-disabled="true"]:hover:where(
+    :not([data-mobile-ui] *)
+  ) {
   color: var(--muted);
   background: transparent;
   cursor: default;
@@ -84,7 +94,7 @@
   opacity: 0.6;
 }
 .collection-result-steps:not(.result-traversal-search)
-  .channels-icon-action:not(:disabled):hover {
+  .channels-icon-action:not(:disabled):hover:where(:not([data-mobile-ui] *)) {
   background: var(--canvas);
 }
 .collection-result-steps .collection-step-back {
@@ -99,7 +109,7 @@
   color: var(--accent);
   cursor: pointer;
 }
-.collection-step-back:hover {
+.collection-step-back:hover:where(:not([data-mobile-ui] *)) {
   text-decoration: underline;
 }
 .result-traversal-search .collection-step-back,

@@ -45,7 +45,9 @@
   opacity: 0.4;
   cursor: default;
 }
-.global-back:enabled:not([aria-disabled]):hover {
+.global-back:enabled:not([aria-disabled]):hover:where(
+  :not([data-mobile-ui] *)
+) {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .global-back:enabled:not([aria-disabled]):active {

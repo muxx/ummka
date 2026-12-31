@@ -68,11 +68,12 @@
   z-index: 1;
 }
 @media (hover: hover) {
-  .post-diagram-open:not(:hover, :focus-visible, [data-right], [data-bottom])
+  :where(:root:not([data-mobile-ui]))
+    .post-diagram-open:not(:hover, :focus-visible, [data-right], [data-bottom])
     span {
     visibility: hidden;
   }
-  .post-diagram-open:hover {
+  .post-diagram-open:hover:where(:not([data-mobile-ui] *)) {
     border-color: var(--field-border);
   }
 }

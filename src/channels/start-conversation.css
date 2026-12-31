@@ -119,7 +119,9 @@
   line-height: 1.15;
   cursor: pointer;
 }
-.recipient-picker__row:hover:not(:has(:disabled, [aria-disabled="true"])) {
+.recipient-picker__row:hover:where(:not([data-mobile-ui] *)):not(
+  :has(:disabled, [aria-disabled="true"])
+) {
   background: var(--row-hover);
 }
 .recipient-picker__row:has(:disabled, [aria-disabled="true"]) {

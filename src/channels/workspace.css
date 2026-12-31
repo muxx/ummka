@@ -47,7 +47,7 @@
   cursor: pointer;
   text-align: start;
 }
-.workspace-row:hover {
+.workspace-row:hover:where(:not([data-mobile-ui] *)) {
   background: var(--navigation-hover);
 }
 .workspace-row[aria-current="page"] {
@@ -141,7 +141,7 @@
   color: var(--text);
   cursor: pointer;
 }
-.workspace-composer-note button:hover {
+.workspace-composer-note button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .workspace-account-menu::backdrop {
@@ -168,7 +168,7 @@
   font-size: 1.4rem;
   cursor: pointer;
 }
-.workspace-menu-close:hover {
+.workspace-menu-close:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 @media (max-width: 740px) {

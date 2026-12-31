@@ -75,8 +75,10 @@ button.channel-refresh-retry {
   text-underline-offset: 3px;
 }
 @media (hover: hover) {
-  .channel-refresh button:not([aria-disabled]):hover,
-  .channel-refresh-bar button:not([aria-disabled]):hover {
+  .channel-refresh
+    button:not([aria-disabled]):hover:where(:not([data-mobile-ui] *)),
+  .channel-refresh-bar
+    button:not([aria-disabled]):hover:where(:not([data-mobile-ui] *)) {
     background: var(--row-hover);
   }
 }

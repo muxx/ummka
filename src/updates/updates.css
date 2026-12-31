@@ -103,7 +103,10 @@
   font-weight: 400;
   --focus-offset: calc(2px - var(--corner) - (var(--hit) - 32px) / 2);
 }
-.update-card-body .update-dismiss:not([aria-disabled="true"]):hover {
+.update-card-body
+  .update-dismiss:not([aria-disabled="true"]):hover:where(
+    :not([data-mobile-ui] *)
+  ) {
   background: var(--row-hover);
 }
 :root[data-keyboard-navigation]

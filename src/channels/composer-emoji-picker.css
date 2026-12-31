@@ -51,7 +51,7 @@
   background: transparent;
   color: var(--muted);
 }
-.composer-emoji-picker__close:hover {
+.composer-emoji-picker__close:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
   color: var(--text);
 }
@@ -110,7 +110,7 @@
   inline-size: 44px;
   block-size: 44px;
 }
-.composer-emoji-search > button:hover {
+.composer-emoji-search > button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
   color: var(--text);
 }
@@ -142,7 +142,8 @@
   flex: 0 0 44px;
   block-size: 44px;
 }
-.composer-emoji-categories > button:is(:hover, [aria-current="true"]) {
+.composer-emoji-categories
+  > button:is(:hover:where(:not([data-mobile-ui] *)), [aria-current="true"]) {
   background: var(--row-hover);
   color: var(--accent);
 }
@@ -429,7 +430,7 @@
   line-height: 1;
 }
 @media (hover: hover) {
-  .composer-emoji-tone-toggle:hover {
+  .composer-emoji-tone-toggle:hover:where(:not([data-mobile-ui] *)) {
     background: var(--row-hover);
   }
 }

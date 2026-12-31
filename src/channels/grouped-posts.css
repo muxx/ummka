@@ -99,7 +99,8 @@
   opacity: 1;
 }
 @media (hover: hover) {
-  .timeline-post:hover > .timeline-continuation-time {
+  .timeline-post:hover:where(:not([data-mobile-ui] *))
+    > .timeline-continuation-time {
     opacity: 1;
   }
   .timeline-post:focus-within > .timeline-continuation-time {
@@ -110,7 +111,9 @@
   pointer-events: none;
 }
 @media (hover: hover) {
-  .timeline-post:hover .timeline-continuation-time a {
+  .timeline-post:hover:where(:not([data-mobile-ui] *))
+    .timeline-continuation-time
+    a {
     pointer-events: auto;
   }
 }
@@ -251,7 +254,7 @@
 }
 .timeline-post-tools
   button:is(
-    :hover,
+    :hover:where(:not([data-mobile-ui] *)),
     :active,
     :where([data-keyboard-navigation] :focus-visible),
     [aria-expanded="true"]
@@ -280,16 +283,19 @@
   }
   /* An open message menu or palette owns its source. Keyboard focus and the
      pointer regain ownership as soon as the dialog closes. */
-  .timeline-post:has([data-post-tools-open]),
-  :root[data-keyboard-navigation]:not(:has([data-post-tools-open]))
-    .timeline-post:is(:focus-visible, :has(:focus-visible)),
   :root:not(:has([data-post-tools-open])):not(
       [data-keyboard-navigation]:has(
         .timeline-post:focus-visible,
         .timeline-post :focus-visible
       )
     )
-    .timeline-post:is(:hover, [data-post-pointer-return]) {
+    .timeline-post:is(
+      :hover:where(:not([data-mobile-ui] *)),
+      [data-post-pointer-return]
+    ),
+  .timeline-post:has([data-post-tools-open]),
+  :root[data-keyboard-navigation]:not(:has([data-post-tools-open]))
+    .timeline-post:is(:focus-visible, :has(:focus-visible)) {
     --timeline-tools-opacity: 1;
     --timeline-tools-pointer: auto;
   }
@@ -425,7 +431,11 @@
     background: transparent;
   }
   .timeline-post
-    .timeline-post-actions:is(:hover, :active, [aria-expanded="true"]) {
+    .timeline-post-actions:is(
+      :hover:where(:not([data-mobile-ui] *)),
+      :active,
+      [aria-expanded="true"]
+    ) {
     color: var(--accent);
   }
   .timeline-post .timeline-post-actions > svg {

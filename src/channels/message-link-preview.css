@@ -122,7 +122,7 @@
   text-decoration: underline;
 }
 
-.message-quote > a:hover time,
+.message-quote > a:hover:where(:not([data-mobile-ui] *)) time,
 .message-quote > a:focus-visible time {
   text-decoration: underline;
 }
