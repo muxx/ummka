@@ -134,11 +134,28 @@ export function WorkspaceSidebar({
   const [hasMouse, setHasMouse] = useState(pointer?.matches ?? false);
   useLayoutEffect(() => {
     if (!pointer) return;
-    const sync = () => setHasMouse(pointer.matches);
+    const sync = () => {
+      // Return Tab focus before the compact layout removes the trigger.
+      const active = document.activeElement;
+      if (
+        compact &&
+        !pointer.matches &&
+        active instanceof HTMLButtonElement &&
+        active.dataset.sidebarFavorite &&
+        active.dataset.sidebarFavorite !== lastRowMenu.current &&
+        root.current?.contains(active)
+      ) {
+        active
+          .closest("li")
+          ?.querySelector<HTMLButtonElement>("[data-sidebar-room-id]")
+          ?.focus({ preventScroll: true });
+      }
+      setHasMouse(pointer.matches);
+    };
     sync();
     pointer.addEventListener?.("change", sync);
     return () => pointer.removeEventListener?.("change", sync);
-  }, [pointer]);
+  }, [compact, pointer]);
   const [picked, setPicked] = useState<string[]>([]);
   const pickedIds = useMemo(() => new Set(picked), [picked]);
   const [announcement, announce] = useState("");

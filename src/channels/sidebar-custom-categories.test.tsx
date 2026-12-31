@@ -2861,12 +2861,18 @@ test.runIf(isMobile)(
       name: "Actions for Home",
     });
     resize(700);
-    expect(opener.isConnected).toBe(true);
+    const open = screen.queryByRole("button", { name: "Channels" });
+    if (open) fireEvent.click(open);
+    const row = await screen.findByRole("button", { name: "Home Muted" });
+    row.focus();
+    await userEvent.setup().tab();
+    expect(document.activeElement).toBe(opener);
     act(() => {
       Object.assign(pointer, { matches: false });
       pointer.dispatchEvent(new Event("change"));
     });
     expect(opener.isConnected).toBe(false);
+    expect(document.activeElement).toBe(row);
   },
 );
 
