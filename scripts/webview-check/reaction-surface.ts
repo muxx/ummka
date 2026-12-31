@@ -1988,6 +1988,31 @@ try {
       "the compact Android channel title opens its modal sheet",
     );
     const heading = ".post-actions-dialog[open] .post-actions-heading h2";
+    const selectWord = async (word: Point) => {
+      for (const clickCount of [1, 2]) {
+        for (const type of ["mousePressed", "mouseReleased"])
+          await cdp("Input.dispatchMouseEvent", {
+            type,
+            ...word,
+            button: "left",
+            clickCount,
+          });
+      }
+    };
+    await load("light", androidAddress.port, { task: "1" });
+    const check = await evaluate((selector) => {
+      const label = document.querySelector(selector);
+      if (!label?.lastChild) throw Error("Missing task label");
+      const range = document.createRange();
+      range.selectNodeContents(label.lastChild);
+      const { left, top, height } = range.getBoundingClientRect();
+      return { x: left + 10, y: top + height / 2 };
+    }, `${channel} .post-task label`);
+    await selectWord(check);
+    assert.equal(
+      await evaluate(() => document.getSelection()?.toString().trim(), null),
+      "Review",
+    );
     const checkHold = async (source: string, text: string) => {
       const target = await waitFor(() => point(source), source);
       await touch("touchStart", [target]);
@@ -2008,15 +2033,7 @@ try {
           const { left, top, height } = label.getBoundingClientRect();
           return { x: left + 12, y: top + height / 2 };
         }, text);
-        for (const clickCount of [1, 2]) {
-          for (const type of ["mousePressed", "mouseReleased"])
-            await cdp("Input.dispatchMouseEvent", {
-              type,
-              ...word,
-              button: "left",
-              clickCount,
-            });
-        }
+        await selectWord(word);
         assert.equal(
           await evaluate(
             () => document.getSelection()?.toString().trim(),

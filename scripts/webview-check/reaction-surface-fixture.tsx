@@ -75,7 +75,7 @@ const post = {
   isPinned: false,
   type: "",
   hashtags: "",
-  message: title,
+  message: params.has("task") ? "- [ ] Review" : title,
   messageSource: null,
   rootId: null,
   fromWebhook: false,

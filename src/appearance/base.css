@@ -144,6 +144,7 @@ button.appearance-reset:not([aria-disabled="true"]):hover {
   -webkit-user-select: none;
   user-select: none;
 }
+[data-mobile-ui] .post-task label,
 [data-mobile-ui] input,
 [data-mobile-ui] textarea,
 [data-mobile-ui] [contenteditable="true"] {

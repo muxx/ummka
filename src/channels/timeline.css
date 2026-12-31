@@ -820,13 +820,12 @@
   }
 }
 
-:where(:root[data-mobile-ui])
-  :is(
-    .timeline-post,
-    .post-excerpt-action,
-    .inbox-entry,
-    .received-row,
-    .working-draft-row-button
-  ) {
+[data-mobile-ui] .timeline-post,
+[data-mobile-ui] .post-excerpt-action,
+[data-mobile-ui] .inbox-entry,
+[data-mobile-ui] .received-row,
+[data-mobile-ui] .working-draft-row-button,
+[data-mobile-ui] .search-open-result,
+[data-mobile-ui] .collection-open {
   -webkit-tap-highlight-color: transparent;
 }
