@@ -19,11 +19,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   root.removeAttribute("data-ios-keyboard");
   root.style.removeProperty("--ios-visible-height");
-  root.style.removeProperty("--ios-visible-top");
+  root.style.removeProperty("--ios-fixed-top");
 });
 const geometry = () => [
   root.hasAttribute("data-ios-keyboard"),
-  root.style.getPropertyValue("--ios-visible-top"),
+  root.style.getPropertyValue("--ios-fixed-top"),
   root.style.getPropertyValue("--ios-visible-height"),
 ];
 test("docked keyboard follows focus panning without reserving space when it closes", () => {
@@ -36,8 +36,8 @@ test("docked keyboard follows focus panning without reserving space when it clos
     viewport.pageTop = 127;
     viewport.offsetTop = 60;
     viewport.dispatchEvent(new Event("scroll"));
-    expect(geometry()).toEqual([true, "127px", "510.5px"]);
-    expect(root.style.getPropertyValue("--ios-fixed-top")).toBe("60px");
+    expect(geometry()).toEqual([true, "60px", "510.5px"]);
+    viewport.offsetTop = 350;
     viewport.pageTop = 350;
     window.dispatchEvent(new Event("scroll"));
     expect(geometry()).toEqual([true, "333.5px", "510.5px"]);

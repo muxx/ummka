@@ -468,6 +468,23 @@ export async function checkThreadInboxWindow(url: string) {
     const opener = await ui.findByRole("button", { name: /Release checklist/ });
     const row = opener.closest("li");
     if (!row) throw Error("Missing thread list row");
+    if (android) {
+      const list = row.closest(".inbox-scroll");
+      const pane = row.closest(".channels-conversation");
+      if (
+        !list ||
+        !pane ||
+        Math.abs(
+          list.getBoundingClientRect().bottom -
+            pane.getBoundingClientRect().bottom,
+        ) > 1 ||
+        getComputedStyle(list).paddingBottom !==
+          getComputedStyle(list).scrollPaddingBottom
+      )
+        throw Error(
+          "Threads must scroll to the edge with the bottom inset inside the list",
+        );
+    }
     const permalink = `${url}/browser/pl/${"s".repeat(26)}`;
     await checkThreadPermalink(
       within(row).getByRole("button", { name: "Discussion actions" }),

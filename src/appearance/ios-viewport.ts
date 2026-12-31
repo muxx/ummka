@@ -7,7 +7,6 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
   const reset = () => {
     root.removeAttribute("data-ios-keyboard");
     root.style.removeProperty("--ios-visible-height");
-    root.style.removeProperty("--ios-visible-top");
     root.style.removeProperty("--ios-fixed-top");
   };
   // A tap on Send blurs the field before click. Keep the compact layout
@@ -22,15 +21,13 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
     }
   };
   const update = () => {
-    const { height, pageTop, scale } = viewport;
+    const { height, scale } = viewport;
     const inset = view.innerHeight - height;
     if (scale !== 1 || height <= 0 || inset < 1) {
       reset();
       return;
     }
-    const top = Math.min(inset, Math.max(0, pageTop));
-    root.style.setProperty("--ios-visible-top", `${top}px`);
-    // Fixed notices are relative to the layout viewport, not the document.
+    // Document panning (pageTop) already moves past fixed elements.
     const fixedTop = Math.min(inset, Math.max(0, viewport.offsetTop));
     root.style.setProperty("--ios-fixed-top", `${fixedTop}px`);
     root.style.setProperty("--ios-visible-height", `${height}px`);

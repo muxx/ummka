@@ -76,14 +76,27 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 frame.setAttribute('data-mobile', '');
                 const box = document.createElement('div');
                 box.className = 'draft-box';
-                box.style.cssText = 'margin:auto 16px max(12px,env(safe-area-inset-bottom))';
+                const bar = document.createElement('header');
+                bar.className = 'channels-bar';
+                const panes = document.createElement('div');
+                panes.className = 'channels-panes';
+                panes.dataset.page = 'conversation';
+                const pane = document.createElement('main');
+                pane.className = 'channels-conversation';
+                const wrap = document.createElement('div');
+                wrap.className = 'draft-wrap';
+                wrap.style.marginTop = 'auto';
                 const field = document.createElement('textarea');
                 field.setAttribute('aria-label', 'Keyboard probe');
                 field.style.height = '72px';
                 // Inspect line breaks in the DOM, before accessibility formats the value.
                 let phase = 'Two lines';
                 const exact = () => field.value === '1\n2';
-                const label = () => field.setAttribute('aria-label', exact() ? phase : 'Keyboard probe');
+                const label = () => {
+                    if (exact() && phase === 'Two lines' && document.activeElement === field && !aligned()) {
+                        field.setAttribute('aria-label', 'Editor outside the visible area');
+                    } else if (exact()) field.setAttribute('aria-label', phase);
+                };
                 field.addEventListener('input', label);
                 const button = document.createElement('button');
                 button.textContent = 'Dismiss keyboard probe';
@@ -100,13 +113,41 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                     label();
                 });
                 box.append(field, button);
-                frame.append(box);
+                wrap.append(box);
+                pane.append(wrap);
+                panes.append(pane);
+                frame.append(bar, panes);
                 const workspace = document.createElement('div');
                 workspace.className = 'workspace-window';
                 if (!window.__UMMKA_IPAD__) workspace.setAttribute('data-ios-phone', '');
                 workspace.append(frame);
                 document.body.append(workspace);
 
+                // Exercise the same safe-area transition as Threads -> channel.
+                const route = document.createElement('div');
+                route.className = 'workspace-conversation-route';
+                route.innerHTML = '<div class="thread-inbox"><div class="inbox-scroll"></div></div>';
+                pane.prepend(route);
+                const end = el => parseFloat(getComputedStyle(el).paddingBottom);
+                const listEnd = end(route.querySelector('.inbox-scroll'));
+                const listFits = end(pane) === 0 && bar.getBoundingClientRect().top === 0;
+                route.hidden = true;
+                const resting = end(pane);
+                if (!listFits || resting !== listEnd) { workspace.remove(); throw Error('Incorrect workspace insets'); }
+
+                // Assert against WebKit's visible bottom including the input
+                // accessory, which XCTest may omit from the keyboard frame.
+                const aligned = () => {
+                    const visible = window.visualViewport;
+                    const rect = frame.getBoundingClientRect();
+                    return end(pane) === 0 && visible.height < innerHeight &&
+                        Math.abs(rect.top - visible.offsetTop) <= 1 &&
+                        Math.abs(rect.bottom - visible.offsetTop - visible.height) <= 1 &&
+                        Math.abs(rect.bottom - box.getBoundingClientRect().bottom - end(wrap)) <= 1;
+                };
+                for (const event of ['scroll', 'resize']) {
+                    window.visualViewport.addEventListener(event, label);
+                }
                 // Check the system edges independently from the workspace.
                 // With the legacy lifecycle both can retain portrait insets.
                 if (!window.__UMMKA_IPAD__) {
