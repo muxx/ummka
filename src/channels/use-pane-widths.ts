@@ -1,5 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
-import { targetPlatform } from "../build-platform.ts";
+import { isIPad, targetPlatform } from "../build-platform.ts";
 import {
   devicePaneWidths,
   type PaneWidthChoices,
@@ -61,7 +61,7 @@ export function usePaneWidths(
     width,
     preview ? { ...choices, [preview.key]: preview.width } : choices,
     mode,
-    stacked,
+    stacked && (isIPad() ? "ipad" : "phone"),
   );
   function save(key: PaneWidthKey, width: number | null) {
     setPreview(undefined);

@@ -42,11 +42,14 @@ export function paneGeometry(
   width: number,
   preferences: PaneWidthChoices,
   panel: PaneWidthMode,
-  stackedToolbar = false,
+  stackedToolbar: "phone" | "ipad" | false = false,
 ) {
   if (!Number.isFinite(width) || width <= 740) return null;
   // Five touch targets share the row above the list in a short iOS window.
-  const minNavigation = stackedToolbar ? 220 : 168;
+  // On iPad the other row needs 84px for window controls, four 44px
+  // targets (Back, Search, Clear, Results) and room for borders and gaps.
+  const minNavigation =
+    stackedToolbar === "ipad" ? 272 : stackedToolbar ? 220 : 168;
   const minRight = width <= 900 ? 264 : 304;
   const minConversation = Math.min(
     panel === "thread" ? 284 : 352,

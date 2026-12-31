@@ -141,6 +141,7 @@ export async function checkComposerTools({
   async function open(confirmedImage?: string) {
     // Preview unmounts the composer controls. Activate the current button.
     const emojiButton = ui.getByRole("button", { name: "Insert emoji" });
+    if (!dismissKeyboard) emojiButton.focus({ preventScroll: true });
     flushSync(() =>
       fireEvent.click(emojiButton, {
         detail: dismissKeyboard ? 1 : 0,
@@ -264,7 +265,8 @@ export async function checkComposerTools({
   await waitFor(() => {
     if (
       next.dialog.isConnected ||
-      document.activeElement !== next.emojiButton ||
+      document.activeElement !==
+        (isMobile && dismissKeyboard ? reply : next.emojiButton) ||
       reply.selectionStart !== 3 ||
       reply.selectionEnd !== 8 ||
       reply.selectionDirection !== "backward" ||
