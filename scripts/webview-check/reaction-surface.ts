@@ -2055,6 +2055,23 @@ try {
     await checkHold(neutral(channel), ".post-reaction-people[open] h2");
     await load("light", androidAddress.port);
     await checkHold(`${channel} .published-post`, heading);
+    // The selection guard has expired. A second hold tests the CSS alone.
+    const titlePoint = await waitFor(() => point(heading), heading);
+    await touch("touchStart", [titlePoint]);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await touch("touchEnd", []);
+    assert.equal(
+      await evaluate((selector) => {
+        const title = document.querySelector(selector);
+        return (
+          !!title &&
+          getComputedStyle(title).webkitUserSelect === "none" &&
+          !document.getSelection()?.toString()
+        );
+      }, heading),
+      true,
+      "the open sheet heading stays unselectable on the next press",
+    );
     await tap(".post-actions-dialog[open] .post-reaction-palette");
     const emoji =
       '.composer-emoji-picker[open] [role="gridcell"][data-name="wave"]';
