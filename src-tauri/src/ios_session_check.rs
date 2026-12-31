@@ -107,7 +107,12 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 const button = document.createElement('button');
                 button.textContent = 'Dismiss keyboard probe';
                 button.style.cssText = 'width:100%;height:44px';
-                button.onclick = () => field.blur();
+                button.onclick = () => {
+                    field.blur();
+                    // The hidden sign-in route can release its Back handler during
+                    // startup. Give the fixture its own destination for the swipe.
+                    document.documentElement.dataset.iosBack = 'back';
+                };
                 // Track the document, independent of how UIKit dismisses the keyboard.
                 // A late input event must not overwrite the visibility result.
                 document.addEventListener('visibilitychange', () => {
@@ -155,29 +160,6 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 };
                 for (const event of ['scroll', 'resize']) {
                     window.visualViewport.addEventListener(event, label);
-                }
-                document.documentElement.setAttribute('data-ios-back', '');
-                // Keep a short record in the failure snapshot of the simulator.
-                const gesture = [];
-                let started;
-                window.addEventListener('ummka-edge-drag', () => gesture.push('takeover'));
-                window.addEventListener('error', e => gesture.push(e.message));
-                for (const type of ['touchstart', 'touchmove', 'touchcancel', 'touchend']) {
-                    window.addEventListener(type, event => {
-                        if (type === 'touchstart') {
-                            gesture.length = 0;
-                            started = event.timeStamp;
-                        }
-                        if (type === 'touchmove' && gesture.length > 3) return;
-                        const point = event.changedTouches[0];
-                        gesture.push([type, point.clientX, point.clientY, event.cancelable, event.defaultPrevented,
-                            document.documentElement.hasAttribute('data-ios-back'), event.target.tagName,
-                            event.timeStamp - started, point.identifier, event.touches.length, visualViewport.scale,
-                            document.getSelection()?.isCollapsed, !!document.querySelector('.ios-edge-back')].join('/'));
-                        if ((type === 'touchend' || type === 'touchcancel') && gesture.length > 2) {
-                            button.setAttribute('aria-label', gesture.join(' '));
-                        }
-                    }, { passive: true, capture: true });
                 }
                 window.addEventListener('ummka-edge-back', () => {
                     button.setAttribute('aria-label', 'Edge returned');
