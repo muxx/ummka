@@ -2845,6 +2845,31 @@ test("Escape restores visible focus to a muted row's pointer-opened menu button"
   expect(trigger.closest("li")?.dataset.sidebarFocus).toBeUndefined();
 });
 
+test.runIf(isMobile)(
+  "a mobile mouse keeps channel menus available on a narrow screen",
+  async () => {
+    const pointer = new EventTarget() as MediaQueryList;
+    Object.defineProperty(pointer, "matches", { value: true, writable: true });
+    vi.stubGlobal("matchMedia", (query: string) =>
+      query === "(hover: hover) and (pointer: fine)"
+        ? pointer
+        : { matches: false },
+    );
+    const { resize } = startMute(1180, true, true);
+    await draft();
+    const opener = await screen.findByRole("button", {
+      name: "Actions for Home",
+    });
+    resize(700);
+    expect(opener.isConnected).toBe(true);
+    act(() => {
+      Object.assign(pointer, { matches: false });
+      pointer.dispatchEvent(new Event("change"));
+    });
+    expect(opener.isConnected).toBe(false);
+  },
+);
+
 test("removing a focused menu button restores the muted row on resize", async () => {
   emulateLegacyFocus();
   const { resize } = startMute(1180, true, true);

@@ -262,10 +262,32 @@
   border-color: var(--divider);
   background: var(--row-hover);
 }
-/* A mouse can be the primary pointer on a tablet. Keep touch actions inline. */
+/* On mobile with a mouse the permalink and menu need permanent hit targets. */
 @media (hover: hover) and (pointer: fine) {
   :where(:root:not([data-mobile-ui])) .timeline-post {
     --timeline-group-start: 5px;
+  }
+  [data-mobile-ui] .channel-timeline:not([data-hour12]) .timeline-post {
+    grid-template-columns: minmax(var(--post-avatar-width), max-content) minmax(
+        0,
+        1fr
+      );
+  }
+  [data-mobile-ui] .timeline-continuation-time {
+    opacity: 1;
+    padding-block-start: 0;
+    justify-self: stretch;
+    text-align: end;
+    line-height: 1.5rem;
+  }
+  [data-mobile-ui] .timeline-continuation-time a {
+    display: block;
+    pointer-events: auto;
+  }
+  [data-mobile-ui] .timeline-post button.timeline-post-actions {
+    min-width: 44px;
+    min-height: 32px;
+    margin: 0;
   }
   :where(:root:not([data-mobile-ui])) .timeline-post-tools:not(:empty) {
     position: absolute;

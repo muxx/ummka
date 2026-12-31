@@ -73,6 +73,29 @@
   visibility: var(--sidebar-activity-visibility, inherit);
 }
 
+/* Reserve separate space for the menu and the activity indicator. */
+@media (hover: hover) and (pointer: fine) {
+  [data-mobile-ui] .sidebar-conversation-actions {
+    --sidebar-trigger-opacity: 1;
+    --sidebar-activity-visibility: visible;
+    --sidebar-row-end: 32px;
+  }
+  [data-mobile-ui] .sidebar-favorite-trigger {
+    inline-size: var(--sidebar-row-end);
+    block-size: 100%;
+    right: 0;
+  }
+  [data-mobile-ui] .sidebar-favorite-trigger:active,
+  [data-mobile-ui] .sidebar-favorite-trigger[aria-expanded="true"] {
+    background: var(--navigation-hover);
+  }
+}
+@media (hover: hover) and (pointer: fine) and (max-width: 740px) {
+  [data-mobile-ui] .sidebar-conversation-actions {
+    --sidebar-row-end: 44px;
+  }
+}
+
 .sidebar-favorite-menu {
   inset: auto;
   padding: 0;

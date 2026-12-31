@@ -126,6 +126,19 @@ export function WorkspaceSidebar({
     return () => onMenuOpenChange(false);
   }, [menuOpen, onMenuOpenChange]);
   const lastRowMenu = useRef<string>(null);
+  const [pointer] = useState(() =>
+    isMobile
+      ? window.matchMedia?.("(hover: hover) and (pointer: fine)")
+      : undefined,
+  );
+  const [hasMouse, setHasMouse] = useState(pointer?.matches ?? false);
+  useLayoutEffect(() => {
+    if (!pointer) return;
+    const sync = () => setHasMouse(pointer.matches);
+    sync();
+    pointer.addEventListener?.("change", sync);
+    return () => pointer.removeEventListener?.("change", sync);
+  }, [pointer]);
   const [picked, setPicked] = useState<string[]>([]);
   const pickedIds = useMemo(() => new Set(picked), [picked]);
   const [announcement, announce] = useState("");
@@ -710,7 +723,8 @@ export function WorkspaceSidebar({
             </div>
             <ul>
               {section.rows.map((item) => {
-                const hasRowMenu = !compact || lastRowMenu.current === item.id;
+                const hasRowMenu =
+                  !compact || hasMouse || lastRowMenu.current === item.id;
                 const canFavorite =
                   hasRowMenu &&
                   supportsChannelFavorite(item.kind, item.archived);

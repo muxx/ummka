@@ -1891,13 +1891,46 @@ try {
         );
       }
     }
+    await androidVite.listen();
+    const androidAddress = androidVite.httpServer?.address();
+    assert.ok(androidAddress && typeof androidAddress !== "string");
+    // A tablet can report a mouse as its primary pointer. Controls and
+    // grouped permalinks must already be reachable before pointer movement.
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await viewport(1180);
+    await load("light", androidAddress.port, {
+      profile: "reader",
+      permalinks: "1",
+    });
+    const followUp = channel + "[data-continuation]";
+    await waitFor(() => point(followUp), "Android follow-up");
+    for (const selector of [
+      followUp + " .timeline-continuation-time a",
+      tool(followUp, ".timeline-post-actions"),
+      channel + " .post-reaction-add",
+    ]) {
+      assert.ok(
+        await evaluate((selector) => {
+          const node = document.querySelector(selector);
+          if (!node) return false;
+          const { x, y, width, height } = node.getBoundingClientRect();
+          const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+          for (
+            let parent: Element | null = node;
+            parent;
+            parent = parent.parentElement
+          ) {
+            if (getComputedStyle(parent).opacity === "0") return false;
+          }
+          return node.contains(hit);
+        }, selector),
+        selector,
+      );
+    }
     await cdp("Emulation.setTouchEmulationEnabled", {
       enabled: true,
       maxTouchPoints: 1,
     });
-    await androidVite.listen();
-    const androidAddress = androidVite.httpServer?.address();
-    assert.ok(androidAddress && typeof androidAddress !== "string");
     const tap = async (selector: string) => {
       const target = await waitFor(() => point(selector), selector);
       await touch("touchStart", [target]);
