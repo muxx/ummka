@@ -1541,7 +1541,7 @@ test("announce a covered retry only on return to the same visit", () => {
 
 test.each(["channel", "thread"])(
   "a short iPhone keeps the %s list opener mounted with workspace Back",
-  (source) => {
+  async (source) => {
     const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
     const target = vi
       .spyOn(platform, "targetPlatform", "get")
@@ -1565,6 +1565,23 @@ test.each(["channel", "thread"])(
     dismiss.focus();
     fireEvent.click(dismiss);
     expect(document.activeElement).toBe(opener);
+    // Change the available height with the drawer open in both directions.
+    fireEvent.click(opener);
+    await act(async () =>
+      document.documentElement.removeAttribute("data-ios-low"),
+    );
+    fireEvent.click(dismiss);
+    const bear = screen.getByRole("button", { name: "Open channels" });
+    expect(document.activeElement).toBe(bear);
+    fireEvent.click(bear);
+    await act(async () =>
+      document.documentElement.setAttribute("data-ios-low", ""),
+    );
+    fireEvent.click(dismiss);
+    const replacement = within(
+      screen.getByRole(thread ? "complementary" : "main"),
+    ).getByRole("button", { name: "Channels" });
+    expect(document.activeElement).toBe(replacement);
   },
 );
 
@@ -1589,6 +1606,7 @@ function ShortPhoneDrawer({ thread }: { thread: boolean }) {
           Back
         </button>
       }
+      bearRef={list.bearButton}
       drawerOpen={Boolean(list.drawerOpener)}
       onNavigation={(opener) =>
         list.setPage({ opener, covering: list.contentPage })

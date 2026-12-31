@@ -476,7 +476,6 @@ export function ChannelsWorkspace({
   const eventThread = useRef<OpenThreadSession | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
-  const bearButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
   const [channelQuote, setChannelQuote] = useState<QuoteDraft | null>(null);
@@ -725,6 +724,7 @@ export function ChannelsWorkspace({
     contentPage,
     setPage,
     drawerOpener,
+    bearButton,
     dismissDrawer,
     switchingChannel,
     claimPage,
@@ -2816,6 +2816,7 @@ export function ChannelsWorkspace({
   }, [
     compact,
     sidebarReturn,
+    bearButton,
     drawerOpener,
     returnOpener,
     threadPaneId,

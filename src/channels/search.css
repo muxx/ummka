@@ -117,6 +117,19 @@
     flex-wrap: wrap;
     column-gap: 7px;
   }
+  /* A tall keyboard can still leave less than two toolbar rows above
+     the reading heading and a line of text with Send. Scroll the extra
+     actions instead of pushing the composer behind the keyboard. */
+  :root[data-ios-keyboard]
+    .channels-frame[data-mobile]
+    .channels-bar:has(.channels-search-clear) {
+    max-block-size: max(
+      calc(44px + var(--bar-safe-top)),
+      calc(var(--ios-visible-height) - 180px)
+    );
+    overflow-y: auto;
+    align-content: flex-start;
+  }
   .channels-frame[data-mobile]
     .channels-bar:has(.channels-search-clear)
     :is(.channels-bar-brand, .channels-search-field, .search-drawer-return) {

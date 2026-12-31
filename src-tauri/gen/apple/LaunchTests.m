@@ -96,6 +96,7 @@
     XCTAssertTrue(button.hittable);
     XCTAssertLessThanOrEqual(CGRectGetMaxY(typed.frame), keyboardTop);
     XCTAssertLessThanOrEqual(CGRectGetMaxY(button.frame), keyboardTop);
+    CGFloat typingGap = keyboardTop - CGRectGetMaxY(button.frame);
     NSLog(@"Editor bottom %.1f, keyboard top %.1f, resting bottom %.1f",
           CGRectGetMaxY(button.frame), keyboardTop, restingBottom);
     [button tap];
@@ -151,7 +152,8 @@
     NSPredicate *fits = [NSPredicate predicateWithBlock:^BOOL(XCUIElement *item, NSDictionary *bindings) {
         CGFloat bottom = CGRectGetMaxY(item.frame);
         return item.hittable && (keyboard.exists
-            ? bottom <= CGRectGetMinY(keyboard.frame) && bottom < restingBottom
+            ? bottom <= CGRectGetMinY(keyboard.frame) && bottom < restingBottom &&
+              fabs(CGRectGetMinY(keyboard.frame) - bottom - typingGap) <= 2
             : fabs(bottom - restingBottom) <= 2);
     }];
     NSPredicate *probe = [NSPredicate predicateWithFormat:@"label == %@ OR label BEGINSWITH %@", @"Edge returned", @"Portrait aligned "];

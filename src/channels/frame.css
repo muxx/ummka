@@ -793,20 +793,16 @@
   padding-block-end: max(32px, var(--list-safe-end));
 }
 
-/* WebKit can pan the document after focus without another resize.
-   Keep the workspace tied to the layout viewport, like fixed notices. */
-:root[data-ios-keyboard] .channels-frame {
+/* Keep the same fixed layer throughout the iOS keyboard animation.
+   Switching from document flow to fixed midway can slide the entire
+   workspace with the keyboard. The phone wrapper owns the side insets. */
+.workspace-window:has(.channels-frame[data-mobile]:not([data-android])) {
   position: fixed;
-  inset-inline: 0;
-  top: var(--ios-fixed-top);
+  inset: var(--ios-fixed-top, 0px) 0 auto;
+}
+:root[data-ios-keyboard] .channels-frame {
   height: var(--ios-visible-height);
   --list-safe-end: 0px;
-}
-:root[data-ios-keyboard]
-  :where(.workspace-window[data-ios-phone])
-  .channels-frame {
-  left: env(safe-area-inset-left);
-  right: env(safe-area-inset-right);
 }
 :root[data-ios-keyboard]
   .channels-frame

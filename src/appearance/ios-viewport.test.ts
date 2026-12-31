@@ -142,3 +142,61 @@ test("resume remeasures the keyboard after WebKit restores the viewport silently
   expect(cancel).toHaveBeenCalledWith(5);
   expect(geometry()).toEqual([false, "", ""]);
 });
+
+test("a narrow iPad window keeps one reading header before and during typing", () => {
+  const { controller, viewport } = scope();
+  try {
+    vi.stubGlobal("innerHeight", 481);
+    for (const height of [481, 210, 481]) {
+      viewport.height = height;
+      viewport.dispatchEvent(new Event("resize"));
+      expect(root.hasAttribute("data-ios-low")).toBe(true);
+      expect(root.hasAttribute("data-ios-keyboard")).toBe(height === 210);
+    }
+  } finally {
+    controller.abort();
+  }
+});
+
+test("the visible frame corrects stale keyboard offsets while opening and after app switching", () => {
+  const { viewport, controller } = scope();
+  const element = document.createElement("section");
+  element.className = "channels-frame";
+  document.body.append(element);
+  let pan = 0;
+  let next: FrameRequestCallback | undefined;
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
+    next = fn;
+    return 7;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  element.getBoundingClientRect = () =>
+    new DOMRect(
+      0,
+      (parseFloat(root.style.getPropertyValue("--ios-fixed-top")) || 0) - pan,
+      393,
+      460,
+    );
+  try {
+    viewport.height = 460;
+    viewport.offsetTop = 262;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(element.getBoundingClientRect().top).toBe(0);
+    // App activation can precede a silent change to the WebView pan.
+    viewport.offsetTop = 0;
+    document.dispatchEvent(new Event("visibilitychange"));
+    next?.(0);
+    pan = 288;
+    next?.(150);
+    expect(element.getBoundingClientRect().top).toBe(0);
+    pan = 0;
+    next?.(300);
+    expect(element.getBoundingClientRect().top).toBe(0);
+    viewport.height = 844;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(geometry()).toEqual([false, "", ""]);
+  } finally {
+    controller.abort();
+    element.remove();
+  }
+});
