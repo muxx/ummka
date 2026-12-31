@@ -385,14 +385,12 @@
   .channels-icon-action:hover:where(:not([data-mobile-ui] *)) {
   background: color-mix(in srgb, var(--on-topbar) 13%, transparent);
 }
-[data-mobile-ui] .channels-bar-tools .channels-icon-action,
-[data-mobile-ui] .channels-account {
+[data-mobile-ui] .channels-bar-tools .channels-icon-action {
   -webkit-tap-highlight-color: transparent;
 }
 [data-mobile-ui]
   .channels-bar-tools
-  .channels-icon-action:enabled:active:not([aria-disabled="true"]),
-[data-mobile-ui] .channels-account:enabled:active {
+  .channels-icon-action:enabled:active:not([aria-disabled="true"]) {
   background: #ffffff21;
 }
 .channels-mobile-back {
