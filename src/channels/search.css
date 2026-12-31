@@ -559,14 +559,12 @@
 .search-file-jump[aria-disabled="true"] {
   cursor: default;
 }
-:where(:root:not([data-mobile-ui]))
-  .search-open-result:not([data-disabled]):active,
+:root:not([data-mobile-ui]) .search-open-result:not([data-disabled]):active,
 .search-file-jump:not([aria-disabled="true"]):active {
   background: var(--row-hover);
 }
 @media (hover: hover) {
-  :where(:root:not([data-mobile-ui]))
-    .search-open-result:not([data-disabled]):hover,
+  :root:not([data-mobile-ui]) .search-open-result:not([data-disabled]):hover,
   .search-file-jump:not([aria-disabled="true"]):hover {
     background: var(--row-hover);
   }

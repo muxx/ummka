@@ -20,11 +20,13 @@ import { observeOverlayScrollbars } from "./controls/overlay-scrollbars";
 import { observeTextTooltips } from "./controls/text-tooltip";
 import { startZoom } from "./desktop/zoom";
 import { installAbortSignalMethods } from "./device/abort-signal";
+import { installToggleAttribute } from "./device/toggle-attribute";
 import { entryLanguage } from "./entry/language";
 import "./appearance/base.css";
 import "./controls/text-tooltip.css";
 
 installAbortSignalMethods();
+installToggleAttribute();
 const container = document.getElementById("root");
 if (!container) throw new Error("React mount element is missing");
 

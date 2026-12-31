@@ -130,7 +130,7 @@
   --focus-offset: -2px;
 }
 .timeline-post[data-parked-thread],
-:where(:root:not([data-mobile-ui])) .timeline-post:hover {
+:root:not([data-mobile-ui]) .timeline-post:hover {
   background: var(--message-hover);
 }
 .timeline-post[data-post-arrival]::after {
