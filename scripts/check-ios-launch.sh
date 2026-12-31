@@ -32,7 +32,7 @@ check_sessions() {
     data=$(xcrun simctl get_app_container "$device" "$id" data)
     [[ -d "$data/tmp" ]] || return 1
     grep -Fxq passed "$data/tmp/session-browser" || return 1
-    for phase in save restore cleanup; do
+    for phase in save restore cleanup files; do
         receipt="$data/tmp/session-$phase"
         [[ ! -e "$receipt" ]] || return 1
         SIMCTL_CHILD_UMMKA_IOS_SESSION_CHECK=$phase xcrun simctl launch --terminate-running-process "$device" "$id"
@@ -46,6 +46,7 @@ check_sessions() {
         fi
         xcrun simctl terminate "$device" "$id"
     done
+    echo "Verified signed document denial, retry and offline read on $type"
     echo "Verified Keychain, offline channel and thread drafts, empty outgoing queues and system browser cancellation on $type"
 }
 

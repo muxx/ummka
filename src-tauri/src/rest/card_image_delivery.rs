@@ -424,6 +424,19 @@ impl From<Vec<u8>> for DeliveredImage {
     }
 }
 
+impl From<super::mobile_file_policy::MobileFilePolicyError> for CardImageDeliveryError {
+    fn from(error: super::mobile_file_policy::MobileFilePolicyError) -> Self {
+        use super::mobile_file_policy::MobileFilePolicyError as Policy;
+        match error {
+            Policy::Transport(error) => Self::Transport(error),
+            Policy::Cancelled => Self::Cancelled,
+            Policy::Server(error) => Self::Status(error.status_code),
+            Policy::UnexpectedStatus(status) => Self::Status(status),
+            Policy::InvalidResponse => Self::InvalidConfiguration,
+        }
+    }
+}
+
 impl RestConnection {
     pub(super) async fn read_selected_image(
         self: &Arc<Self>,
@@ -483,10 +496,7 @@ impl RestConnection {
         let (mut request, file) = match target {
             Target::File(representation, id) => {
                 if representation == FileRepresentation::Original
-                    && !self
-                        .may_fetch_original(&self.owner)
-                        .await
-                        .map_err(|_| CardImageDeliveryError::InvalidConfiguration)?
+                    && !self.may_fetch_original(&self.owner).await?
                 {
                     return Err(CardImageDeliveryError::InvalidSource);
                 }

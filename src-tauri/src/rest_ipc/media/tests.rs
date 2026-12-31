@@ -296,36 +296,43 @@ async fn signed_card_original_respects_mobile_download_denial() {
         .card_image_window(&accounts, CHANNEL, POST)
         .await
         .unwrap();
-    let card = window.observe(101).unwrap();
     let cancel = CancellationToken::new();
-    let post = json!({
-        "id": POST, "channel_id": CHANNEL, "update_at": 101, "delete_at": 0,
-        "props": {"attachments": [{"image_url": format!("/api/v4/files/{FILE}")}]},
-        "metadata": {"embeds": [{"type":"message_attachment"}]}
-    })
-    .to_string();
+    let route = format!("files/{FILE}");
+    let png = include_bytes!("../../../../scripts/native-http/fixtures/attachment-images/wide.png");
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (result, ()) = tokio::join!(
-            card.deliver(
-                CardImagePlace {
-                    card: 0,
-                    role: CardImageRole::Image
-                },
-                &cancel
-            ),
-            async {
-                respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
-                respond(
-                    &mut server.request("config/client?format=old").await,
-                    r#"{"EnableMobileFileDownload":"false"}"#,
-                )
-                .await;
+        for (version, status) in [(101, 403), (102, 503), (103, 200)] {
+            let card = window.observe(version).unwrap();
+            let post = json!({
+                "id": POST, "channel_id": CHANNEL, "update_at": version, "delete_at": 0,
+                "props": {"attachments": [{"image_url": format!("/api/v4/{route}")}]},
+                "metadata": {"embeds": [{"type":"message_attachment"}]}
+            }).to_string();
+            let (result, ()) = tokio::join!(
+                card.deliver(CardImagePlace { card:0, role:CardImageRole::Image }, &cancel), async {
+                    respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
+                    let mut config = server.request("config/client?format=old").await;
+                    match status {
+                        403 => respond(&mut config, r#"{"EnableMobileFileDownload":"false"}"#).await,
+                        503 => {
+                            config.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                            config.shutdown().await.unwrap();
+                        }
+                        _ => {
+                            respond(&mut config, r#"{"EnableMobileFileDownload":"true"}"#).await;
+                            let mut stream = server.request(&route).await;
+                            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).as_bytes()).await.unwrap();
+                            stream.write_all(png).await.unwrap();
+                            stream.shutdown().await.unwrap();
+                        }
+                    }
+                });
+            match status {
+                403 => assert!(matches!(result, Err(CardImageDeliveryError::InvalidSource))),
+                503 => assert!(matches!(result, Err(CardImageDeliveryError::Status(503)))),
+                _ => assert_eq!(result.unwrap().as_deref(), Some(png.as_slice())),
             }
-        );
-        assert!(matches!(result, Err(CardImageDeliveryError::InvalidSource)));
-    })
-    .await
-    .unwrap();
+        }
+    }).await.unwrap();
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

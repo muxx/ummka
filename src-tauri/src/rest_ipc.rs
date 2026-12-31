@@ -80,6 +80,9 @@ pub(crate) fn watch_window<R: Runtime>(webview: &Webview<R>) {
     });
 }
 
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+pub(crate) mod ios_files;
+
 struct PendingAccountOpen;
 impl Resource for PendingAccountOpen {}
 
