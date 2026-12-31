@@ -54,6 +54,7 @@ async function checkSearchKeyboardResize(
   const root = document.documentElement;
   const previousFont = root.style.fontSize;
   const draft = query.value;
+  const initialCompact = dialog.hasAttribute("data-compact");
   try {
     dialog.style.width = "320px";
     dialog.style.padding = "24px";
@@ -115,6 +116,26 @@ async function checkSearchKeyboardResize(
     dialog.style.removeProperty("height");
     dialog.style.removeProperty("max-height");
   }
+  // The next step taps the native screen. Restore the editor layout before
+  // sending the query's center to ADB, just as for each simulated keyboard.
+  await waitFor(
+    () => {
+      const box = query.getBoundingClientRect();
+      if (
+        dialog.hasAttribute("data-compact") !== initialCompact ||
+        !query.contains(
+          document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + box.height / 2,
+          ),
+        )
+      )
+        throw Error(
+          "The restored search field is not ready for a keyboard tap",
+        );
+    },
+    { container: dialog, timeout: 3000 },
+  );
 }
 
 export function inspectChannelTable(table: ReturnType<typeof within>) {
