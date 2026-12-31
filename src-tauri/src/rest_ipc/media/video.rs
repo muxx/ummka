@@ -113,7 +113,6 @@ impl Video {
         accounts: &AccountSessions,
         file: VideoFile,
         action: &AttachmentOperation,
-        mobile_policy: bool,
         reading_range: &AtomicBool,
     ) -> Result<Self, Error> {
         let VideoFile {
@@ -150,12 +149,11 @@ impl Video {
             if !online {
                 return Err(Error::Unavailable);
             }
-            if mobile_policy
-                && !owner
-                    .http
-                    .mobile_file_download_allowed(&action.cancel)
-                    .await
-                    .map_err(|_| Error::Unavailable)?
+            if !owner
+                .http
+                .may_fetch_original(&action.cancel)
+                .await
+                .map_err(|_| Error::Unavailable)?
             {
                 return Err(Error::Disabled);
             }
@@ -382,16 +380,6 @@ pub(crate) async fn open_message_video<R: Runtime>(
     operation: ResourceId,
     file: VideoFile,
 ) -> Result<VideoGrant, Error> {
-    open_video(webview, rid, operation, file, cfg!(target_os = "android")).await
-}
-
-pub(super) async fn open_video<R: Runtime>(
-    webview: Webview<R>,
-    rid: ResourceId,
-    operation: ResourceId,
-    file: VideoFile,
-    mobile_policy: bool,
-) -> Result<VideoGrant, Error> {
     if webview.label() != "main" {
         return Err(Error::Unavailable);
     }
@@ -436,15 +424,7 @@ pub(super) async fn open_video<R: Runtime>(
             })
         } else {
             let accounts = webview.state::<AccountSessions>();
-            Video::published(
-                &owner,
-                &accounts,
-                file,
-                &action.operation,
-                mobile_policy,
-                &reading_range,
-            )
-            .await
+            Video::published(&owner, &accounts, file, &action.operation, &reading_range).await
         }
     };
     let video = tokio::select! {

@@ -81,7 +81,7 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> Check {
     assert_eq!(check().await, Err(PolicyError::InvalidResponse));
     assert!(matches!(
         check().await,
-        Err(PolicyError::InvalidResponse | PolicyError::Transport(TransportError::Network))
+        Err(PolicyError::Transport(TransportError::Network))
     ));
     for action in ["cancel", "close"] {
         let stop = owner.lifetime.child_token();

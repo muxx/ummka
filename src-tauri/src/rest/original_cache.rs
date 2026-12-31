@@ -220,7 +220,7 @@ impl<'a> OriginalCache<'a> {
             .await
     }
 
-    /// An explicit fetch. Only a cache miss performs a signed transfer and Android policy check.
+    /// An explicit fetch. Only a cache miss performs a signed transfer and mobile policy check.
     pub async fn obtain(
         &self,
         file_id: &str,
@@ -361,12 +361,11 @@ impl<'a> OriginalCache<'a> {
             OriginalStart::Cached(file) => return Ok((file, read)),
             OriginalStart::Write(attempt, file) => (attempt, file),
         };
-        #[cfg(target_os = "android")]
         if representation == FileRepresentation::Original {
             let allowed = tokio::select! {
                 biased;
                 _ = owner.cancelled() => return Err(OriginalError::Cancelled),
-                result = self.connection.mobile_file_download_allowed(cancel) => result.map_err(OriginalError::Policy)?,
+                result = self.connection.may_fetch_original(cancel) => result.map_err(OriginalError::Policy)?,
             };
             if !allowed {
                 return Err(OriginalError::DownloadDisabled);

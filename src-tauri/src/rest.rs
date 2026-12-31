@@ -427,6 +427,8 @@ pub(crate) fn client_config_request(base: &str) -> Request {
 
 /// A pool whose requests are bound to the selected installation and REST contract.
 pub struct RestConnection {
+    #[cfg(test)]
+    pub(crate) mobile_file_policy: bool,
     card_image_cache: card_image_delivery::CardImageCache,
     base: Url,
     http: NativeHttp,
@@ -446,6 +448,8 @@ impl RestConnection {
     ) -> Result<Self, TransportError> {
         let url = parse_canonical(base).ok_or(TransportError::InvalidInstallation)?;
         Ok(Self {
+            #[cfg(test)]
+            mobile_file_policy: cfg!(any(target_os = "android", target_os = "ios")),
             base: url,
             http: client()?,
             card_image_cache: Default::default(),
@@ -471,6 +475,8 @@ impl RestConnection {
     pub(crate) fn for_login_work(&self) -> Option<Self> {
         let session = self.account.as_ref()?;
         Some(Self {
+            #[cfg(test)]
+            mobile_file_policy: self.mobile_file_policy,
             base: self.base.clone(),
             http: self.http.clone(),
             card_image_cache: Default::default(),

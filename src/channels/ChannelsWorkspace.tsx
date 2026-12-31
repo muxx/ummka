@@ -18,7 +18,6 @@ import type { ResponseError } from "../../vendor/mattermost/index.js";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
 import {
   hasPrimaryShortcutModifier,
-  isAndroid,
   isDesktop,
   isIPad,
   isMobile,
@@ -6583,7 +6582,7 @@ export function ChannelsWorkspace({
                             <PublishedReactions value={publishedReactions}>
                               <MediaDownloads
                                 value={
-                                  !isAndroid ||
+                                  !isMobile ||
                                   (online &&
                                     policy.server.value?.mobileFileDownload ===
                                       true)

@@ -58,6 +58,15 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
     let Ok(stage) = std::env::var(STAGE) else {
         return;
     };
+    if stage == "files" {
+        let view = view.clone();
+        tauri::async_runtime::spawn(async move {
+            let check = crate::rest_ipc::ios_files::exercise(view);
+            let result = tokio::time::timeout(std::time::Duration::from_secs(45), check).await;
+            report("files", matches!(result, Ok(Ok(()))));
+        });
+        return;
+    }
     if stage == "keyboard" {
         let probe = crate::rest_ipc::image_resource::probe_image(view);
         // Check multiline input in the installed WebView. External keyboard
