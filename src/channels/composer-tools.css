@@ -212,8 +212,7 @@
   block-size: 44px;
 }
 /* Taps on disabled tools belong to the row so it can retain input focus. */
-.channels-frame[data-mobile]
-  :is(.composer-tool-buttons, .composer-format-row)
-  button:disabled {
+.channels-frame[data-mobile] .composer-tool-buttons button:disabled,
+.channels-frame[data-mobile] .composer-format-row button:disabled {
   pointer-events: none;
 }

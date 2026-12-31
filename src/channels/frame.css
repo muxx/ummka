@@ -845,6 +845,13 @@
       var(--navigation)
     );
   }
+  /* Only the first row shares space with the iPad window controls. */
+  :root[data-ios-low] .channels-frame[data-ipad] .channels-bar-brand {
+    padding-inline-start: calc(var(--bar-inset) - 5px);
+  }
+  :root[data-ios-low] .channels-bar .global-back {
+    margin-inline: 6px;
+  }
   :root[data-ios-low] .channels-bar .channels-brand-mark {
     display: none;
   }
@@ -878,7 +885,7 @@
     overflow-y: auto;
   }
   :root[data-ios-low] .channels-sidebar > .channels-pane-body {
-    flex: 1 0 auto;
+    /* Keep the channel list as the drag auto-scroll container. */
     min-height: 96px;
   }
   :root[data-ios-low]
