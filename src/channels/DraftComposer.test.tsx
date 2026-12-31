@@ -969,7 +969,7 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   expect(signal?.aborted).toBe(false);
   fireEvent(opened, new Event("cancel", { cancelable: true }));
   expect(signal?.aborted).toBe(true);
-  expect(document.activeElement).toBe(opener);
+  expect(document.activeElement).toBe(platform.isMobile ? replyField : opener);
   expect([
     replyField.selectionStart,
     replyField.selectionEnd,
