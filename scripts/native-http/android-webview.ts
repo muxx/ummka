@@ -154,12 +154,12 @@ export async function launchWebview(
         frame[4] === display[3] &&
         Number(frame[4]) > Number(frame[2])
       ) {
-        console.log(`Android channel edit docked keyboard: ${source?.trim()}`);
+        console.log(`Android docked keyboard: ${source?.trim()}`);
         return;
       }
       assert(
         Date.now() < deadline,
-        `Android channel edit needs a docked keyboard: ${source?.trim() ?? "missing IME source"}`,
+        `Android needs a docked keyboard: ${source?.trim() ?? "missing IME source"}`,
       );
       await delay(50);
     }

@@ -4185,7 +4185,11 @@ export function webviewServers(
         );
       if (
         !(await press(async () => {
-          await ime.show(Number(point[1]), Number(point[2]));
+          await ime.show(
+            Number(point[1]),
+            Number(point[2]),
+            step === "search-ime-back" ? "docked" : undefined,
+          );
           await ime.back(step === "directory-handoff-back" ? 2 : 1);
         }))
       )

@@ -551,12 +551,14 @@ export async function checkChannelFilePicker(
       );
     });
     ready.click();
-    const gallery = await within(document.body).findByRole("dialog", {
-      name: "composer-ready.png",
-    });
-    await waitFor(
+    // The preview first reads file metadata via the native bridge. Include
+    // opening the dialog in the same deadline as fetching and decoding it.
+    const gallery = await waitFor(
       async () => {
-        const image = gallery.querySelector<HTMLImageElement>(
+        const dialog = within(document.body).getByRole("dialog", {
+          name: "composer-ready.png",
+        });
+        const image = dialog.querySelector<HTMLImageElement>(
           ".file-image-preview img",
         );
         check(image, "The ready image did not open in the gallery");
@@ -565,6 +567,7 @@ export async function checkChannelFilePicker(
           image.naturalWidth === 2 && image.naturalHeight === 1,
           "The gallery did not decode the uploaded image",
         );
+        return dialog;
       },
       { timeout: 8000 },
     );
