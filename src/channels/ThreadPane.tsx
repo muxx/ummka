@@ -139,12 +139,13 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
-import { timelineZoom } from "./timeline-scroll-range.ts";
+import { syncTimelineExtent, timelineZoom } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   captureReceiptPosition,
   consumeTimelineScroll,
   focusOutsideTimelinePost,
+  hasManualTimelineGap,
   isReadingVisible,
   isTimelineAtEnd,
   isTimelineScrollPosition,
@@ -2584,7 +2585,17 @@ type FeedProps = {
   label: string;
   children: ReactNode;
 };
-type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
+type FeedPlace = ThreadReadingPlace & {
+  fragment?: ReadingFragment;
+  manualGap?: boolean;
+};
+
+// React can commit between a resize and its observer delivery. Both paths
+// must honor the same reading anchor. New replies have their own policy.
+function followsThreadResize(place: FeedPlace) {
+  return place.atEnd && !place.manualGap;
+}
+
 type FeedSnapshot = {
   focused?: HTMLElement;
   revealUnread?: () => void;
@@ -2828,7 +2839,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         pane,
         place,
         this.confirmedOnReturn,
-        place.atEnd &&
+        followsThreadResize(place) &&
           !this.openingLink &&
           this.props.state.down.status === "end",
       );
@@ -2978,6 +2989,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         this.onVisibilityChange,
       );
       this.resize = new ResizeObserver((entries) => {
+        syncTimelineExtent(pane);
         this.restoreLayout(
           entries.find((entry) => entry.target === frame)?.contentRect,
         );
@@ -3429,9 +3441,13 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const pane = this.pane.current;
     if (!pane) return null;
     const bounds = pane.getBoundingClientRect();
-    const place: ThreadReadingPlace = {
+    // The receipt tolerance does not grant permission to follow a resize.
+    // Sample the real limit here, even if scroll has not been dispatched.
+    const atEnd = atThreadEnd(pane);
+    const place: FeedPlace = {
       top: pane.scrollTop,
-      atEnd: atThreadEnd(pane),
+      atEnd,
+      manualGap: atEnd && this.userNavigated && hasManualTimelineGap(pane),
     };
     // Focus can reveal the row before the first placement frame. That
     // transient offset is not a reading anchor if input cancels placement.
@@ -3527,7 +3543,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const place = this.currentPlace();
     if (!place) return null;
     // Park only the logical position. Card nodes belong to this mount.
-    const { fragment: _fragment, ...parked } = place;
+    const { fragment: _fragment, manualGap: _manualGap, ...parked } = place;
     if (
       this.positionOpeningReply &&
       !this.placedUnread &&
@@ -3611,14 +3627,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   private restorePlace(pane: HTMLElement, place: FeedPlace, followEnd = false) {
     if (followEnd) {
       this.lastCorrection = undefined;
-      // The receipt tolerance does not grant permission to erase a small
-      // manual offset on a refresh with the same scroll range.
-      const end = pane.scrollHeight - pane.clientHeight;
-      const unchanged =
-        this.userNavigated &&
-        this.lastViewport?.top === pane.scrollTop &&
-        this.lastViewport.maxTop === end;
-      if (!unchanged && pane.scrollTop < end)
+      // A fractional resize can advance the native limit without changing
+      // either rounded height. Never rewrite an existing end or overscroll.
+      if (pane.scrollTop >= 0 && !withinEndDistance(pane, 0))
         setTimelineScrollTop(pane, pane.scrollHeight);
       return;
     }
@@ -3688,7 +3699,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.watchContent(pane);
     const { state } = this.props;
     const liveEnd =
-      place.atEnd &&
+      followsThreadResize(place) &&
       previous.state.down.status === "end" &&
       state.down.status === "end";
     const { openingAnchor, followsReply } = snapshot;

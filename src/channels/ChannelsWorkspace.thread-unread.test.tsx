@@ -322,6 +322,14 @@ test.each(["rendered empty page", "no saved page"] as const)(
   },
 );
 
+// jsdom does not clamp the offscreen probe. Apply the same range as
+// the simulated scroller before the first scroll event records its end.
+function mockScrollRange() {
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+    (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+  );
+}
+
 test.each(["channel", "thread"] as const)(
   "a hidden workspace restores its reading position and unread divider in the %s",
   async (surface) => {
@@ -364,6 +372,7 @@ test.each(["channel", "thread"] as const)(
           replies: [reply, threadIncoming],
         });
       }
+      mockScrollRange();
       let scrollTop = 600;
       const scrollHeight = () =>
         pane.querySelector(`[data-post-id="${incoming.id}"]`) ? 1080 : 800;
@@ -465,9 +474,7 @@ test.each([
         },
       },
     });
-    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
-      (_el, requested) => Math.min(requested, height() - 200),
-    );
+    mockScrollRange();
     vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, 0, 390, 200 * zoom),
     );
@@ -534,9 +541,7 @@ test.each([
         },
       },
     });
-    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
-      (_el, requested) => Math.min(requested, height() - 200),
-    );
+    mockScrollRange();
     vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 0, 390, 200),
     );
@@ -691,6 +696,7 @@ async function checkResumedThread(distance: number) {
       "article",
     );
     if (!originalRow) throw Error("Missing initial reading line");
+    mockScrollRange();
     measure(original.getByRole("region", { name: "Replies" }), originalRow);
     await (await open(/Another inbox row/)).findByText(other.message);
     const reopened = await open(/Review this build/);
@@ -699,9 +705,6 @@ async function checkResumedThread(distance: number) {
     const feed = reopened.getByRole("region", { name: "Replies" });
     measure(feed, row);
     await act(async () => undefined);
-    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
-      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
-    );
     feed.scrollTop = 600 - distance;
     fireEvent.scroll(feed);
     focus.mockReturnValue(false);

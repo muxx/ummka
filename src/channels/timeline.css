@@ -31,6 +31,17 @@
   block-size: 0;
   pointer-events: none;
 }
+.timeline-range-marker:first-child {
+  position: relative;
+}
+.timeline-range-marker:first-child::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  width: 1px;
+  height: var(--timeline-extent, 0);
+  visibility: hidden;
+}
 /* Reserve the focus-ring space inside the final marker. A fractional
    negative margin can then absorb the shift without the last post
    extending the scrollable overflow beyond the marker. */

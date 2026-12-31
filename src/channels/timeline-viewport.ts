@@ -2,6 +2,8 @@ import type { RefObject } from "react";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import {
   clampedTimelineOffset,
+  hasRetainedOverflow,
+  syncTimelineExtent,
   timelineZoom,
 } from "./timeline-scroll-range.ts";
 
@@ -155,7 +157,9 @@ export function isTimelineRangeClamp(
     (maxTop === previous.maxTop &&
       previous.extent !== undefined &&
       timelineExtent(pane) < previous.extent);
-  return shrank && clampedTimelineOffset(pane, previous.top) === top;
+  return (
+    shrank && clampedTimelineOffset(pane, previous.top, "scrollable") === top
+  );
 }
 
 // A CSS zoom change can round the same scroll offset to a different
@@ -207,6 +211,7 @@ export function observeTimelineContent(
   pane: HTMLElement,
   rows: string,
 ) {
+  syncTimelineExtent(pane);
   const next = new Set([...pane.children, ...pane.querySelectorAll(rows)]);
   for (const element of prior)
     if (!next.has(element)) resize.unobserve(element);
@@ -343,6 +348,17 @@ export function isTimelineAtEnd(pane: HTMLElement) {
   return pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
 }
 
+// A gesture uses the range the reader could actually scroll, including
+// retained overflow if React has not committed the second card yet.
+export function hasManualTimelineGap(pane: HTMLElement) {
+  return (
+    !isTimelineAtEnd(pane) ||
+    pane.scrollTop <
+      (clampedTimelineOffset(pane, pane.scrollHeight, "scrollable") ??
+        pane.scrollHeight - pane.clientHeight)
+  );
+}
+
 // Only new arrivals use the wider gap. Keep it in the same CSS pixels as
 // the message rows, independent of screen density and WebView zoom.
 export function isWithinFollowDistance(pane: HTMLElement) {
@@ -364,8 +380,10 @@ export function withinEndDistance(
   const limit = threshold / (physicalScale ?? 1);
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
   const uncertainty = rangeProbeTolerance(pane);
-  if (Math.abs(distance - limit) > uncertainty) return distance <= limit;
-  // Only the cutoff needs the engine's exact maximum. The real pane stays put.
+  if (distance < limit - uncertainty) return true;
+  if (distance > limit + uncertainty && !hasRetainedOverflow(pane))
+    return false;
+  // At the cutoff or during a shrink, probe the natural maximum offscreen.
   const maximum = clampedTimelineOffset(pane, pane.scrollHeight);
   const exact = maximum === undefined ? distance : maximum - pane.scrollTop;
   if (physicalScale !== undefined)

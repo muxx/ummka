@@ -9,6 +9,7 @@ import { usePostActionScope } from "../../src/channels/post-action-scope.ts";
 import { TimelinePostProvider } from "../../src/channels/TimelinePostProvider.tsx";
 import { setTimelineScrollTop } from "../../src/channels/timeline-viewport.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
+import { checkFeedResize } from "./feed-resize.tsx";
 import { checkReceiptPosition } from "./receipt-position.ts";
 import "../../src/channels/draft.css";
 
@@ -91,6 +92,7 @@ export async function checkChannelTimeline() {
   fixture.append(host);
   document.body.append(fixture);
   checkReceiptPosition(fixture);
+  await checkFeedResize(fixture);
   const root = createRoot(host);
   const stamp = Date.UTC(2026, 10, 25, 12);
   const author = () => ({ name: "Ada Example" });

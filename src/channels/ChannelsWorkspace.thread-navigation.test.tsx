@@ -85,11 +85,16 @@ test.each([true, false])(
       .closest<HTMLElement>(".thread-feed");
     if (!feed) throw Error("Missing reopened thread feed");
     let top = 0;
+    const clamp = (value: number) =>
+      Math.min(value, feed.scrollHeight - feed.clientHeight);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_, requested) => clamp(requested),
+    );
     Object.defineProperties(feed, {
       scrollTop: {
         get: () => top,
         set: (value: number) => {
-          top = Math.min(value, feed.scrollHeight - feed.clientHeight);
+          top = clamp(value);
         },
       },
       clientHeight: { get: () => 300 },
@@ -506,8 +511,10 @@ test.each([
         [120, 80, 40],
         [120, 30, 90],
         [120, 9, 111],
-        [120, 1, 697],
-        [120, 0.5, 697],
+        // Only a new reply can follow from a manual gap. Re-expanding
+        // an existing card keeps even the smallest selected offset.
+        [120, 1, 119],
+        [120, 0.5, 119.5],
         [159, 0, 160],
         [165, 0, 160],
       ] as const) {
@@ -560,7 +567,7 @@ test.each([
           { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
         ]),
       );
-      expect(pane.scrollTop).toBe(697);
+      expect(pane.scrollTop).toBe(159);
 
       // A clamp scroll and a one-pixel user scroll can both arrive before resize.
       for (const rootOnly of [true, false]) {
@@ -588,7 +595,7 @@ test.each([
         quoteHeight = 137;
         notifyResize();
         expect(pane.scrollTop, rootOnly ? "long root" : "second scroll").toBe(
-          rootOnly ? 160 : 697,
+          rootOnly ? 160 : 119,
         );
       }
 

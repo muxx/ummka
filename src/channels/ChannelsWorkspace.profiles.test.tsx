@@ -20,6 +20,7 @@ import { accountProfilesFor } from "../mattermost/account-profile-observations.t
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
 import * as privateSystem from "./PrivateSystemMessages.tsx";
+import * as scrollRange from "./timeline-scroll-range.ts";
 import {
   checkOutsideMention,
   mentionedPerson,
@@ -55,13 +56,18 @@ test.each([100, 500])(
     let top = offset;
     const height = () =>
       1000 + (pane.querySelector(".private-system-message") ? 100 : 0);
+    // jsdom does not clamp the independent probe used to read the native end.
+    const clamp = (value: number) => Math.min(value, height() - 500);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_, requested) => clamp(requested),
+    );
     Object.defineProperties(pane, {
       clientHeight: { value: 500 },
       scrollHeight: { get: height },
       scrollTop: {
         get: () => top,
         set: (value: number) => {
-          top = Math.min(value, height() - 500);
+          top = clamp(value);
         },
       },
     });

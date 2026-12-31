@@ -3,11 +3,10 @@ import {
   type ReadingFragment,
   visibleCardPart,
 } from "./timeline-card-fragment.ts";
-import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 import {
   consumeTimelineScroll,
+  hasManualTimelineGap,
   isReadingVisible,
-  isTimelineAtEnd,
   isTimelineLayoutScroll,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
@@ -181,12 +180,7 @@ export class ChannelReadingPosition {
     }
     // Remember the gesture even far from the end. Shrinking content
     // can later put this same position inside the rounding tolerance.
-    return (
-      !isTimelineAtEnd(pane) ||
-      pane.scrollTop <
-        (clampedTimelineOffset(pane, pane.scrollHeight) ??
-          pane.scrollHeight - pane.clientHeight)
-    );
+    return hasManualTimelineGap(pane);
   }
 
   beforeLayout(
