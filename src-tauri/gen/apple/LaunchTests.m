@@ -240,20 +240,25 @@
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Проверьте логин и пароль."] waitForExistenceWithTimeout:10]);
     XCTAssertEqualObjects(login.value, @" boris");
-    [secret typeText:@"locked"];
+    // The rejection re-enables the secure field and selects its contents.
+    // Wait for the keyboard and type through the current responder, as for
+    // Return above. Tapping the password field would undo that selection.
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:10]);
+    [app typeText:@"locked"];
+    XCTAssertEqualObjects(login.value, @" boris");
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт заблокирован. Сбросьте пароль."] waitForExistenceWithTimeout:10]);
-    [secret typeText:@"directory"];
+    [app typeText:@"directory"];
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт заблокирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
-    [secret typeText:@"alternate"];
+    [app typeText:@"alternate"];
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Проверьте логин и пароль или выберите другой способ входа."] waitForExistenceWithTimeout:10]);
-    [secret typeText:@"disabled-user"];
+    [app typeText:@"disabled-user"];
     [submit tap];
     XCTAssertTrue([app.staticTexts[@"Аккаунт деактивирован. Обратитесь к администратору."] waitForExistenceWithTimeout:10]);
     [app typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];
-    [secret typeText:@" valid "];
+    [app typeText:@" valid "];
     [submit tap];
     XCUIElement *code = app.textFields[@"verification-code"];
     XCUIElement *confirm = app.buttons[@"Подтвердить"];
