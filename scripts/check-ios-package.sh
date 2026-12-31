@@ -57,6 +57,10 @@ npm run tauri -- ios build --ci --target aarch64-sim --no-sign -- --locked
     cp -R src-tauri/{Cargo.toml,Cargo.lock,build.rs,src,capabilities,linux,native,icons,*.json} "$tools/probe/src-tauri/"
     cp -R "$project"/{*.m,*.yml,keychain-check.plist,Assets.xcassets} "$tools/probe/$project/"
     cd "$tools/probe"
+    # Allow fetch to inspect the image denial only in the isolated simulator app.
+    jq '.app.security.csp |= sub("connect-src "; "connect-src ummka-image://localhost ")' \
+        src-tauri/tauri.conf.json > probe.json
+    mv probe.json src-tauri/tauri.conf.json
     "$tools/xcodegen/bin/xcodegen" generate --spec "$project/keychain-check.yml"
     npm run tauri -- ios build --ci --target aarch64-sim --no-sign --features ios-session-check \
         --config '{"identifier":"io.github.muxx.ummka.dev.keychain","build":{"beforeBuildCommand":""}}' -- --locked

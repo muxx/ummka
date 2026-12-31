@@ -59,7 +59,7 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
         return;
     };
     if stage == "keyboard" {
-        crate::rest_ipc::image_resource::probe_image(view);
+        let probe = crate::rest_ipc::image_resource::probe_image(view);
         // Check multiline input in the installed WebView. External keyboard
         // shortcuts require a device with an attached keyboard.
         view.eval(
@@ -74,7 +74,14 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 box.className = 'draft-box';
                 box.style.cssText = 'margin:auto 16px max(12px,env(safe-area-inset-bottom))';
                 const field = document.createElement('textarea');
-                field.setAttribute('aria-label', 'Keyboard probe');
+                // XCTest cannot start typing until WKWebView has consumed the same
+                // denial checked by the native driver. A cancelled task must fail.
+                field.setAttribute('aria-label', 'Waiting for image denial');
+                fetch('__IMAGE_URL__').then(async response => {
+                    const empty = (await response.arrayBuffer()).byteLength === 0;
+                    field.setAttribute('aria-label', response.status === 403 && empty
+                        ? 'Keyboard probe' : 'Unexpected image response');
+                }).catch(() => field.setAttribute('aria-label', 'Image delivery failed'));
                 field.style.height = '72px';
                 // Inspect line breaks in the DOM, before accessibility formats the value.
                 let phase = 'Two lines';
@@ -133,7 +140,7 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                     for (const node of [safe, workspace, button]) observer.observe(node);
                     window.addEventListener('resize', check);
                 }
-            })()"#,
+            })()"#.replace("__IMAGE_URL__", &probe),
         )
         .unwrap();
         return;

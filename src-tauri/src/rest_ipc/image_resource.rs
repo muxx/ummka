@@ -414,7 +414,7 @@ fn attachment_withdrawn(error: Option<ImageFailure>, handoff: bool, denied: bool
 }
 
 #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
-pub(crate) fn probe_image<R: Runtime>(view: &Webview<R>) {
+pub(crate) fn probe_image<R: Runtime>(view: &Webview<R>) -> String {
     // Exercise the real asynchronous response without credentials or network.
     // Only the simulator probe creates a grant on an anonymous connection.
     let owner =
@@ -434,10 +434,7 @@ pub(crate) fn probe_image<R: Runtime>(view: &Webview<R>) {
         result: Default::default(),
     });
     let rid = view.resources_table().add(owner);
-    view.eval(format!(
-        "new Image().src = 'ummka-image://localhost/{rid}/{grant}/{nonce}'"
-    ))
-    .unwrap();
+    format!("ummka-image://localhost/{rid}/{grant}/{nonce}")
 }
 
 pub(crate) fn serve<R: Runtime>(
@@ -566,6 +563,17 @@ pub(crate) fn serve<R: Runtime>(
             let checked = objc2_foundation::MainThreadMarker::new().is_some()
                 && response.status() == StatusCode::FORBIDDEN
                 && response.body().is_empty();
+            #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+            let response = {
+                let mut response = response;
+                if owner.http.account().is_none() {
+                    response.headers_mut().insert(
+                        "Access-Control-Allow-Origin",
+                        tauri::http::HeaderValue::from_static("*"),
+                    );
+                }
+                response
+            };
             responder.respond(response);
             // WKWebView consumes the response head before passing its bytes to the task.
             drop(handoff);
