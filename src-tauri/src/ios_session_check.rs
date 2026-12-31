@@ -76,24 +76,24 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 field.setAttribute('aria-label', 'Keyboard probe');
                 field.style.height = '72px';
                 // Inspect line breaks in the DOM, before accessibility formats the value.
-                field.addEventListener('input', () => {
-                    field.setAttribute('aria-label', field.value === '1\n2' ? 'Two lines' : 'Keyboard probe');
-                });
+                let phase = 'Two lines';
+                const exact = () => field.value === '1\n2';
+                const label = () => field.setAttribute('aria-label', exact() ? phase : 'Keyboard probe');
+                field.addEventListener('input', label);
                 const button = document.createElement('button');
                 button.textContent = 'Dismiss keyboard probe';
                 button.style.cssText = 'width:100%;height:44px';
-                button.onclick = () => {
-                    field.blur();
-                    // A fresh document or a missing transition cannot pass the resume check.
-                    let paused = false;
-                    document.addEventListener('visibilitychange', () => {
-                        if (document.hidden) {
-                            paused = field.value === '1\n2';
-                        } else if (paused && field.value === '1\n2') {
-                            field.setAttribute('aria-label', 'Resumed two lines');
-                        }
-                    });
-                };
+                button.onclick = () => field.blur();
+                // Track the document, independent of how UIKit dismisses the keyboard.
+                // A late input event must not overwrite the visibility result.
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden) {
+                        phase = exact() ? 'Hidden two lines' : 'Missing draft';
+                    } else if (phase === 'Hidden two lines' && exact()) {
+                        phase = 'Resumed two lines';
+                    }
+                    label();
+                });
                 box.append(field, button);
                 frame.append(box);
                 const workspace = document.createElement('div');

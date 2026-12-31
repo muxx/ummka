@@ -131,6 +131,11 @@
     }];
     [self expectationForPredicate:background evaluatedWithObject:app handler:nil];
     [self waitForExpectationsWithTimeout:15 handler:nil];
+    // RunningBackground can precede WebKit processing the visibility change.
+    // Allow a full suspension cycle. XCTest may keep the process runnable.
+    BOOL suspended = [app waitForState:XCUIApplicationStateRunningBackgroundSuspended timeout:10];
+    NSLog(@"Background before activation: %@, state %ld", suspended ? @"suspended" : @"running", (long)app.state);
+    XCTAssertTrue([background evaluateWithObject:app]);
     [app activate];
     XCUIElement *resumed = app.textViews[@"Resumed two lines"];
     XCTAssertTrue([resumed waitForExistenceWithTimeout:15], @"%@", app.debugDescription);
