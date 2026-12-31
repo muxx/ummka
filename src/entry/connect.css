@@ -54,7 +54,9 @@
   font-weight: var(--primary-button-weight);
   cursor: pointer;
 }
-.entry-primary:hover:not([aria-disabled="true"]) {
+.entry-primary:hover:where(:not([data-mobile-ui] *)):not(
+  [aria-disabled="true"]
+) {
   box-shadow: inset 0 0 0 100px #0000000a;
 }
 .entry-primary[aria-disabled="true"] {
@@ -176,8 +178,8 @@
   text-align: start;
   cursor: pointer;
 }
-.entry-link-provider:hover,
-.entry-decline-link:hover {
+.entry-link-provider:hover:where(:not([data-mobile-ui] *)),
+.entry-decline-link:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .entry-link-provider::after,
@@ -321,7 +323,7 @@
 .entry-ordinary-actions button {
   padding-inline: 18px;
 }
-.entry-ordinary-actions button:hover {
+.entry-ordinary-actions button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .entry-ordinary-cancelled {
@@ -397,7 +399,7 @@
   font: inherit;
   cursor: pointer;
 }
-.entry-saved-server:hover {
+.entry-saved-server:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .entry-saved-server[aria-current="true"] {
@@ -468,7 +470,10 @@
   background: var(--danger-fill);
   color: var(--on-danger);
 }
-.entry-reset-actions .entry-primary:hover:not([aria-disabled="true"]) {
+.entry-reset-actions
+  .entry-primary:hover:where(:not([data-mobile-ui] *)):not(
+    [aria-disabled="true"]
+  ) {
   background: var(--danger-fill);
   filter: brightness(0.94);
 }

@@ -53,7 +53,9 @@ button.post-reaction,
 }
 
 @media (hover: hover) {
-  button.post-reaction:not([aria-disabled="true"]):hover {
+  button.post-reaction:not([aria-disabled="true"]):hover:where(
+    :not([data-mobile-ui] *)
+  ) {
     --reaction-ink: var(--reaction-ink-hover);
     --reaction-interaction-color: var(--text);
   }
@@ -70,9 +72,13 @@ button.post-reaction:focus-visible {
 }
 
 @media (forced-colors: active) {
-  .post-reaction,
+  .post-reaction {
+    forced-color-adjust: none;
+    background: ButtonFace;
+    color: ButtonText;
+  }
   button.post-reaction:not([aria-pressed="true"], [aria-disabled="true"]):is(
-    :hover,
+    :hover:where(:not([data-mobile-ui] *)),
     :active
   ) {
     forced-color-adjust: none;
@@ -80,11 +86,11 @@ button.post-reaction:focus-visible {
     color: ButtonText;
   }
 
-  .post-reaction:is([aria-pressed="true"], [data-own]),
   button.post-reaction[aria-pressed="true"]:not([aria-disabled="true"]):is(
-    :hover,
+    :hover:where(:not([data-mobile-ui] *)),
     :active
-  ) {
+  ),
+  .post-reaction:is([aria-pressed="true"], [data-own]) {
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
@@ -146,7 +152,12 @@ button.post-reaction:focus-visible {
   block-size: 16px;
 }
 
-.post-reaction-add:is(:hover, :focus-visible) {
+[data-mobile-ui] .post-reaction-add:enabled:not([aria-disabled="true"]):active {
+  border-color: var(--divider);
+  background: var(--row-hover);
+  color: var(--accent);
+}
+.post-reaction-add:is(:hover:where(:not([data-mobile-ui] *)), :focus-visible) {
   border-color: var(--divider);
   background: var(--row-hover);
   color: var(--accent);
@@ -208,17 +219,19 @@ button.post-reaction:focus-visible {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .timeline-post .post-reaction-add {
+  :where(:root:not([data-mobile-ui])) .timeline-post .post-reaction-add {
     opacity: var(--timeline-tools-opacity, 0);
     pointer-events: var(--timeline-tools-pointer, none);
   }
 }
 
 @media (min-width: 741px) and (hover: hover) and (pointer: fine) {
-  .post-reaction-toolbar {
+  :where(:root:not([data-mobile-ui])) .post-reaction-toolbar {
     display: flex;
   }
-  .post-actions-dialog .post-reaction-menu-tools {
+  :where(:root:not([data-mobile-ui]))
+    .post-actions-dialog
+    .post-reaction-menu-tools {
     display: none;
   }
 }
@@ -270,7 +283,8 @@ button.post-reaction:focus-visible {
   cursor: pointer;
 }
 
-.post-reaction-status button:is(:hover, :focus-visible) {
+.post-reaction-status
+  button:is(:hover:where(:not([data-mobile-ui] *)), :focus-visible) {
   background: var(--row-hover);
 }
 
@@ -312,7 +326,8 @@ button.post-reaction:focus-visible {
   font-size: 1.25rem;
   cursor: pointer;
 }
-.post-reaction-people-heading button:is(:hover, :focus-visible) {
+.post-reaction-people-heading
+  button:is(:hover:where(:not([data-mobile-ui] *)), :focus-visible) {
   background: var(--row-hover);
 }
 .post-reaction-people-tabs {
@@ -478,7 +493,7 @@ button.post-reaction:focus-visible {
   outline-offset: -3px;
 }
 @media (hover: hover) {
-  .post-reaction-people li > button:hover {
+  .post-reaction-people li > button:hover:where(:not([data-mobile-ui] *)) {
     background: var(--row-hover);
   }
 }

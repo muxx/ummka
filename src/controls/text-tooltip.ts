@@ -274,7 +274,11 @@ export function observeTextTooltips(target: Window) {
     );
   }
   function followMouse(event: PointerEvent) {
-    if (event.pointerType !== "mouse") return;
+    if (
+      event.pointerType !== "mouse" ||
+      document.documentElement.hasAttribute("data-mobile-ui")
+    )
+      return;
     pointerY = event.clientY;
     overTip =
       (event.target instanceof Node && tip.contains(event.target)) ||

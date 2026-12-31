@@ -96,7 +96,7 @@
   cursor: pointer;
 }
 @media (hover: hover) {
-  .thread-view-status button:hover {
+  .thread-view-status button:hover:where(:not([data-mobile-ui] *)) {
     text-decoration: underline;
   }
 }

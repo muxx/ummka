@@ -167,7 +167,11 @@
   padding: 0 7px;
   border-radius: 5px;
 }
-:where(.draft-mention-actions button:first-child:hover) > span {
+:where(
+    .draft-mention-actions
+      button:first-child:hover:where(:not([data-mobile-ui] *))
+  )
+  > span {
   background: var(--row-hover);
 }
 .draft-mention-actions button:last-child {

@@ -114,7 +114,7 @@
 }
 :is(.collection-channel-sheet, .collection-channel-popover)
   header
-  .channels-icon-action:hover {
+  .channels-icon-action:hover:where(:not([data-mobile-ui] *)) {
   background: var(--canvas);
   color: var(--accent);
 }
@@ -155,11 +155,12 @@
   flex: none;
   color: var(--sheet-action-icon, var(--muted));
 }
-.collection-sheet-actions .collection-channel-action:hover {
+.collection-sheet-actions
+  .collection-channel-action:hover:where(:not([data-mobile-ui] *)) {
   background: var(--accent-tint);
 }
 .collection-channel-action:is(
-  :hover,
+  :hover:where(:not([data-mobile-ui] *)),
   :where([data-keyboard-navigation] :focus-visible)
 ) {
   --sheet-action-icon: var(--accent);
@@ -226,7 +227,8 @@
   > .collection-open {
   padding-inline-end: 44px;
 }
-.collection-channel-actions .collection-channel-action:hover {
+.collection-channel-actions
+  .collection-channel-action:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .collection-avatar {

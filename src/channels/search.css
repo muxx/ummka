@@ -89,7 +89,7 @@
   width: 15px;
   height: 15px;
 }
-.channels-search-field > button:hover {
+.channels-search-field > button:hover:where(:not([data-mobile-ui] *)) {
   background: color-mix(in srgb, var(--on-topbar) 13%, transparent);
 }
 .channels-bar:has(.channels-search-trigger) .channels-bar-brand {
@@ -436,7 +436,7 @@
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.search-condition:hover {
+.search-condition:hover:where(:not([data-mobile-ui] *)) {
   background: color-mix(in srgb, var(--text) 11%, var(--canvas));
 }
 .search-result-card {
@@ -565,7 +565,9 @@
 }
 @media (hover: hover) {
   :root:not([data-mobile-ui]) .search-open-result:not([data-disabled]):hover,
-  .search-file-jump:not([aria-disabled="true"]):hover {
+  .search-file-jump:not([aria-disabled="true"]):hover:where(
+    :not([data-mobile-ui] *)
+  ) {
     background: var(--row-hover);
   }
 }
@@ -667,7 +669,9 @@
   color: var(--text);
   background: transparent;
 }
-.search-query-editor .search-options button:hover {
+.search-query-editor
+  .search-options
+  button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .search-query-editor .search-options button[aria-selected="true"] {

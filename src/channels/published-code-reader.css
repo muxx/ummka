@@ -17,8 +17,16 @@
   pointer-events: none;
 }
 .invitation-link-block .post-code-copy,
-.post-code-desktop:is(:hover, :has(:focus-visible)) .post-code-copy,
+[data-mobile-ui] .post-code-desktop .post-code-copy,
 .post-code-desktop .post-code-copy:not([data-state="ready"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.post-code-desktop:is(
+    :hover:where(:not([data-mobile-ui] *)),
+    :has(:focus-visible)
+  )
+  .post-code-copy {
   opacity: 1;
   pointer-events: auto;
 }
@@ -62,7 +70,7 @@
   block-size: 20px;
 }
 @media (hover: hover) {
-  .post-code-copy-button:hover {
+  .post-code-copy-button:hover:where(:not([data-mobile-ui] *)) {
     background: var(--accent-tint);
     color: var(--accent);
   }

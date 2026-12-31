@@ -60,7 +60,7 @@
   background: transparent;
   color: var(--muted);
 }
-.private-channel-access header button:hover {
+.private-channel-access header button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .private-channel-access svg {

@@ -78,10 +78,12 @@
   background: transparent;
   color: var(--quote-text);
 }
-.window-form-close:hover {
+.window-form-close:hover:where(:not([data-mobile-ui] *)) {
   background: var(--canvas);
 }
-.window-form footer button:not(.form-action):hover {
+.window-form
+  footer
+  button:not(.form-action):hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .window-form footer button:not(.form-action)[data-tone="danger"] {

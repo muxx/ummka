@@ -60,7 +60,9 @@
   content: "";
 }
 
-.team-switch-control:not(:disabled):hover::before {
+.team-switch-control:not(:disabled):hover:where(
+  :not([data-mobile-ui] *)
+)::before {
   background: var(--row-hover);
 }
 
@@ -131,7 +133,9 @@
   color: var(--muted);
 }
 
-.team-switch-row:not([aria-disabled="true"]):hover {
+.team-switch-row:not([aria-disabled="true"]):hover:where(
+  :not([data-mobile-ui] *)
+) {
   background: var(--row-hover);
 }
 .team-switch-row[aria-current="true"] {

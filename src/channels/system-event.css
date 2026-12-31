@@ -46,7 +46,7 @@
   text-underline-offset: 0.13em;
 }
 @media (hover: hover) {
-  .system-event__link:hover {
+  .system-event__link:hover:where(:not([data-mobile-ui] *)) {
     text-decoration: underline;
   }
 }

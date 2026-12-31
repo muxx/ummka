@@ -64,7 +64,7 @@
   border-radius: 6px;
   color: var(--muted);
 }
-.appearance-dialog :where(header) button:hover {
+.appearance-dialog :where(header) button:hover:where(:not([data-mobile-ui] *)) {
   background: var(--canvas);
   color: var(--accent);
 }

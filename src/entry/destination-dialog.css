@@ -71,7 +71,7 @@
   color: var(--muted);
   background: transparent;
 }
-.destination-close:hover:not(:disabled) {
+.destination-close:hover:where(:not([data-mobile-ui] *)):not(:disabled) {
   background: var(--row-hover);
 }
 .destination-form {
@@ -107,7 +107,9 @@
   font-size: var(--primary-button-size);
   font-weight: var(--primary-button-weight);
 }
-.destination-dialog .window-dialog__actions button:hover:not(:disabled) {
+.destination-dialog
+  .window-dialog__actions
+  button:hover:where(:not([data-mobile-ui] *)):not(:disabled) {
   filter: brightness(0.94);
 }
 @media (max-width: 740px) {

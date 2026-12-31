@@ -251,10 +251,14 @@
   background: var(--accent);
   border-color: var(--accent);
 }
-.published-command:not([aria-disabled="true"]):not([data-primary]):hover {
+.published-command:not([aria-disabled="true"]):not([data-primary]):hover:where(
+  :not([data-mobile-ui] *)
+) {
   background: var(--row-hover);
 }
-.published-command[data-primary][aria-disabled="false"]:hover {
+.published-command[data-primary][aria-disabled="false"]:hover:where(
+  :not([data-mobile-ui] *)
+) {
   box-shadow: inset 0 0 0 1px currentColor;
 }
 .published-command[data-danger][aria-disabled="false"] {

@@ -499,8 +499,11 @@ test.each([false, true])(
     expect(dialog.isConnected).toBe(false);
     expect(opener.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector("[data-post-tools-open]")).toBeNull();
-    expect(hitTest).toHaveBeenCalledExactlyOnceWith(12, 34);
-    expect(row?.hasAttribute("data-post-pointer-return")).toBe(inside);
+    if (isMobile) expect(hitTest).not.toHaveBeenCalled();
+    else expect(hitTest).toHaveBeenCalledExactlyOnceWith(12, 34);
+    expect(row?.hasAttribute("data-post-pointer-return")).toBe(
+      !isMobile && inside,
+    );
     fireEvent.pointerMove(document.body);
     expect(row?.hasAttribute("data-post-pointer-return")).toBe(false);
   },

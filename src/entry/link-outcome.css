@@ -42,7 +42,7 @@
   font-weight: 650;
   cursor: pointer;
 }
-.entry-link-outcome-close:hover {
+.entry-link-outcome-close:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .entry-window[data-mobile] .entry-link-outcome {

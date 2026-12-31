@@ -213,6 +213,7 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
 const account = fixtureAccount as WorkspaceConnection;
 const display = sidebarPreferences(userId, []).display;
 const author = () => ({
+  isBot: params.has("profile") ? Boolean(bot) : undefined,
   profile: params.has("profile") ? fixtureProfile(authorId) : undefined,
   name: params.has("longAuthor")
     ? "Infrastructure Release Coordination and Incident Response"
@@ -589,11 +590,11 @@ if (!mount) throw Error("Missing browser fixture mount");
 const menu = params.get("menu");
 if (menu || params.has("profile")) observeTextTooltips(window);
 createRoot(mount).render(
-  menu ? (
+  menu || params.has("permalinks") ? (
     <PublishedLinkNavigation
       value={{ serverUrl: "https://chat.test", open: noChange }}
     >
-      <Menus menu={menu} />
+      {menu ? <Menus menu={menu} /> : <Fixture />}
     </PublishedLinkNavigation>
   ) : (
     <>

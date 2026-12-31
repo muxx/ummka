@@ -121,7 +121,9 @@ a:any-link {
   text-align: start;
   border-radius: 3px;
 }
-button.appearance-reset:not([aria-disabled="true"]):hover {
+button.appearance-reset:not([aria-disabled="true"]):hover:where(
+  :not([data-mobile-ui] *)
+) {
   text-decoration: underline;
 }
 

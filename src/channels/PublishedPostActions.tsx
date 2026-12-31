@@ -281,6 +281,7 @@ function continuePostMenuHover(
   pointer: Scope["pointer"],
 ) {
   if (
+    isMobile ||
     !row ||
     !pointer ||
     document.documentElement.hasAttribute("data-keyboard-navigation") ||

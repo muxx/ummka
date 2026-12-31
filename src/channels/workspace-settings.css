@@ -74,7 +74,7 @@
   font-weight: 510;
 }
 @media (hover: hover) {
-  .settings-navigation .settings-tab:hover {
+  .settings-navigation .settings-tab:hover:where(:not([data-mobile-ui] *)) {
     background: var(--row-hover);
   }
 }
@@ -358,7 +358,7 @@
   cursor: pointer;
 }
 @media (hover: hover) {
-  .settings-check:not([data-disabled]):hover {
+  .settings-check:not([data-disabled]):hover:where(:not([data-mobile-ui] *)) {
     background: var(--row-hover);
   }
 }

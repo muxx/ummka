@@ -99,7 +99,8 @@
   opacity: 1;
 }
 @media (hover: hover) {
-  .timeline-post:hover > .timeline-continuation-time {
+  .timeline-post:hover:where(:not([data-mobile-ui] *))
+    > .timeline-continuation-time {
     opacity: 1;
   }
   .timeline-post:focus-within > .timeline-continuation-time {
@@ -110,7 +111,9 @@
   pointer-events: none;
 }
 @media (hover: hover) {
-  .timeline-post:hover .timeline-continuation-time a {
+  .timeline-post:hover:where(:not([data-mobile-ui] *))
+    .timeline-continuation-time
+    a {
     pointer-events: auto;
   }
 }
@@ -251,7 +254,7 @@
 }
 .timeline-post-tools
   button:is(
-    :hover,
+    :hover:where(:not([data-mobile-ui] *)),
     :active,
     :where([data-keyboard-navigation] :focus-visible),
     [aria-expanded="true"]
@@ -259,11 +262,46 @@
   border-color: var(--divider);
   background: var(--row-hover);
 }
+/* On mobile with a mouse the permalink and menu need permanent hit targets. */
+@media (any-pointer: fine) {
+  /* Reserve the same digit width for authors and continuations, including
+     WebViews that scale text without scaling the avatar or rem lengths. */
+  [data-mobile-ui] .channel-timeline:not([data-hour12]) .timeline-post {
+    grid-template-columns: minmax(
+        max(var(--post-avatar-width), 1.875rem),
+        max-content
+      ) minmax(0, 1fr);
+  }
+  [data-mobile-ui] .channel-timeline:not([data-hour12]) .timeline-post::before {
+    content: "";
+    grid-area: 1 / 1;
+    font-size: 0.61rem;
+    font-variant-numeric: tabular-nums;
+    inline-size: 4.75ch;
+    pointer-events: none;
+  }
+  [data-mobile-ui] .timeline-continuation-time {
+    opacity: 1;
+    padding-block-start: 0;
+    justify-self: stretch;
+    text-align: end;
+    line-height: 1.5rem;
+  }
+  [data-mobile-ui] .timeline-continuation-time a {
+    display: block;
+    pointer-events: auto;
+  }
+  [data-mobile-ui] .timeline-post button.timeline-post-actions {
+    min-width: 44px;
+    min-height: 32px;
+    margin: 0;
+  }
+}
 @media (hover: hover) and (pointer: fine) {
-  .timeline-post {
+  :where(:root:not([data-mobile-ui])) .timeline-post {
     --timeline-group-start: 5px;
   }
-  .timeline-post-tools:not(:empty) {
+  :where(:root:not([data-mobile-ui])) .timeline-post-tools:not(:empty) {
     position: absolute;
     inset-inline-end: 13px;
     inset-block-start: -7px;
@@ -280,20 +318,26 @@
   }
   /* An open message menu or palette owns its source. Keyboard focus and the
      pointer regain ownership as soon as the dialog closes. */
-  .timeline-post:has([data-post-tools-open]),
-  :root[data-keyboard-navigation]:not(:has([data-post-tools-open]))
-    .timeline-post:is(:focus-visible, :has(:focus-visible)),
-  :root:not(:has([data-post-tools-open])):not(
+  :root:not([data-mobile-ui]):not(:has([data-post-tools-open])):not(
       [data-keyboard-navigation]:has(
         .timeline-post:focus-visible,
         .timeline-post :focus-visible
       )
     )
-    .timeline-post:is(:hover, [data-post-pointer-return]) {
+    .timeline-post:is(
+      :hover:where(:not([data-mobile-ui] *)),
+      [data-post-pointer-return]
+    ),
+  :where(:root:not([data-mobile-ui]))
+    .timeline-post:has([data-post-tools-open]),
+  :root:not([data-mobile-ui])[data-keyboard-navigation]:not(
+      :has([data-post-tools-open])
+    )
+    .timeline-post:is(:focus-visible, :has(:focus-visible)) {
     --timeline-tools-opacity: 1;
     --timeline-tools-pointer: auto;
   }
-  .timeline-post-tools button {
+  :where(:root:not([data-mobile-ui])) .timeline-post-tools button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -307,26 +351,35 @@
     color: var(--muted);
     background: transparent;
   }
-  .timeline-post-tools button > svg {
+  :where(:root:not([data-mobile-ui])) .timeline-post-tools button > svg {
     width: 15px;
     height: 15px;
   }
-  .timeline-post[data-toolbar-buttons="1"] {
+  :where(:root:not([data-mobile-ui])) .timeline-post[data-toolbar-buttons="1"] {
     --timeline-tools-space: 48px;
   }
-  .timeline-post[data-toolbar-buttons="2"] {
+  :where(:root:not([data-mobile-ui])) .timeline-post[data-toolbar-buttons="2"] {
     --timeline-tools-space: 76px;
   }
-  .timeline-post[data-toolbar-buttons="3"] {
+  :where(:root:not([data-mobile-ui])) .timeline-post[data-toolbar-buttons="3"] {
     --timeline-tools-space: 104px;
   }
-  .timeline-post > .timeline-post-body > header {
+  :where(:root:not([data-mobile-ui]))
+    .timeline-post
+    > .timeline-post-body
+    > header {
     padding-inline-end: var(--timeline-tools-space, 0);
   }
-  .timeline-post > .timeline-post-body > header {
+  :where(:root:not([data-mobile-ui]))
+    .timeline-post
+    > .timeline-post-body
+    > header {
     min-block-size: 21px;
   }
-  .timeline-post[data-continuation] > .timeline-post-body > header {
+  :where(:root:not([data-mobile-ui]))
+    .timeline-post[data-continuation]
+    > .timeline-post-body
+    > header {
     min-block-size: 0;
     padding-inline-end: 0;
   }
@@ -425,7 +478,11 @@
     background: transparent;
   }
   .timeline-post
-    .timeline-post-actions:is(:hover, :active, [aria-expanded="true"]) {
+    .timeline-post-actions:is(
+      :hover:where(:not([data-mobile-ui] *)),
+      :active,
+      [aria-expanded="true"]
+    ) {
     color: var(--accent);
   }
   .timeline-post .timeline-post-actions > svg {

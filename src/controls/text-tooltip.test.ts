@@ -33,6 +33,7 @@ afterEach(() => {
   stop();
   document.body.replaceChildren();
   document.documentElement.removeAttribute("data-keyboard-navigation");
+  document.documentElement.removeAttribute("data-mobile-ui");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -123,6 +124,19 @@ test("waits on first hover, lets the pointer enter the hint, and switches to a n
   pointer(second, "pointerout", document.body);
   vi.advanceTimersByTime(100);
   expect(tip.hidden).toBe(true);
+});
+
+test("a mobile toolbar ignores mouse hover and keeps keyboard hints", () => {
+  document.documentElement.setAttribute("data-mobile-ui", "");
+  const trigger = button("Mentions");
+  pointer(trigger, "pointerover");
+  pointer(trigger, "pointermove");
+  vi.advanceTimersByTime(2000);
+  expect(tip.hidden).toBe(true);
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  trigger.focus();
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe("Mentions");
 });
 
 test("keyboard focus opens a tooltip immediately during the mouse hover delay", () => {

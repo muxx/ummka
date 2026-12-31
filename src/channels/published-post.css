@@ -227,7 +227,7 @@
   text-decoration: none;
   text-underline-offset: 0.14em;
 }
-.published-post a:is(:hover, :focus-visible),
+.published-post a:is(:hover:where(:not([data-mobile-ui] *)), :focus-visible),
 .published-post :is(blockquote, h6) a:any-link {
   text-decoration: underline;
 }
@@ -262,8 +262,9 @@
 .system-event__text .published-mention[data-self] {
   font-weight: 600;
 }
-.published-post button.published-mention:hover,
-.system-event__text button.published-mention:hover {
+.published-post button.published-mention:hover:where(:not([data-mobile-ui] *)),
+.system-event__text
+  button.published-mention:hover:where(:not([data-mobile-ui] *)) {
   text-decoration: underline;
 }
 .published-post button.published-mention:active,

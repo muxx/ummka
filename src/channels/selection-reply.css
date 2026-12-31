@@ -21,7 +21,7 @@
 .selection-reply svg {
   color: var(--muted);
 }
-.selection-reply:hover {
+.selection-reply:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .selection-reply:active {

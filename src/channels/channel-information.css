@@ -100,7 +100,7 @@ button.channel-member-row {
   cursor: pointer;
 }
 @media (hover: hover) {
-  button.channel-member-row:hover {
+  button.channel-member-row:hover:where(:not([data-mobile-ui] *)) {
     background: var(--row-hover);
   }
 }
@@ -213,7 +213,8 @@ button.channel-member-row {
   font-weight: 600;
 }
 
-.channel-member-management > button:enabled:hover {
+.channel-member-management
+  > button:enabled:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 

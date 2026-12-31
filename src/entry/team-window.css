@@ -20,7 +20,10 @@
   border-radius: 10px;
   cursor: pointer;
 }
-.entry-team:is(:hover, :where([data-keyboard-navigation] :focus-visible)) {
+.entry-team:is(
+  :hover:where(:not([data-mobile-ui] *)),
+  :where([data-keyboard-navigation] :focus-visible)
+) {
   border-color: var(--accent);
 }
 .entry-team:focus {

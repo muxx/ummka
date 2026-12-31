@@ -160,7 +160,7 @@
   color: #061839;
   background: #faf2eb;
 }
-.channels-account:hover {
+.channels-account:hover:where(:not([data-mobile-ui] *)) {
   background: #ffffff1c;
 }
 .channels-bar-tools .channels-icon-action {
@@ -261,7 +261,7 @@
   font-weight: 650;
   line-height: 1.4;
 }
-.channels-team:hover {
+.channels-team:hover:where(:not([data-mobile-ui] *)) {
   background: var(--navigation-hover);
 }
 .channels-team > svg {
@@ -330,7 +330,11 @@
   inset: 0 4px;
   pointer-events: none;
 }
-.pane-resizer:is(:hover, :focus-visible, [data-dragging])::after {
+.pane-resizer:is(
+  :hover:where(:not([data-mobile-ui] *)),
+  :focus-visible,
+  [data-dragging]
+)::after {
   background: var(--focus);
 }
 .channels-panes:has(.pane-resizer[data-dragging]) {
@@ -353,7 +357,7 @@
     height: 44px;
   }
 }
-.channels-pane-head .pane-header-action:hover {
+.channels-pane-head .pane-header-action:hover:where(:not([data-mobile-ui] *)) {
   color: var(--accent);
   background: var(--accent-tint);
 }
@@ -374,17 +378,28 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.channels-icon-action:hover {
+.channels-icon-action:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
-.channels-bar-tools .channels-icon-action:hover {
+.channels-bar-tools
+  .channels-icon-action:hover:where(:not([data-mobile-ui] *)) {
   background: color-mix(in srgb, var(--on-topbar) 13%, transparent);
+}
+@supports (background: #ffffff21) {
+  [data-mobile-ui] .channels-bar-tools .channels-icon-action {
+    -webkit-tap-highlight-color: transparent;
+  }
+  [data-mobile-ui]
+    .channels-bar-tools
+    .channels-icon-action:enabled:active:not([aria-disabled="true"]) {
+    background: #ffffff21;
+  }
 }
 .channels-mobile-back {
   display: none;
   color: var(--quote-text);
 }
-.channels-mobile-back:hover {
+.channels-mobile-back:hover:where(:not([data-mobile-ui] *)) {
   color: var(--accent);
   background: var(--accent-tint);
 }
@@ -402,7 +417,11 @@
     --team-hover: rgb(255 255 255 / 8%);
     --team-pressed: rgb(255 255 255 / 14%);
   }
-  .channels-team:is(:hover, :active, :focus-visible) {
+  .channels-team:is(
+    :hover:where(:not([data-mobile-ui] *)),
+    :active,
+    :focus-visible
+  ) {
     background: transparent;
     outline: none;
   }
@@ -414,7 +433,7 @@
     border-radius: 6px;
     pointer-events: none;
   }
-  .channels-team:hover::before {
+  .channels-team:hover:where(:not([data-mobile-ui] *))::before {
     background: var(--team-hover);
   }
   .channels-team:active::before {

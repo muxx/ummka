@@ -71,7 +71,7 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.context-panel-header__status > button:hover {
+.context-panel-header__status > button:hover:where(:not([data-mobile-ui] *)) {
   text-decoration: underline;
 }
 /* Use the frame's rounded breakpoint for both exits, including at fractional zoom. */
@@ -199,7 +199,7 @@
   color: var(--muted);
   font-size: 0.76rem;
 }
-.context-panel-group__row:hover {
+.context-panel-group__row:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .context-panel-header h2 > svg {

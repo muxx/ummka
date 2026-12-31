@@ -32,9 +32,9 @@
 }
 @media (hover: hover) {
   .window-dialog
-    .form-action:not([data-tone]):hover:not(:disabled):not(
-      [aria-disabled="true"]
-    ) {
+    .form-action:not([data-tone]):hover:where(:not([data-mobile-ui] *)):not(
+      :disabled
+    ):not([aria-disabled="true"]) {
     background: var(--row-hover);
   }
 }

@@ -44,7 +44,7 @@
   text-align: start;
   cursor: pointer;
 }
-.draft-command-option:hover {
+.draft-command-option:hover:where(:not([data-mobile-ui] *)) {
   background: var(--row-hover);
 }
 .draft-command-option[aria-selected="true"] {
