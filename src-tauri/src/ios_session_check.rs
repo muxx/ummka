@@ -91,8 +91,8 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 workspace.append(frame);
                 document.body.append(workspace);
 
-                // Compare both rectangles in CSS pixels. A WebKit accessibility
-                // frame may describe the button label instead of its layout box.
+                // Check the system edges independently from the workspace.
+                // With the legacy lifecycle both can retain portrait insets.
                 if (!window.__UMMKA_IPAD__) {
                     const safe = document.createElement('div');
                     safe.style.cssText = 'position:fixed;left:env(safe-area-inset-left);right:env(safe-area-inset-right);height:0';
