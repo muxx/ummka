@@ -159,13 +159,21 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 document.documentElement.setAttribute('data-ios-back', '');
                 // Keep a short record in the failure snapshot of the simulator.
                 const gesture = [];
+                let started;
+                window.addEventListener('ummka-edge-drag', () => gesture.push('takeover'));
+                window.addEventListener('error', e => gesture.push(e.message));
                 for (const type of ['touchstart', 'touchmove', 'touchcancel', 'touchend']) {
                     window.addEventListener(type, event => {
-                        if (type === 'touchstart') gesture.length = 0;
+                        if (type === 'touchstart') {
+                            gesture.length = 0;
+                            started = event.timeStamp;
+                        }
                         if (type === 'touchmove' && gesture.length > 3) return;
                         const point = event.changedTouches[0];
                         gesture.push([type, point.clientX, point.clientY, event.cancelable, event.defaultPrevented,
-                            document.documentElement.dataset.iosBack, event.target.tagName].join('/'));
+                            document.documentElement.hasAttribute('data-ios-back'), event.target.tagName,
+                            event.timeStamp - started, point.identifier, event.touches.length, visualViewport.scale,
+                            document.getSelection()?.isCollapsed, !!document.querySelector('.ios-edge-back')].join('/'));
                         if ((type === 'touchend' || type === 'touchcancel') && gesture.length > 2) {
                             button.setAttribute('aria-label', gesture.join(' '));
                         }

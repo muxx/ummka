@@ -11,10 +11,10 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
   const root = doc.documentElement;
   function start(event: TouchEvent) {
     cancel();
-    const first = event.touches[0];
+    if (event.touches.length !== 1) return;
+    const { clientX: startX, clientY: startY, identifier } = event.touches[0];
     if (
-      event.touches.length !== 1 ||
-      first.clientX > 20 ||
+      startX > 20 ||
       !root.hasAttribute("data-ios-back") ||
       (view.visualViewport && view.visualViewport.scale !== 1) ||
       doc.getSelection()?.isCollapsed === false ||
@@ -56,13 +56,13 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       const touch = e.touches[0];
       if (
         e.touches.length !== 1 ||
-        touch.identifier !== first.identifier ||
+        touch.identifier !== identifier ||
         !e.cancelable ||
         !stillCurrent()
       )
         return cancel();
-      const dx = touch.clientX - first.clientX;
-      const dy = Math.abs(touch.clientY - first.clientY);
+      const dx = touch.clientX - startX;
+      const dy = Math.abs(touch.clientY - startY);
       if (!mark && Math.max(Math.abs(dx), dy) < 6) return;
       if (dx <= dy || dx < peak - 16) return cancel();
       if (!mark) {
@@ -79,19 +79,19 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       }
       e.preventDefault();
       peak = Math.max(dx, peak);
-      mark.style.top = `${Math.max(30, Math.min(view.innerHeight - 30, first.clientY))}px`;
+      mark.style.top = `${Math.max(30, Math.min(view.innerHeight - 30, startY))}px`;
       mark.style.left = `${8 + (Math.min(1, dx / 72) - 1) * 56}px`;
       mark.toggleAttribute("data-armed", dx >= 72);
     }
     function finish(e: TouchEvent) {
       const last = e.changedTouches[0];
-      const dx = last.clientX - first.clientX;
+      const dx = last.clientX - startX;
       const commit =
         mark &&
-        last.identifier === first.identifier &&
+        last.identifier === identifier &&
         e.touches.length === 0 &&
         dx >= peak - 16 &&
-        dx > Math.abs(last.clientY - first.clientY) &&
+        dx > Math.abs(last.clientY - startY) &&
         (dx >= 72 || (dx >= 32 && dx >= (e.timeStamp - started) * 0.5)) &&
         stillCurrent();
       cancel();

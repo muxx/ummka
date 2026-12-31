@@ -45,6 +45,15 @@ test("one edge swipe commits on release and never on the way out", () => {
   expect(back).toHaveBeenCalledTimes(1);
   expect(document.querySelector(".ios-edge-back")).toBeNull();
 });
+test("the starting coordinates stay fixed when the touch object changes", () => {
+  const finger = point(8);
+  fireEvent.touchStart(document.body, { touches: [finger] });
+  finger.clientX = 120;
+  fireEvent.touchMove(document.body, { touches: [finger] });
+  finish(120);
+  expect(back).toHaveBeenCalledTimes(1);
+});
+
 test("ordinary scrolling, controls, a short pull and a reversed drag stay put", () => {
   start(21);
   expect(move(170)).toBe(true);
