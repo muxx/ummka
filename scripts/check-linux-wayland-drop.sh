@@ -28,17 +28,37 @@ WAYLAND_DEBUG=client /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_LINK_P
 app=$!
 timeout 45 gjs /tmp/check-entry.js "$app" external-links
 echo file > "$work/local.txt"
+wait_for_drag() {
+    signal=$1
+    shift
+    attempts=0
+    until "$@"; do
+        if ! kill -0 "$source_pid" 2>/dev/null || [ "$attempts" -ge 150 ]; then
+            echo "Missing $kind drag signal: $signal" >&2
+            exit 1
+        fi
+        attempts=$((attempts + 1))
+        sleep .05
+    done
+}
 for kind in files web; do
     start=$(wc -l < "$work/actions")
     gjs /tmp/check-entry.js 0 file-source "$kind" "$work/$kind" "$work/local.txt" &
     source_pid=$!
     timeout 15 sh -c 'until swaymsg -t get_tree | grep -q "Test file selection"; do sleep .1; done'
-    xdotool mousemove 125 110 mousedown 1 mousemove 155 115 sleep .1 mousemove 520 545
+    # Sway can process the move into the client before GTK has started the
+    # drag. Crossing the source threshold must precede entry into the target.
+    xdotool mousemove 125 110 mousedown 1
+    wait_for_drag press test -e "$work/$kind.pressed"
+    xdotool mousemove 155 115
+    wait_for_drag start test -e "$work/$kind.started"
+    xdotool mousemove 520 545
     if [ "$kind" = files ]; then
+        wait_for_drag delivery test -e "$work/files"
         xdotool mousemove 620 615
-        until grep -Eq 'set_actions\([1-9][0-9]*, 1\)' "$work/actions"; do sleep .05; done
+        wait_for_drag copy grep -Eq 'set_actions\([1-9][0-9]*, 1\)' "$work/actions"
     else
-        until test -e "$work/web.requested"; do sleep .05; done
+        wait_for_drag request test -e "$work/web.requested"
         xdotool mousemove 525 545
         # The source holds its URI reply. Read only the second offer's motion events.
         attempts=0
@@ -73,7 +93,8 @@ for kind in files web; do
         test ! -f "$work/web"
         touch "$work/web.reply"
     fi
-    xdotool mousemove 125 110 sleep .1 mouseup 1
+    xdotool mousemove 125 110 mouseup 1
+    wait_for_drag end test -e "$work/$kind.ended"
     kill "$source_pid"
     wait "$source_pid" || test "$?" -eq 143
     timeout 10 sh -c 'while swaymsg -t get_tree | grep -q "Test file selection"; do sleep .1; done'
