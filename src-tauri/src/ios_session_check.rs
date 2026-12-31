@@ -63,7 +63,11 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
         // Check multiline input in the installed WebView. External keyboard
         // shortcuts require a device with an attached keyboard.
         view.eval(
-            r#"(() => {
+            r#"(async () => {
+                // Create the keyboard fixture only after WebKit has consumed the
+                // denial. No input or visibility callback can bypass this gate.
+                const response = await fetch('__IMAGE_URL__');
+                if (response.status !== 403 || (await response.arrayBuffer()).byteLength !== 0) return;
                 // Use the installed workspace styles and viewport observer without a live account.
                 document.getElementById('root').hidden = true;
                 document.documentElement.setAttribute('data-channels-workspace', '');
@@ -74,14 +78,7 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 box.className = 'draft-box';
                 box.style.cssText = 'margin:auto 16px max(12px,env(safe-area-inset-bottom))';
                 const field = document.createElement('textarea');
-                // XCTest cannot start typing until WKWebView has consumed the same
-                // denial checked by the native driver. A cancelled task must fail.
-                field.setAttribute('aria-label', 'Waiting for image denial');
-                fetch('__IMAGE_URL__').then(async response => {
-                    const empty = (await response.arrayBuffer()).byteLength === 0;
-                    field.setAttribute('aria-label', response.status === 403 && empty
-                        ? 'Keyboard probe' : 'Unexpected image response');
-                }).catch(() => field.setAttribute('aria-label', 'Image delivery failed'));
+                field.setAttribute('aria-label', 'Keyboard probe');
                 field.style.height = '72px';
                 // Inspect line breaks in the DOM, before accessibility formats the value.
                 let phase = 'Two lines';
