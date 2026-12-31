@@ -34,6 +34,7 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       )
         return;
     }
+    const origin = event.target;
     const dialog = openDialog();
     const currentRoute = () =>
       doc.querySelector(".channels-panes")?.getAttribute("data-mobile-route");
@@ -65,6 +66,8 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       if (!mark) {
         if (Math.max(Math.abs(dx), dy) < 6) return;
         if (dx <= dy || e.timeStamp - started > 300) return cancel();
+        // pointerup precedes touchend. Stop competing gestures at takeover.
+        origin.dispatchEvent(new Event("ummka-edge-drag", { bubbles: true }));
         mark = doc.createElement("div");
         mark.className = "ios-edge-back";
         if (!dialog && action === "list") mark.dataset.list = "";

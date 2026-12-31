@@ -19,6 +19,7 @@ import {
 import textDocuments from "../../contracts/mattermost/fixtures/text-documents.json";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
+import { observeIosEdgeBack } from "../controls/ios-edge-back.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
@@ -1852,6 +1853,47 @@ test.each([true, false])(
     expect(dialog.getByRole("heading", { name: "sky.png" })).toBeTruthy();
   },
 );
+
+test("an edge drag goes back without also paging through photos", () => {
+  const close = vi.fn();
+  const previous = vi.fn();
+  const life = new AbortController();
+  document.documentElement.dataset.iosBack = "";
+  observeIosEdgeBack(window, life.signal);
+  window.addEventListener("ummka-edge-back", close, { signal: life.signal });
+  onTestFinished(() => {
+    life.abort();
+    delete document.documentElement.dataset.iosBack;
+  });
+  const view = render(
+    <ImageStage
+      close={close}
+      language="en"
+      step={{ index: 1, count: 2, previous }}
+    >
+      <img src="/photo.png" alt="Mountains" />
+    </ImageStage>,
+  );
+  const image = view.getByRole("img");
+  const stage = image.parentElement;
+  if (!stage) throw Error("Missing image stage");
+  stage.setPointerCapture = vi.fn();
+  const swipe = (clientX: number) => {
+    const start = { identifier: 1, clientX, clientY: 120 };
+    const end = { ...start, clientX: clientX + 140 };
+    fireEvent.pointerDown(image, { ...start, pointerId: 7, button: 0 });
+    fireEvent.touchStart(image, { touches: [start] });
+    fireEvent.touchMove(image, { touches: [end] });
+    fireEvent.pointerUp(stage, { ...end, pointerId: 7 });
+    fireEvent.touchEnd(image, { touches: [], changedTouches: [end] });
+  };
+  swipe(70);
+  expect(previous).toHaveBeenCalledTimes(1);
+  expect(close).not.toHaveBeenCalled();
+  swipe(8);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(previous).toHaveBeenCalledTimes(1);
+});
 
 test("the image stage dismisses only on the click completing a background tap", () => {
   const close = vi.fn();
