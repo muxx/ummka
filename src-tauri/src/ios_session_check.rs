@@ -148,6 +148,10 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 for (const event of ['scroll', 'resize']) {
                     window.visualViewport.addEventListener(event, label);
                 }
+                document.documentElement.setAttribute('data-ios-back', '');
+                window.addEventListener('ummka-edge-back', () => {
+                    button.setAttribute('aria-label', 'Edge returned');
+                }, {once: true});
                 // Check the system edges independently from the workspace.
                 // With the legacy lifecycle both can retain portrait insets.
                 if (!window.__UMMKA_IPAD__) {

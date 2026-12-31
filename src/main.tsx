@@ -15,6 +15,7 @@ import {
   targetPlatform,
 } from "./build-platform";
 import { copyPublishedSelection } from "./channels/published-selection-copy";
+import { observeIosEdgeBack } from "./controls/ios-edge-back";
 import { observeOverlayScrollbars } from "./controls/overlay-scrollbars";
 import { observeTextTooltips } from "./controls/text-tooltip";
 import { startZoom } from "./desktop/zoom";
@@ -38,7 +39,10 @@ const stopSystemBars = isAndroid
   ? windowAppearance.subscribe(syncAndroidSystemBars)
   : undefined;
 const navigation = new AbortController();
-if (targetPlatform === "ios") observeIosViewport(window, navigation.signal);
+if (targetPlatform === "ios") {
+  observeIosViewport(window, navigation.signal);
+  observeIosEdgeBack(window, navigation.signal);
+}
 document.addEventListener("copy", copyPublishedSelection);
 import.meta.hot?.dispose(() => {
   navigation.abort();

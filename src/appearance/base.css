@@ -153,3 +153,46 @@ button.appearance-reset:not([aria-disabled="true"]):hover {
   user-select: text;
   -webkit-touch-callout: default;
 }
+
+.ios-edge-back:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--divider);
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--canvas);
+  box-shadow: var(--feedback-shadow);
+  pointer-events: none;
+}
+.ios-edge-back[data-armed] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--canvas);
+}
+.ios-edge-back::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  translate: 2px;
+  rotate: 45deg;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+}
+.ios-edge-back[data-list]::before {
+  width: 17px;
+  height: 14px;
+  translate: none;
+  rotate: none;
+  border-width: 2px;
+  border-radius: 3px;
+  background:
+    linear-gradient(currentColor, currentColor) 4px 0 / 2px 100% no-repeat;
+}

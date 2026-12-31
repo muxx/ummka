@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent } from "react";
 import {
   isAndroid,
   isDesktop,
+  isMobile,
   targetPlatform,
   usesCommandKey,
 } from "../build-platform.ts";
@@ -16,6 +17,7 @@ export function useWorkspaceBack(
   back: (() => void) | null,
   nativeBack = back,
   globalBack: (() => void) | null = null,
+  edgeIcon: "list" | "back" = "back",
 ) {
   const installing = useInstallingUpdate();
   const active =
@@ -23,7 +25,7 @@ export function useWorkspaceBack(
     Boolean(modal) ||
     globalBack !== null ||
     back !== null ||
-    (isAndroid && nativeBack !== null);
+    (isMobile && nativeBack !== null);
   const handle = useEffectEvent((action: "escape" | "native") => {
     if (installing) return true;
     const dialog = openDialog();
@@ -64,6 +66,19 @@ export function useWorkspaceBack(
       void stop.then((unlisten) => unlisten?.());
     };
   }, [nativeMouse]);
+  const edge = modal ? "back" : nativeBack && edgeIcon;
+  const onEdge = useEffectEvent(() => handle("native"));
+  useEffect(() => {
+    if (targetPlatform !== "ios" || !edge) return;
+    const root = document.documentElement;
+    root.dataset.iosBack = edge;
+    const go = () => onEdge();
+    window.addEventListener("ummka-edge-back", go);
+    return () => {
+      delete root.dataset.iosBack;
+      window.removeEventListener("ummka-edge-back", go);
+    };
+  }, [edge]);
   useEffect(() => {
     if (!active) return;
     let listening = true;

@@ -1,0 +1,118 @@
+import { openDialog } from "./open-dialog.ts";
+
+// WKWebView's history is not the workspace history. Follow one finger at
+// the edge of this window without taking over scrolling in the rest of it.
+export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
+  let drag: AbortController | undefined;
+  const cancel = () => drag?.abort();
+  signal.addEventListener("abort", cancel, { once: true });
+  const doc = view.document;
+  const root = doc.documentElement;
+  function start(event: TouchEvent) {
+    cancel();
+    const first = event.touches[0];
+    if (
+      event.touches.length !== 1 ||
+      first.clientX > 20 ||
+      !root.hasAttribute("data-ios-back") ||
+      (view.visualViewport && view.visualViewport.scale !== 1) ||
+      doc.getSelection()?.isCollapsed === false ||
+      !(event.target instanceof Element) ||
+      event.target.closest(
+        "input, textarea, select, [contenteditable=true], video, [role=slider]",
+      )
+    )
+      return;
+    for (
+      let node: Element | null = event.target;
+      node && node !== root;
+      node = node.parentElement
+    ) {
+      if (
+        node.scrollWidth > node.clientWidth + 1 &&
+        /^(auto|scroll)$/.test(getComputedStyle(node).overflowX)
+      )
+        return;
+    }
+    const dialog = openDialog();
+    const currentRoute = () =>
+      doc.querySelector(".channels-panes")?.getAttribute("data-mobile-route");
+    const route = currentRoute();
+    const action = root.dataset.iosBack;
+    const controller = new AbortController();
+    drag = controller;
+    const options = { capture: true, signal: controller.signal };
+    let mark: HTMLElement | undefined;
+    let peak = 0;
+    const started = event.timeStamp;
+    function move(e: TouchEvent) {
+      const touch = e.touches[0];
+      if (
+        e.touches.length !== 1 ||
+        touch.identifier !== first.identifier ||
+        !e.cancelable
+      )
+        return cancel();
+      const dx = touch.clientX - first.clientX;
+      const dy = Math.abs(touch.clientY - first.clientY);
+      if (!mark) {
+        if (Math.max(Math.abs(dx), dy) < 6) return;
+        if (dx <= dy || e.timeStamp - started > 300) return cancel();
+        mark = doc.createElement("div");
+        mark.className = "ios-edge-back";
+        if (!dialog && action === "list") mark.dataset.list = "";
+        mark.setAttribute("aria-hidden", "true");
+        mark.popover = "manual";
+        doc.body.append(mark);
+        mark.showPopover?.();
+      }
+      e.preventDefault();
+      peak = Math.max(dx, peak);
+      mark.style.top = `${Math.max(30, Math.min(view.innerHeight - 30, first.clientY))}px`;
+      mark.style.left = `${8 + (Math.min(1, dx / 72) - 1) * 56}px`;
+      mark.toggleAttribute(
+        "data-armed",
+        dx >= 72 && dx >= peak - 16 && dx > dy,
+      );
+    }
+    function finish(e: TouchEvent) {
+      const last = e.changedTouches[0];
+      const dx = last.clientX - first.clientX;
+      const commit =
+        mark &&
+        last.identifier === first.identifier &&
+        e.touches.length === 0 &&
+        dx >= peak - 16 &&
+        dx > Math.abs(last.clientY - first.clientY) &&
+        (dx >= 72 || (dx >= 32 && dx >= (e.timeStamp - started) * 0.5)) &&
+        dialog === openDialog() &&
+        doc.getSelection()?.isCollapsed !== false &&
+        action === root.dataset.iosBack &&
+        route === currentRoute();
+      cancel();
+      if (commit) {
+        e.preventDefault();
+        view.dispatchEvent(new Event("ummka-edge-back"));
+      }
+    }
+    controller.signal.addEventListener(
+      "abort",
+      () => {
+        mark?.remove();
+        drag = undefined;
+      },
+      { once: true },
+    );
+    view.addEventListener("touchmove", move, { ...options, passive: false });
+    view.addEventListener("touchend", finish, { ...options, passive: false });
+    view.addEventListener("blur", cancel, { signal: controller.signal });
+    for (const type of ["touchcancel", "resize", "pagehide"])
+      view.addEventListener(type, cancel, options);
+    doc.addEventListener("visibilitychange", cancel, options);
+  }
+  view.addEventListener("touchstart", start, {
+    capture: true,
+    passive: true,
+    signal,
+  });
+}

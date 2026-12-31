@@ -972,8 +972,8 @@ export function ChannelsFrame({
         {...workspaceLock}
         className="channels-panes"
         data-page={visiblePage}
-        data-android-route={
-          isAndroid
+        data-mobile-route={
+          isMobile
             ? JSON.stringify(
                 searchDrawer
                   ? ["search", searchDrawer.queryKey]
@@ -1082,6 +1082,7 @@ export function ChannelsFrame({
                 {!replaceList && (
                   <button
                     type="button"
+                    ref={pad && !listBack ? bearRef : undefined}
                     className="channels-mobile-back channels-icon-action"
                     aria-label={listBack?.label ?? labels.navigation}
                     onClick={(event) =>
