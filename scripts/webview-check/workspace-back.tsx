@@ -41,6 +41,7 @@ import {
 } from "./published-post-actions.ts";
 import { tapQuickSwitchField } from "./quick-switch-touch.ts";
 import {
+  checkSearchInsets,
   checkSearchTouchActions,
   checkShortChannelSearch,
 } from "./search-drawer-layout.ts";
@@ -637,8 +638,10 @@ export async function verifyWorkspaceBack(
       name: "Search found this fixture post",
     });
     const layer = resultsNode.closest<HTMLElement>(".search-drawer-layer");
-    if (layer?.dataset.layout === "screen")
+    if (layer?.dataset.layout === "screen") {
       await waitFor(() => checkSearchTouchActions(layer));
+      checkSearchInsets(layer);
+    }
     if (layer?.dataset.layout === "anchored") {
       const field = search.closest(".channels-search-field");
       const editor = reply.closest(".draft-box");
@@ -911,10 +914,14 @@ export async function verifyWorkspaceBack(
     await checkChannelNotificationsWindow(host, press);
     const infoButton = ui.getByRole("button", { name: "Channel info" });
     flushSync(() => fireEvent.click(infoButton));
-    const info = within(
-      await ui.findByRole("complementary", { name: "About this channel" }),
-    );
+    const panel = await ui.findByRole("complementary", {
+      name: "About this channel",
+    });
+    const info = within(panel);
     await info.findByText("30");
+    const header = panel.querySelector(".context-panel-header");
+    if (!header || Number.parseFloat(getComputedStyle(header).paddingTop) < 3)
+      throw Error("Channel info lost its header padding");
     const settings = await info.findByRole("button", {
       name: /Notifications.*Custom channel setting/,
     });

@@ -73,6 +73,7 @@ check_manifest() {
         .CFBundleExecutable == "Ummka" and .CFBundleShortVersionString == $version and
         .MinimumOSVersion == "18.0" and (.UIDeviceFamily | sort) == [1,2] and
         .CFBundleSupportedPlatforms == [$platform] and
+        .UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes == false and
         .CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName == "AppIcon" and
         ."CFBundleIcons~ipad".CFBundlePrimaryIcon.CFBundleIconName == "AppIcon" and
         .CFBundleURLTypes == null and .CFBundleDocumentTypes == null
@@ -111,6 +112,12 @@ cp "$app/Info.plist" "$tools/phone.plist"
 plutil -replace UIDeviceFamily -json '[1]' "$tools/phone.plist"
 if check_manifest "$tools/phone.plist" iPhoneSimulator; then
     echo "Accepted a phone-only package" >&2
+    exit 1
+fi
+cp "$app/Info.plist" "$tools/legacy.plist"
+plutil -remove UIApplicationSceneManifest "$tools/legacy.plist"
+if check_manifest "$tools/legacy.plist" iPhoneSimulator; then
+    echo "Accepted a package without the scene lifecycle" >&2
     exit 1
 fi
 xcrun vtool -set-build-version ios 18.0 "$sdk" -replace -output "$tools/device" "$app/Ummka"

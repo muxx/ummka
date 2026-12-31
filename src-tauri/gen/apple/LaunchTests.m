@@ -106,6 +106,22 @@
     [self expectationForPredicate:restored evaluatedWithObject:button handler:nil];
     [self waitForExpectationsWithTimeout:10 handler:nil];
     XCTAssertTrue(typed.exists);
+
+    // iPhone 17 has horizontal safe areas in landscape. The same workspace
+    // must return to the portrait edges without recreating the editor.
+    if (CGRectGetWidth(app.frame) < 520) {
+        for (NSString *pose in @[@"Landscape", @"Portrait"]) {
+            BOOL wide = [pose isEqualToString:@"Landscape"];
+            XCUIDevice.sharedDevice.orientation = wide ? UIDeviceOrientationLandscapeLeft : UIDeviceOrientationPortrait;
+            NSPredicate *aligned = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", [pose stringByAppendingString:@" aligned "]];
+            XCUIElement *control = [app.buttons matchingPredicate:aligned].firstMatch;
+            XCTAssertTrue([control waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
+            NSLog(@"Workspace edges %@", control.label);
+            XCTAssertEqual(CGRectGetWidth(app.frame) > CGRectGetHeight(app.frame), wide);
+            XCTAssertTrue(typed.hittable);
+            XCTAssertTrue(control.hittable);
+        }
+    }
 }
 
 - (void)testSystemBrowser {

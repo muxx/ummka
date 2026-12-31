@@ -81,7 +81,13 @@
 [data-width-class="compact"]
   .context-panel-header:not(.context-panel-header--dialog) {
   min-height: 52px;
-  padding: 3px 16px 4px env(safe-area-inset-left);
+}
+/* Without env(), an invalid var() shorthand would erase the base padding. */
+@supports (padding-left: env(safe-area-inset-left)) {
+  [data-width-class="compact"]
+    .context-panel-header:not(.context-panel-header--dialog) {
+    padding: 3px 16px 4px var(--pane-inset-left);
+  }
 }
 [data-width-class="compact"]
   .context-panel-header:not(.context-panel-header--dialog)

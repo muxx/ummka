@@ -1,3 +1,8 @@
+:root {
+  --pane-inset-left: env(safe-area-inset-left);
+  --pane-inset-right: env(safe-area-inset-right);
+}
+
 :root[data-channels-workspace] {
   overflow: hidden;
   overscroll-behavior-y: none;
@@ -28,14 +33,14 @@
   --sidebar-width: var(--navigation-choice, 244px);
 }
 .channels-bar {
-  --bar-inset: max(16px, env(safe-area-inset-left));
+  --bar-inset: max(16px, var(--pane-inset-left));
   position: relative;
   display: flex;
   align-items: center;
   box-sizing: border-box;
   flex: 0 0 calc(46px + var(--bar-safe-top));
   padding-block-start: var(--bar-safe-top);
-  padding-inline: var(--bar-inset) max(16px, env(safe-area-inset-right));
+  padding-inline: var(--bar-inset) max(16px, var(--pane-inset-right));
   background:
     radial-gradient(
       160px 46px at 31px 0,
@@ -197,7 +202,7 @@
 }
 .channels-sidebar {
   flex: 0 0 var(--sidebar-width);
-  padding-inline-start: env(safe-area-inset-left);
+  padding-inline-start: var(--pane-inset-left);
   color: var(--on-navigation);
   background: var(--navigation);
 }
@@ -292,7 +297,7 @@
 }
 .channels-conversation:last-child,
 .channels-thread {
-  padding-inline-end: env(safe-area-inset-right);
+  padding-inline-end: var(--pane-inset-right);
 }
 .channels-thread {
   flex: 0 0 var(--right-choice, 400px);
@@ -496,9 +501,9 @@
     visibility: hidden;
   }
   .channels-bar {
-    --bar-inset: max(11px, env(safe-area-inset-left));
+    --bar-inset: max(11px, var(--pane-inset-left));
     flex-basis: calc(44px + var(--bar-safe-top));
-    padding-inline-end: env(safe-area-inset-right);
+    padding-inline-end: var(--pane-inset-right);
     background:
       radial-gradient(
         118px calc(44px + var(--bar-safe-top)) at 23px 0,
@@ -559,7 +564,7 @@
     display: none;
     flex: 1;
     border: 0;
-    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    padding-inline: var(--pane-inset-left) var(--pane-inset-right);
   }
   .channels-panes[data-page="details"]
     > :is(.channels-sidebar, .channels-conversation, .channels-thread) {

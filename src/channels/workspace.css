@@ -2,6 +2,18 @@
   position: relative;
   min-width: 0;
 }
+/* Let both width observers and container queries measure the usable
+   window. A phone can have a system strip on either side or neither.
+   Fixed overlays outside the pane layout still need their own insets. */
+.workspace-window[data-ios-phone] {
+  margin-left: env(safe-area-inset-left);
+  margin-right: env(safe-area-inset-right);
+  --pane-inset-left: 0px;
+  --pane-inset-right: 0px;
+}
+:root[data-channels-workspace]:has(.workspace-window[data-ios-phone]) body {
+  background: var(--topbar);
+}
 .workspace-categories {
   padding: 0 6px 12px;
 }
