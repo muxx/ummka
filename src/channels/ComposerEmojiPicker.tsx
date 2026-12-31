@@ -811,7 +811,7 @@ export function ComposerEmojiPicker({
           held.current = undefined;
           if (event.pointerType === "mouse") event.preventDefault();
           else if (event.pointerType === "touch" && event.isPrimary) {
-            preventSelectionDuringTouch(event.nativeEvent);
+            preventSelectionDuringTouch(event.nativeEvent, endHold);
             const { clientX, clientY } = event;
             touch.current = {
               x: clientX,

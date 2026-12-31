@@ -62,10 +62,10 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
         return cancel();
       const dx = touch.clientX - first.clientX;
       const dy = Math.abs(touch.clientY - first.clientY);
-      if (dx < peak - 16) return cancel();
+      if (!mark && Math.max(Math.abs(dx), dy) < 6) return;
+      if (dx <= dy || dx < peak - 16) return cancel();
       if (!mark) {
-        if (Math.max(Math.abs(dx), dy) < 6) return;
-        if (dx <= dy || e.timeStamp - started > 300) return cancel();
+        if (e.timeStamp - started > 300) return cancel();
         // pointerup precedes touchend. Stop competing gestures at takeover.
         origin.dispatchEvent(new Event("ummka-edge-drag", { bubbles: true }));
         mark = doc.createElement("div");
@@ -80,7 +80,7 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       peak = Math.max(dx, peak);
       mark.style.top = `${Math.max(30, Math.min(view.innerHeight - 30, first.clientY))}px`;
       mark.style.left = `${8 + (Math.min(1, dx / 72) - 1) * 56}px`;
-      mark.toggleAttribute("data-armed", dx >= 72 && dx > dy);
+      mark.toggleAttribute("data-armed", dx >= 72);
     }
     function finish(e: TouchEvent) {
       const last = e.changedTouches[0];

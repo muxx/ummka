@@ -64,6 +64,16 @@ test("ordinary scrolling, controls, a short pull and a reversed drag stay put", 
   finish(85);
   expect(back).not.toHaveBeenCalled();
 });
+test("turning vertical gives up the drag until the next touch", () => {
+  start();
+  expect(move(18, 201)).toBe(false);
+  expect(move(18, 260)).toBe(true);
+  expect(document.querySelector(".ios-edge-back")).toBeNull();
+  expect(move(115, 264)).toBe(true);
+  finish(115);
+  expect(back).not.toHaveBeenCalled();
+});
+
 test("another finger, a modal, rotation or teardown cancels the gesture", () => {
   start();
   move(165);

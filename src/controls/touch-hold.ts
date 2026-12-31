@@ -2,7 +2,10 @@ import { firesTouchEvents } from "./button-activation.ts";
 
 // Android can select text in whatever replaces the held control, including
 // a dialog in a portal. Block selection for the originating touch only.
-export function preventSelectionDuringTouch(start: PointerEvent | TouchEvent) {
+export function preventSelectionDuringTouch(
+  start: PointerEvent | TouchEvent,
+  cancelHold: () => void,
+) {
   const pointer = "pointerId" in start ? start.pointerId : undefined;
   const touch = "touches" in start ? start.touches[0].identifier : undefined;
   const target = start.target;
@@ -52,6 +55,7 @@ export function preventSelectionDuringTouch(start: PointerEvent | TouchEvent) {
   }
   function release() {
     // Older Android WebViews ignore the signal option on event listeners.
+    target?.removeEventListener("ummka-edge-drag", cancelHold);
     document.removeEventListener("selectstart", prevent, true);
     window.removeEventListener("mousedown", mouseDown, true);
     window.removeEventListener("mouseup", mouseUp, true);
@@ -64,6 +68,8 @@ export function preventSelectionDuringTouch(start: PointerEvent | TouchEvent) {
     target?.removeEventListener("touchcancel", touchEnded, true);
   }
 
+  // Back owns this drag, but keep the selection guard until release.
+  target?.addEventListener("ummka-edge-drag", cancelHold);
   document.addEventListener("selectstart", prevent, true);
   window.addEventListener("mousedown", mouseDown, true);
   window.addEventListener("mouseup", mouseUp, true);

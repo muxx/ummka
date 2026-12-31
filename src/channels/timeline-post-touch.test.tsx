@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { observeIosEdgeBack } from "../controls/ios-edge-back.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 
 const previousHitTest = Object.getOwnPropertyDescriptor(
@@ -149,6 +150,32 @@ test("channel body opens its thread, while a touch hold opens actions exactly on
       body.dispatchEvent(
         new Event("selectstart", { bubbles: true, cancelable: true }),
       );
+    const life = new AbortController();
+    const back = vi.fn();
+    document.documentElement.dataset.iosBack = "";
+    try {
+      observeIosEdgeBack(window, life.signal);
+      window.addEventListener("ummka-edge-back", back, { signal: life.signal });
+      const touch = (clientX: number) => ({
+        clientX,
+        clientY: 10,
+        identifier: 4,
+      });
+      pointer("pointerdown", 8);
+      fireEvent.touchStart(body, { touches: [touch(8)] });
+      pointer("pointermove", 15);
+      fireEvent.touchMove(body, { touches: [touch(15)] });
+      vi.advanceTimersByTime(250);
+      expect(menu).not.toHaveBeenCalled();
+      fireEvent.touchMove(body, { touches: [touch(130)] });
+      pointer("pointerup", 130);
+      fireEvent.touchEnd(body, { touches: [], changedTouches: [touch(130)] });
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(canSelect()).toBe(true);
+    } finally {
+      life.abort();
+      delete document.documentElement.dataset.iosBack;
+    }
     pointer("pointerdown", 10);
     expect(canSelect()).toBe(false);
     vi.advanceTimersByTime(200);
