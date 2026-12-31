@@ -112,6 +112,7 @@ import {
   threadUnreadInset,
   visibleThreadReplyOffset,
 } from "./thread-reading-place.ts";
+import { threadReceiptTarget } from "./thread-receipt-target.ts";
 import {
   isLatestThreadWindow,
   knownThreadEnd,
@@ -1114,15 +1115,6 @@ export function ThreadContent({
   const boundedLink =
     linkedReader === reader || Boolean(linkedEnd && reachedEnd);
   if (boundedLink && linkedReader !== reader) setLinkedReader(reader);
-  const limit = boundedLink
-    ? verifiedEnd
-      ? reachedEnd.id
-      : post.id
-    : undefined;
-  const liveReply =
-    arrival && readThrough !== undefined && arrival.createAt > readThrough
-      ? arrival
-      : undefined;
   const pendingEnd =
     endReceipt !== undefined && last?.createAt === endReceipt.at;
   // A second reply can share the last timestamp. A receipt for either
@@ -1131,16 +1123,14 @@ export function ThreadContent({
     pendingEnd &&
     endReceipt.kind === "reply" &&
     !coversUnread(endReceipt.membership, reader.readReceiptWindow());
-  const replyToRead =
-    !boundedLink && liveReply
-      ? liveReply
-      : verifiedEnd &&
-          (pendingEnd ||
-            (lastViewedAt !== undefined &&
-              reachedEnd.createAt > lastViewedAt) ||
-            liveReply)
-        ? reachedEnd
-        : undefined;
+  const { limit, liveReply, replyToRead, readTarget } = threadReceiptTarget({
+    linkedId: boundedLink ? post.id : undefined,
+    verifiedEnd: verifiedEnd ? reachedEnd : undefined,
+    arrival,
+    readThrough,
+    lastViewedAt,
+    pendingEnd: pendingEnd ? endReceipt : undefined,
+  });
   // A tied reply may sort before the last ID even after verification.
   const endCheck =
     reachedEnd &&
@@ -1358,15 +1348,6 @@ export function ThreadContent({
   }, [online, visible, uncertainty, readVisit, endId]);
   const retryRead = useRef<(() => void) | null>(null);
   const marked = useRef<string>(undefined);
-  // A second device can read the reply while leaving its mention.
-  // Restart the pending check even though the last reply ID stayed the same.
-  const readTarget = replyToRead
-    ? pendingEnd &&
-      replyToRead.createAt === endReceipt.at &&
-      endReceipt.kind === "mention"
-      ? `mention:${replyToRead.id}`
-      : replyToRead.id
-    : "entry";
   const readFailed = canMark && failedTarget === readTarget;
   const retryOnly = pendingEnd && readFailed;
   const finishMark = useEffectEvent(() => {
