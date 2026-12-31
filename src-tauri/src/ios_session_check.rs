@@ -147,9 +147,10 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 const aligned = () => {
                     const visible = window.visualViewport;
                     const rect = frame.getBoundingClientRect();
+                    // WKWebView reports client rects relative to the visible area
+                    // even when offsetTop still includes keyboard panning.
                     return end(pane) === 0 && visible.height < fullHeight &&
-                        Math.abs(rect.top - visible.offsetTop) <= 1 &&
-                        Math.abs(rect.bottom - visible.offsetTop - visible.height) <= 1 &&
+                        Math.abs(rect.top) <= 1 && Math.abs(rect.bottom - visible.height) <= 1 &&
                         Math.abs(rect.bottom - box.getBoundingClientRect().bottom - end(wrap)) <= 1;
                 };
                 for (const event of ['scroll', 'resize']) {
