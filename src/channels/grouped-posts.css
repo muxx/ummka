@@ -262,11 +262,12 @@
   border-color: var(--divider);
   background: var(--row-hover);
 }
+/* A mouse can be the primary pointer on a tablet. Keep touch actions inline. */
 @media (hover: hover) and (pointer: fine) {
-  .timeline-post {
+  :where(:root:not([data-mobile-ui])) .timeline-post {
     --timeline-group-start: 5px;
   }
-  .timeline-post-tools:not(:empty) {
+  :where(:root:not([data-mobile-ui])) .timeline-post-tools:not(:empty) {
     position: absolute;
     inset-inline-end: 13px;
     inset-block-start: -7px;
@@ -283,7 +284,7 @@
   }
   /* An open message menu or palette owns its source. Keyboard focus and the
      pointer regain ownership as soon as the dialog closes. */
-  :root:not(:has([data-post-tools-open])):not(
+  :root:not([data-mobile-ui]):not(:has([data-post-tools-open])):not(
       [data-keyboard-navigation]:has(
         .timeline-post:focus-visible,
         .timeline-post :focus-visible
@@ -293,13 +294,16 @@
       :hover:where(:not([data-mobile-ui] *)),
       [data-post-pointer-return]
     ),
-  .timeline-post:has([data-post-tools-open]),
-  :root[data-keyboard-navigation]:not(:has([data-post-tools-open]))
+  :where(:root:not([data-mobile-ui]))
+    .timeline-post:has([data-post-tools-open]),
+  :root:not([data-mobile-ui])[data-keyboard-navigation]:not(
+      :has([data-post-tools-open])
+    )
     .timeline-post:is(:focus-visible, :has(:focus-visible)) {
     --timeline-tools-opacity: 1;
     --timeline-tools-pointer: auto;
   }
-  .timeline-post-tools button {
+  :where(:root:not([data-mobile-ui])) .timeline-post-tools button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -313,26 +317,35 @@
     color: var(--muted);
     background: transparent;
   }
-  .timeline-post-tools button > svg {
+  :where(:root:not([data-mobile-ui])) .timeline-post-tools button > svg {
     width: 15px;
     height: 15px;
   }
-  .timeline-post[data-toolbar-buttons="1"] {
+  :where(:root:not([data-mobile-ui])) .timeline-post[data-toolbar-buttons="1"] {
     --timeline-tools-space: 48px;
   }
-  .timeline-post[data-toolbar-buttons="2"] {
+  :where(:root:not([data-mobile-ui])) .timeline-post[data-toolbar-buttons="2"] {
     --timeline-tools-space: 76px;
   }
-  .timeline-post[data-toolbar-buttons="3"] {
+  :where(:root:not([data-mobile-ui])) .timeline-post[data-toolbar-buttons="3"] {
     --timeline-tools-space: 104px;
   }
-  .timeline-post > .timeline-post-body > header {
+  :where(:root:not([data-mobile-ui]))
+    .timeline-post
+    > .timeline-post-body
+    > header {
     padding-inline-end: var(--timeline-tools-space, 0);
   }
-  .timeline-post > .timeline-post-body > header {
+  :where(:root:not([data-mobile-ui]))
+    .timeline-post
+    > .timeline-post-body
+    > header {
     min-block-size: 21px;
   }
-  .timeline-post[data-continuation] > .timeline-post-body > header {
+  :where(:root:not([data-mobile-ui]))
+    .timeline-post[data-continuation]
+    > .timeline-post-body
+    > header {
     min-block-size: 0;
     padding-inline-end: 0;
   }

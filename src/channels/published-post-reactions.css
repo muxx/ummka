@@ -214,17 +214,19 @@ button.post-reaction:focus-visible {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .timeline-post .post-reaction-add {
+  :where(:root:not([data-mobile-ui])) .timeline-post .post-reaction-add {
     opacity: var(--timeline-tools-opacity, 0);
     pointer-events: var(--timeline-tools-pointer, none);
   }
 }
 
 @media (min-width: 741px) and (hover: hover) and (pointer: fine) {
-  .post-reaction-toolbar {
+  :where(:root:not([data-mobile-ui])) .post-reaction-toolbar {
     display: flex;
   }
-  .post-actions-dialog .post-reaction-menu-tools {
+  :where(:root:not([data-mobile-ui]))
+    .post-actions-dialog
+    .post-reaction-menu-tools {
     display: none;
   }
 }
