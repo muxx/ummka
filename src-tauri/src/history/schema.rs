@@ -20,11 +20,12 @@ fn enable_wal(connection: &Connection, wait: Duration) -> Result<(), HistoryErro
             Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
-                    break Err(HistoryError::Storage);
+                    break Err(error.into());
                 }
                 std::thread::sleep(remaining.min(Duration::from_millis(5)));
             }
-            _ => break Err(HistoryError::Storage),
+            Err(error) => break Err(error.into()),
+            Ok(_) => break Err(HistoryError::Storage),
         }
     };
     connection.busy_timeout(LOCK_WAIT)?;
