@@ -306,7 +306,17 @@ export function useWorkspaceSearch(
     const target = [restore.opener, drawerEdit.current, trigger.current].find(
       (button) => button?.isConnected && !button.closest("[inert], [hidden]"),
     );
-    target?.focus({ preventScroll: true });
+    if (target) return target.focus({ preventScroll: true });
+    // Rotating while Search is open can hide the original toolbar.
+    const header = trigger.current
+      ?.closest(".channels-frame[data-short-reading]")
+      ?.querySelector(
+        '[data-page="conversation"] > .channels-conversation > .channels-pane-head, [data-page="thread"] > .channels-thread > .channels-pane-head',
+      );
+    const fallback =
+      header?.querySelector<HTMLElement>(".conversation-search-action") ??
+      header?.querySelector<HTMLElement>("h1,h2");
+    fallback?.focus({ preventScroll: true });
   }, [open, entry]);
   useLayoutEffect(() => {
     if (previousPolicy.current === policyKey) return;

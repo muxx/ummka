@@ -1539,30 +1539,36 @@ test("announce a covered retry only on return to the same visit", () => {
   expect(screen.queryByText("Messages updated")).toBeNull();
 });
 
-test("a short iPhone keeps the list opener mounted with workspace Back", () => {
-  const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
-  const target = vi
-    .spyOn(platform, "targetPlatform", "get")
-    .mockReturnValue("ios");
-  document.documentElement.setAttribute("data-ios-low", "");
-  onTestFinished(() => {
-    mobile.mockRestore();
-    target.mockRestore();
-    document.documentElement.removeAttribute("data-ios-low");
-  });
-  render(<ShortPhoneDrawer />);
-  const opener = within(screen.getByRole("main")).getByRole("button", {
-    name: "Channels",
-  });
-  opener.focus();
-  fireEvent.click(opener);
-  const dismiss = screen.getByRole("button", { name: "Close list" });
-  dismiss.focus();
-  fireEvent.click(dismiss);
-  expect(document.activeElement).toBe(opener);
-});
+test.each(["channel", "thread"])(
+  "a short iPhone keeps the %s list opener mounted with workspace Back",
+  (source) => {
+    const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
+    const target = vi
+      .spyOn(platform, "targetPlatform", "get")
+      .mockReturnValue("ios");
+    document.documentElement.setAttribute("data-ios-low", "");
+    onTestFinished(() => {
+      mobile.mockRestore();
+      target.mockRestore();
+      document.documentElement.removeAttribute("data-ios-low");
+    });
+    const thread = source === "thread";
+    render(<ShortPhoneDrawer thread={thread} />);
+    const opener = within(
+      screen.getByRole(thread ? "complementary" : "main"),
+    ).getByRole("button", {
+      name: "Channels",
+    });
+    opener.focus();
+    fireEvent.click(opener);
+    const dismiss = screen.getByRole("button", { name: "Close list" });
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    expect(document.activeElement).toBe(opener);
+  },
+);
 
-function ShortPhoneDrawer() {
+function ShortPhoneDrawer({ thread }: { thread: boolean }) {
   const workspace = { team: { id: "team" } } as TeamWorkspace;
   const list = useChannelSelection(workspace, true, () => ({
     channelId: "general",
@@ -1572,6 +1578,11 @@ function ShortPhoneDrawer() {
     <ChannelsFrame
       {...frame()}
       compact
+      thread={
+        thread
+          ? { id: "thread", title: "Thread", content: <div />, close: vi.fn() }
+          : undefined
+      }
       page={list.page}
       globalBack={
         <button type="button" className="global-back">

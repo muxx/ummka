@@ -474,10 +474,9 @@ export function ChannelsFrame({
   const geometry = panes.geometry;
   // Match the short-window container query in this render. Waiting for the
   // bar to resize would unmount the list opener during drawer dismissal.
+  const shortColumn = panes.shortWindow && !geometry;
   const collapsedBar =
-    panes.shortWindow &&
-    !geometry &&
-    (visiblePage === "conversation" || visiblePage === "thread");
+    shortColumn && (visiblePage === "conversation" || visiblePage === "thread");
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
   // Keep the hidden editor mounted while details occupy its column.
@@ -819,10 +818,25 @@ export function ChannelsFrame({
   const pad = isIPad();
   const phone = isMobile && !pad;
   // The iPad header has a dedicated list button even in a draft.
-  const listBack = pad ? undefined : conversationBack;
+  const listBack = pad || shortColumn ? undefined : conversationBack;
   // Keep the opener mounted under the drawer so dismissal restores focus.
   const replaceList =
     globalBack && ((phone && !drawerOpen && !collapsedBar) || listBack);
+  function listButton(primary: boolean) {
+    return (
+      <button
+        type="button"
+        ref={primary && !listBack ? bearRef : undefined}
+        className="channels-mobile-back channels-icon-action"
+        aria-label={listBack?.label ?? labels.navigation}
+        onClick={(event) =>
+          listBack ? listBack.run() : onNavigation(event.currentTarget)
+        }
+      >
+        {listBack ? <Chevron direction="back" /> : <ChannelListIcon />}
+      </button>
+    );
+  }
   return (
     <div
       ref={root}
@@ -830,7 +844,7 @@ export function ChannelsFrame({
       spellCheck={isMobile ? undefined : (spelling ?? undefined)}
       data-android={isAndroid || undefined}
       data-ipad={pad || undefined}
-      data-short-reading={collapsedBar || undefined}
+      data-short-reading={collapsedBar ? visiblePage : undefined}
       data-mobile={isMobile || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
@@ -844,6 +858,7 @@ export function ChannelsFrame({
       )}
       <header
         {...workspaceLock}
+        hidden={collapsedBar}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
@@ -873,7 +888,7 @@ export function ChannelsFrame({
           )}
           {phone && (
             <button
-              ref={bearRef}
+              ref={collapsedBar ? undefined : bearRef}
               type="button"
               className="channels-bear-menu"
               aria-label={
@@ -1080,25 +1095,10 @@ export function ChannelsFrame({
                 {(compact
                   ? visiblePage === "conversation"
                   : collapsedBar && conversationVisible) && globalBack}
-                {!replaceList && (
-                  <button
-                    type="button"
-                    ref={pad && !listBack ? bearRef : undefined}
-                    className="channels-mobile-back channels-icon-action"
-                    aria-label={listBack?.label ?? labels.navigation}
-                    onClick={(event) =>
-                      listBack
-                        ? listBack.run()
-                        : onNavigation(event.currentTarget)
-                    }
-                  >
-                    {listBack ? (
-                      <Chevron direction="back" />
-                    ) : (
-                      <ChannelListIcon />
-                    )}
-                  </button>
-                )}
+                {!replaceList &&
+                  listButton(
+                    shortColumn ? visiblePage === "conversation" : pad,
+                  )}
                 {channelHeading ? (
                   channelHeading(headingId, heading)
                 ) : (
@@ -1185,6 +1185,7 @@ export function ChannelsFrame({
             >
               <header className="channels-pane-head channels-thread-head">
                 {(singleThread || leadingThreadBack) && threadClose}
+                {shortColumn && listButton(visiblePage === "thread")}
                 <div className="thread-heading">
                   <div className="thread-heading-title">
                     {!singleThread && <ThreadMark />}

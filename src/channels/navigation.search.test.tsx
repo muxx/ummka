@@ -2778,3 +2778,26 @@ test.skipIf(targetPlatform !== "ios")(
     await screen.findByRole("button", { name: "Search root snippet" });
   },
 );
+
+test.skipIf(targetPlatform !== "ios")(
+  "closing Search after switching to a short window keeps focus in the reading header",
+  async () => {
+    const short = shortIosWindow();
+    resizeWorkspace(734, ".workspace-window, .channels-frame");
+    fixture();
+    const trigger = await screen.findByRole("button", { name: "Search" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    await short(true);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Close search" }),
+    );
+    const header = screen
+      .getByRole("main")
+      .querySelector(".channels-pane-head");
+    const action = header?.querySelector(".conversation-search-action");
+    expect(header).toBeTruthy();
+    expect(document.activeElement).toBe(action ?? header?.querySelector("h1"));
+  },
+);
