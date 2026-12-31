@@ -5761,7 +5761,7 @@ test.each(["consecutive", "interrupted"] as const)(
   },
 );
 
-test.each(["timeline", "message menu"] as const)(
+test.each(isMobile ? ["timeline"] : ["timeline", "message menu"])(
   "channel and thread timestamps navigate from the %s to the exact published message",
   async (source) => {
     if (source === "message menu")

@@ -130,7 +130,7 @@
   --focus-offset: -2px;
 }
 .timeline-post[data-parked-thread],
-.timeline-post:hover {
+:where(:root:not([data-mobile-ui])) .timeline-post:hover {
   background: var(--message-hover);
 }
 .timeline-post[data-post-arrival]::after {
@@ -402,9 +402,10 @@
   }
 }
 
-.timeline-post:where(:has(.timeline-post-actions[aria-expanded="true"])):not(
-  [data-post-arrival]
-) {
+:where(:root:not([data-mobile-ui]))
+  .timeline-post:where(:has(.timeline-post-actions[aria-expanded="true"])):not(
+    [data-post-arrival]
+  ) {
   background: var(--message-hover);
 }
 :is(.timeline-post-actions, .timeline-post-save) {
@@ -596,7 +597,7 @@
 }
 .post-actions-dialog
   button:where(
-    :hover:not([aria-disabled="true"]),
+    :root:not([data-mobile-ui]) :hover:not([aria-disabled="true"]),
     [data-keyboard-navigation] :focus-visible
   ) {
   background: var(--row-hover);
@@ -817,4 +818,15 @@
     width: 100%;
     min-height: 44px;
   }
+}
+
+:where(:root[data-mobile-ui])
+  :is(
+    .timeline-post,
+    .post-excerpt-action,
+    .inbox-entry,
+    .received-row,
+    .working-draft-row-button
+  ) {
+  -webkit-tap-highlight-color: transparent;
 }

@@ -12,7 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { motionPreference } from "../appearance/motion.ts";
-import { isAndroid, isMobile } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
@@ -673,7 +673,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
   const postElement = useRef<HTMLElement>(null);
   // A late divider can restore the author above a continuation. Keep the
   // existing text wraps until the row leaves the timeline.
-  const usesMenuColumn = isAndroid && hasMenu && continuation;
+  const usesMenuColumn = isMobile && hasMenu && continuation;
   const [reservedFor, setReservedFor] = useState(
     usesMenuColumn ? post.id : null,
   );

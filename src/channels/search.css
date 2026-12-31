@@ -559,12 +559,14 @@
 .search-file-jump[aria-disabled="true"] {
   cursor: default;
 }
-.search-open-result:not([data-disabled]):active,
+:where(:root:not([data-mobile-ui]))
+  .search-open-result:not([data-disabled]):active,
 .search-file-jump:not([aria-disabled="true"]):active {
   background: var(--row-hover);
 }
 @media (hover: hover) {
-  .search-open-result:not([data-disabled]):hover,
+  :where(:root:not([data-mobile-ui]))
+    .search-open-result:not([data-disabled]):hover,
   .search-file-jump:not([aria-disabled="true"]):hover {
     background: var(--row-hover);
   }
@@ -1097,7 +1099,7 @@ dialog.search-query-editor[data-layout="screen"] {
 .search-file-open {
   cursor: pointer;
 }
-.search-file-open:hover {
+:where(:root:not([data-mobile-ui])) .search-file-open:hover {
   background: var(--row-hover);
 }
 

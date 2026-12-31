@@ -40,7 +40,8 @@
   overflow-wrap: break-word;
 }
 @media (hover: hover) {
-  .collection-result:not([data-current]):not([data-disabled]):hover {
+  :where(:root:not([data-mobile-ui]))
+    .collection-result:not([data-current]):not([data-disabled]):hover {
     background-color: var(--row-hover);
   }
 }

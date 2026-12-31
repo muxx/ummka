@@ -63,6 +63,13 @@ test("an open touch menu replaces today with the post date after midnight", asyn
     within(row).getByRole("button", { name: /^Message actions/ }),
   );
   const menu = await screen.findByRole("dialog", { name: "Message actions" });
+  if (isMobile) {
+    expect(menu.querySelector("time")).toBeNull();
+    expect(within(menu).getByRole("heading").textContent).toBe(
+      "Message actions",
+    );
+    return;
+  }
   const stamp = menu.querySelector(".post-actions-byline time");
   expect(stamp?.textContent).toMatch(/^today, /);
   now.mockReturnValue(new Date(2026, 10, 20).getTime());

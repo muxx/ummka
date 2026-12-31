@@ -376,7 +376,7 @@ function ActionDialog({
   const copying = useRef(false);
   const title = useId();
   const { message, cards, attachments } = post;
-  const showExcerpt = Boolean(postTime);
+  const showExcerpt = !isMobile && Boolean(postTime);
   const preview = useMemo(
     () => (showExcerpt ? publishedPostPreview({ message, cards }) : undefined),
     [cards, message, showExcerpt],
@@ -525,7 +525,7 @@ function ActionDialog({
       message === text.copied ? "success" : "error",
     );
   }
-  const timestamp = postTime && (
+  const timestamp = !isMobile && postTime && (
     <PostTimestamp
       dateTime={postTime.dateTime}
       label={stamp}
@@ -556,24 +556,28 @@ function ActionDialog({
       onPointerDown={rememberPointer}
     >
       <header className="post-actions-heading anchored-menu__heading">
-        <span
-          aria-hidden="true"
-          className="timeline-avatar post-actions-avatar anchored-menu__mark"
-        >
-          {avatar}
-        </span>
+        {!isMobile && (
+          <span
+            aria-hidden="true"
+            className="timeline-avatar post-actions-avatar anchored-menu__mark"
+          >
+            {avatar}
+          </span>
+        )}
         <div className="anchored-menu__title">
           <AnchoredMenuLabel id={title} text={text.actions} />
-          <div className="post-actions-byline">
-            <AnchoredMenuLabel as="small" text={author} />
-            {timestamp && (
-              <span className="post-actions-byline__timestamp">
-                {" · "}
-                {timestamp}
-                {editedLabel && ` · ${editedLabel}`}
-              </span>
-            )}
-          </div>
+          {!isMobile && (
+            <div className="post-actions-byline">
+              <AnchoredMenuLabel as="small" text={author} />
+              {timestamp && (
+                <span className="post-actions-byline__timestamp">
+                  {" · "}
+                  {timestamp}
+                  {editedLabel && ` · ${editedLabel}`}
+                </span>
+              )}
+            </div>
+          )}
           {excerpt && (
             <p
               className="post-actions-excerpt anchored-menu__preview"

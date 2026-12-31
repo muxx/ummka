@@ -85,6 +85,7 @@ function checkAuthorHeight(pane: HTMLElement, wrapped = false) {
 export async function checkChannelTimeline() {
   const fixture = document.createElement("div");
   if (isAndroid) fixture.dataset.android = "";
+  if (isMobile) fixture.dataset.mobile = "";
   // A simulated wide channel must not widen the mobile WebView's viewport.
   fixture.style.overflow = "clip";
   const host = document.createElement("div");
@@ -702,7 +703,7 @@ export async function checkChannelTimeline() {
             Math.abs(gap - parseFloat(getComputedStyle(rows[1]).columnGap)) > 1)
         )
           throw Error("The grouped channel clock must clear the message body");
-        if (isAndroid && compactTouch) {
+        if (isMobile && compactTouch) {
           drawGroup(grouped[1].id);
           const promoted =
             host.querySelector("[data-live-unread]")?.nextElementSibling;
@@ -716,7 +717,7 @@ export async function checkChannelTimeline() {
             body(promoted)?.width !== second.width ||
             !menu ||
             menu.width !== 44 ||
-            menu.height < 32
+            menu.height !== 32
           )
             throw Error(
               "Showing an author must preserve the text width and menu target",

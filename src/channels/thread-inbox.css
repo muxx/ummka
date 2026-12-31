@@ -105,7 +105,8 @@
   padding: 12px 20px 12px 15px;
   text-align: start;
 }
-.inbox-entry:not([aria-current="true"]):hover {
+:where(:root:not([data-mobile-ui]))
+  .inbox-entry:not([aria-current="true"]):hover {
   background: var(--row-hover);
 }
 .inbox-row-heading,

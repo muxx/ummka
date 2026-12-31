@@ -2,6 +2,7 @@ import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { observeKeyboardNavigation } from "../../src/appearance/keyboard-navigation.ts";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
+import { isMobile } from "../../src/build-platform.ts";
 import { ChannelBookmarksPanel } from "../../src/channels/ChannelBookmarksPanel.tsx";
 import { useCompactChannelField } from "../../src/channels/ChannelFieldText.tsx";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
@@ -579,6 +580,8 @@ function Menus({ menu }: { menu: string }) {
 
 const mode = params.get("theme") === "dark" ? "dark" : "light";
 applyPalette(document.documentElement, mode, resolvePalette(mode));
+document.documentElement.toggleAttribute("data-mobile-ui", isMobile);
+document.getElementById("root")?.toggleAttribute("data-mobile", isMobile);
 observeKeyboardNavigation(window);
 const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");

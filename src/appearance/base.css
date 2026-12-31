@@ -124,3 +124,32 @@ a:any-link {
 button.appearance-reset:not([aria-disabled="true"]):hover {
   text-decoration: underline;
 }
+
+/* A long press can open a sheet under the same finger. WebKit can select
+   the new label without dispatching selectstart to the held element. */
+:where(:root[data-mobile-ui])
+  :where(
+    button,
+    summary,
+    label,
+    [role="button"],
+    [role="menuitem"],
+    [role="tab"],
+    [role="option"],
+    [role="switch"],
+    [role="radio"],
+    [role="checkbox"],
+    .anchored-menu__heading,
+    .channels-pane-head,
+    .timeline-day
+  ) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where(:root[data-mobile-ui])
+  :where(input, textarea, [contenteditable="true"]) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}

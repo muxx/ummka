@@ -8,7 +8,12 @@ import {
 import { observeIosViewport } from "./appearance/ios-viewport";
 import { observeKeyboardNavigation } from "./appearance/keyboard-navigation";
 import { windowAppearance } from "./appearance/window";
-import { isAndroid, isDesktop, targetPlatform } from "./build-platform";
+import {
+  isAndroid,
+  isDesktop,
+  isMobile,
+  targetPlatform,
+} from "./build-platform";
 import { copyPublishedSelection } from "./channels/published-selection-copy";
 import { observeOverlayScrollbars } from "./controls/overlay-scrollbars";
 import { observeTextTooltips } from "./controls/text-tooltip";
@@ -24,6 +29,7 @@ if (!container) throw new Error("React mount element is missing");
 
 const language = entryLanguage(window.navigator.languages);
 document.documentElement.lang = language;
+document.documentElement.toggleAttribute("data-mobile-ui", isMobile);
 const stopKeyboardNavigation = observeKeyboardNavigation(window);
 const stopScrollbars =
   targetPlatform === "linux" ? observeOverlayScrollbars() : undefined;
