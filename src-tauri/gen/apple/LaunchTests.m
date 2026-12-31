@@ -128,6 +128,9 @@
         }
     }
 
+    // Switch apps with the editor active. UIKit may restore or dismiss the keyboard.
+    [typed tap];
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:15]);
     [XCUIDevice.sharedDevice pressButton:XCUIDeviceButtonHome];
     NSPredicate *background = [NSPredicate predicateWithBlock:^BOOL(XCUIApplication *target, NSDictionary *bindings) {
         XCUIApplicationState state = target.state;
@@ -145,6 +148,16 @@
     XCUIElement *resumed = app.textViews[@"Resumed two lines"];
     XCTAssertTrue([resumed waitForExistenceWithTimeout:15], @"%@", app.debugDescription);
     XCTAssertTrue(resumed.hittable);
+    NSPredicate *fits = [NSPredicate predicateWithBlock:^BOOL(XCUIElement *item, NSDictionary *bindings) {
+        CGFloat bottom = CGRectGetMaxY(item.frame);
+        return item.hittable && (keyboard.exists
+            ? bottom <= CGRectGetMinY(keyboard.frame) && bottom < restingBottom
+            : fabs(bottom - restingBottom) <= 2);
+    }];
+    NSPredicate *probe = [NSPredicate predicateWithFormat:@"label == %@ OR label BEGINSWITH %@", @"Edge returned", @"Portrait aligned "];
+    XCUIElement *action = [app.buttons matchingPredicate:probe].firstMatch;
+    [self expectationForPredicate:fits evaluatedWithObject:action handler:nil];
+    [self waitForExpectationsWithTimeout:15 handler:nil];
 }
 
 - (void)testSystemBrowser {

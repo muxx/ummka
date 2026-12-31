@@ -163,7 +163,7 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                     const rect = frame.getBoundingClientRect();
                     // WKWebView reports client rects relative to the visible area
                     // even when offsetTop still includes keyboard panning.
-                    return end(pane) === 0 && visible.height < fullHeight &&
+                    return end(pane) === 0 && bar.offsetHeight > 0 && visible.height < fullHeight &&
                         Math.abs(rect.top) <= 1 && Math.abs(rect.bottom - visible.height) <= 1 &&
                         Math.abs(rect.bottom - box.getBoundingClientRect().bottom - end(wrap)) <= 1;
                 };

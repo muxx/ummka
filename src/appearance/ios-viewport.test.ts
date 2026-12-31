@@ -85,34 +85,60 @@ test("rotation, zoom and teardown leave no stale keyboard offset", () => {
   expect(geometry()).toEqual([false, "", ""]);
 });
 
-test("Send can take focus without moving the editor before click", () => {
+test("the keyboard never switches the header of a full-height window", () => {
   const { viewport, controller } = scope();
-  const box = document.createElement("div");
-  box.className = "draft-box";
-  const editor = document.createElement("textarea");
-  const send = document.createElement("button");
-  const search = document.createElement("input");
-  box.append(editor, send, search);
-  document.body.append(box);
   try {
-    editor.focus();
-    expect(root.dataset.iosKeyboard).toBeUndefined();
     viewport.height = 188;
     viewport.dispatchEvent(new Event("resize"));
-    expect(root.dataset.iosKeyboard).toBe("composer");
-    editor.blur();
-    send.focus();
-    viewport.dispatchEvent(new Event("scroll"));
-    expect(root.dataset.iosKeyboard).toBe("composer");
-    search.focus();
-    expect(root.dataset.iosKeyboard).toBe("");
-    editor.focus();
-    expect(root.dataset.iosKeyboard).toBe("composer");
-    viewport.height = 844;
+    expect(root.hasAttribute("data-ios-low")).toBe(false);
+    expect(geometry()).toEqual([true, "0px", "188px"]);
+    vi.stubGlobal("innerHeight", 390);
+    window.dispatchEvent(new Event("resize"));
+    expect(root.hasAttribute("data-ios-low")).toBe(true);
+    viewport.height = 390;
     viewport.dispatchEvent(new Event("resize"));
-    expect(root.dataset.iosKeyboard).toBeUndefined();
+    expect(root.hasAttribute("data-ios-low")).toBe(true);
+    expect(geometry()).toEqual([false, "", ""]);
   } finally {
     controller.abort();
-    box.remove();
   }
+  expect(root.hasAttribute("data-ios-low")).toBe(false);
+});
+
+test("resume remeasures the keyboard after WebKit restores the viewport silently", () => {
+  const { viewport, controller } = scope();
+  const hidden = vi.spyOn(document, "hidden", "get");
+  let next: FrameRequestCallback | undefined;
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
+    next = fn;
+    return 5;
+  });
+  const cancel = vi.fn();
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  try {
+    viewport.height = 448;
+    viewport.dispatchEvent(new Event("resize"));
+    hidden.mockReturnValue(true);
+    viewport.height = 844;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(geometry()).toEqual([true, "0px", "448px"]);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(geometry()).toEqual([false, "", ""]);
+    viewport.height = 430;
+    viewport.offsetTop = 20;
+    next?.(0);
+    expect(geometry()).toEqual([true, "20px", "430px"]);
+    viewport.height = 844;
+    window.dispatchEvent(new Event("pageshow"));
+    expect(geometry()).toEqual([false, "", ""]);
+    viewport.height = 460;
+    window.dispatchEvent(new Event("focus"));
+    expect(geometry()).toEqual([true, "20px", "460px"]);
+  } finally {
+    hidden.mockRestore();
+    controller.abort();
+  }
+  expect(cancel).toHaveBeenCalledWith(5);
+  expect(geometry()).toEqual([false, "", ""]);
 });

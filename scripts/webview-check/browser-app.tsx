@@ -2,7 +2,11 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
-import { isAndroid, usesMacOSOverlay } from "../../src/build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  usesMacOSOverlay,
+} from "../../src/build-platform.ts";
 import { tooltipText } from "../../src/controls/tooltip-text.test-utils.ts";
 import {
   forgetInstallation,
@@ -28,8 +32,8 @@ import {
   checkThreadFilePicker,
 } from "./composer-file-picker.ts";
 import {
-  checkAndroidMentionSelection,
   checkComposerMentionPicker,
+  checkMobileMentionSelection,
 } from "./composer-tools.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
@@ -277,7 +281,7 @@ async function checkThreadReply(
     { timeout: 10_000 },
   );
   await checkThreadNoticeGutter(pane, field);
-  if (isAndroid) await checkAndroidMentionSelection(field);
+  if (isMobile) await checkMobileMentionSelection(field);
   await fixtureStep(
     "thread-file-picker",
     () => checkThreadFilePicker(field, server, controlPort),

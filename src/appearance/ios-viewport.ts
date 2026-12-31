@@ -9,22 +9,15 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
     root.style.removeProperty("--ios-visible-height");
     root.style.removeProperty("--ios-fixed-top");
   };
-  // A tap on Send blurs the field before click. Keep the compact layout
-  // until the keyboard closes or another text input takes over.
-  const trackInput = () => {
-    if (!root.hasAttribute("data-ios-keyboard")) return;
-    const field = view.document.activeElement;
-    if (field?.matches("textarea, input, [contenteditable=true]")) {
-      root.dataset.iosKeyboard = field.matches(".draft-box textarea")
-        ? "composer"
-        : "";
-    }
-  };
   const update = () => {
+    if (view.document.hidden) return;
     const { height, scale } = viewport;
     // WebKit can shrink innerHeight together with the visual viewport
     // while the document still has the full layout height.
-    const inset = Math.max(root.clientHeight, view.innerHeight) - height;
+    const layout = Math.max(root.clientHeight, view.innerHeight);
+    // Only the window chooses the heading. The keyboard shortens the feed.
+    root.toggleAttribute("data-ios-low", layout <= 480);
+    const inset = layout - height;
     if (scale !== 1 || height <= 0 || inset < 1) {
       reset();
       return;
@@ -34,13 +27,30 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
     root.style.setProperty("--ios-fixed-top", `${fixedTop}px`);
     root.style.setProperty("--ios-visible-height", `${height}px`);
     root.toggleAttribute("data-ios-keyboard", true);
-    trackInput();
   };
-  view.document.addEventListener("focusin", trackInput, { signal });
+  // On app switch WebKit can restore geometry after the foreground event
+  // without dispatching a matching visual viewport resize.
+  let frame: number | undefined;
+  const resume = () => {
+    if (frame !== undefined) view.cancelAnimationFrame(frame);
+    update();
+    if (!view.document.hidden) frame = view.requestAnimationFrame(update);
+  };
+  view.document.addEventListener("visibilitychange", resume, { signal });
+  view.addEventListener("pageshow", resume, { signal });
+  view.addEventListener("focus", resume, { signal });
   viewport.addEventListener("resize", update, { signal });
   viewport.addEventListener("scroll", update, { signal });
   view.addEventListener("resize", update, { signal });
   view.addEventListener("scroll", update, { signal });
-  signal.addEventListener("abort", reset, { once: true });
+  signal.addEventListener(
+    "abort",
+    () => {
+      if (frame !== undefined) view.cancelAnimationFrame(frame);
+      root.removeAttribute("data-ios-low");
+      reset();
+    },
+    { once: true },
+  );
   update();
 }

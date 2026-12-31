@@ -42,9 +42,11 @@ export function paneGeometry(
   width: number,
   preferences: PaneWidthChoices,
   panel: PaneWidthMode,
+  stackedToolbar = false,
 ) {
   if (!Number.isFinite(width) || width <= 740) return null;
-  const minNavigation = 168;
+  // Five touch targets share the row above the list in a short iOS window.
+  const minNavigation = stackedToolbar ? 220 : 168;
   const minRight = width <= 900 ? 264 : 304;
   const minConversation = Math.min(
     panel === "thread" ? 284 : 352,

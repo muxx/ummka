@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isMobile } from "../build-platform.ts";
 import type { SavedComposerPreferences } from "../mattermost/saved-composer-preferences.ts";
 import { design, fixture, reply, root } from "./navigation-app.test-utils.tsx";
 
@@ -120,9 +121,10 @@ test("a channel editor and its published root edit share post, while a right-pan
         finish = resolve;
       }),
   );
+  editRoot.focus();
   editRoot.setSelectionRange(3, 6, "backward");
   fireEvent.click(editing.a());
-  expect(document.activeElement).toBe(editing.a());
+  expect(document.activeElement).toBe(isMobile ? editRoot : editing.a());
   expect(normal.a().getAttribute("aria-busy")).toBe("true");
   expect(normal.a().getAttribute("aria-expanded")).toBe("false");
   expect(editing.a().getAttribute("aria-busy")).toBe("true");
@@ -206,7 +208,7 @@ test("a channel editor and its published root edit share post, while a right-pan
   await inline.ui.findByText("Couldn't check: no connection", {
     selector: "p",
   });
-  expect(document.activeElement).toBe(check);
+  expect(document.activeElement).toBe(isMobile ? editReply : check);
   account.refreshComposerPreferences.mockResolvedValueOnce({
     formattingBarHidden: { post: true, comment: false, edit: false },
   });
@@ -715,3 +717,31 @@ test.each(["shown", "hidden", "unavailable"])(
     expect(a().getAttribute("aria-expanded")).toBe("false");
   },
 );
+
+test("tapping tools keeps the active mobile draft and its selection", async () => {
+  fixture({ readFormatting: async () => base });
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const { ui, a } = controls(field);
+  await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+  fireEvent.change(field, { target: { value: "abc def" } });
+  field.focus();
+  field.setSelectionRange(1, 4, "backward");
+  const bold = ui.getByRole("button", { name: "Bold" });
+  expect(fireEvent.mouseDown(bold)).toBe(!isMobile);
+  expect(fireEvent.mouseDown(field)).toBe(true);
+  expect(fireEvent.mouseDown(a(), { button: 2 })).toBe(true);
+  expect(fireEvent.mouseDown(a())).toBe(!isMobile);
+  fireEvent.click(a());
+  expect(document.activeElement).toBe(isMobile ? field : a());
+  expect(range(field)).toEqual([1, 4, "backward"]);
+  expect(Boolean(ui.queryByRole("button", { name: "Mention someone" }))).toBe(
+    isMobile,
+  );
+  expect(Boolean(ui.queryByRole("button", { name: "Start a command" }))).toBe(
+    isMobile,
+  );
+  a().focus();
+  expect(fireEvent.mouseDown(a())).toBe(true);
+});

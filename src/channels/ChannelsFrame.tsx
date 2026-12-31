@@ -822,7 +822,8 @@ export function ChannelsFrame({
   // The iPad header has a dedicated list button even in a draft.
   const listBack = pad ? undefined : conversationBack;
   // Keep the opener mounted under the drawer so dismissal restores focus.
-  const replaceList = globalBack && ((phone && !drawerOpen) || listBack);
+  const replaceList =
+    globalBack && ((phone && !drawerOpen && !collapsedBar) || listBack);
   return (
     <div
       ref={root}

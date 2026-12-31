@@ -816,38 +816,94 @@
 .channels-frame[data-mobile]:not([data-android]) .draft-box textarea {
   font-size: max(16px, 0.9rem);
 }
-:root[data-ios-keyboard="composer"] .channels-frame {
-  container: ios-typing / size;
-}
-/* Reserve space for both bars, composer controls, one line of input
-   and three lines of history. Larger text also increases the heading. */
-@container ios-typing (height < calc(200px + 7rem)) {
-  .channels-panes {
+
+/* Short iOS windows keep one heading over the conversation even before
+   typing. In split view the workspace actions stay above the channel list. */
+@container (width <= 740px) {
+  :root[data-ios-low]
+    .channels-frame:has(> .channels-panes:not([data-page="navigation"]))
+    > .channels-bar {
+    display: none;
+  }
+  :root[data-ios-low] .channels-panes:not([data-page="navigation"]) {
     margin-block-start: var(--bar-safe-top);
   }
-  .channels-bar {
+}
+@container (width > 740px) {
+  :root[data-ios-low] .channels-bar {
+    position: absolute;
+    z-index: 1;
+    inset: 0 auto auto 0;
+    width: var(--sidebar-width);
+    height: calc(88px + var(--bar-safe-top));
+    padding-inline: 5px;
+    display: grid;
+    grid-template: 44px 44px / auto minmax(0, 1fr) auto;
+    background: linear-gradient(
+      to bottom,
+      var(--topbar) 28%,
+      var(--navigation)
+    );
+  }
+  :root[data-ios-low] .channels-bar .channels-brand-mark {
     display: none;
   }
-  .channels-pane-head .global-back:disabled {
-    display: none;
+  :root[data-ios-low] .channels-bar .channels-search-field {
+    margin-inline: 0;
   }
-  .channels-frame
-    .channels-panes
-    :is(.channels-conversation, .channels-thread)
-    > .channels-pane-head {
-    min-height: 44px;
-    padding-block: 0;
+  :root[data-ios-low] .channels-bar .search-drawer-return {
+    margin-inline-start: 4px;
+    --search-return-glyph: block;
+    --search-return-label: none;
   }
-  .channels-frame
-    .channels-pane-head
-    :is(
-      .conversation-heading-description,
-      .thread-heading-context:not([data-status])
-    ) {
-    display: none;
-  }
-  .channels-frame .channels-thread-head .thread-close {
+  :root[data-ios-low] .channels-bar-tools .channels-icon-action {
     width: 44px;
     height: 44px;
   }
+  :root[data-ios-low] .channels-bar-tools .channels-account {
+    margin-inline: 9px;
+  }
+  :root[data-ios-low] .channels-bar-tools {
+    margin-inline: -5px;
+
+    grid-area: 2 / 1 / auto / -1;
+    justify-content: space-between;
+    gap: 0;
+  }
+  :root[data-ios-low] .channels-panes {
+    margin-block-start: var(--bar-safe-top);
+  }
+  :root[data-ios-low] .channels-sidebar {
+    margin-block-start: 88px;
+    overflow-y: auto;
+  }
+  :root[data-ios-low] .channels-sidebar > .channels-pane-body {
+    flex: 1 0 auto;
+    min-height: 96px;
+  }
+  :root[data-ios-low]
+    .channels-panes
+    :is(.channels-conversation, .channels-thread) {
+    border-start-start-radius: 0;
+  }
+}
+:root[data-ios-low]
+  .channels-frame
+  .channels-panes
+  :is(.channels-conversation, .channels-thread)
+  > .channels-pane-head {
+  min-height: 44px;
+  padding-block: 0;
+}
+:root[data-ios-low]
+  .channels-pane-head
+  :is(
+    .conversation-heading-description,
+    .thread-heading-context:not([data-status])
+  ) {
+  display: none;
+}
+:root[data-ios-low] .channels-thread-head .thread-close {
+  width: 44px;
+  height: 44px;
 }

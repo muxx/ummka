@@ -315,11 +315,11 @@ export function DraftPlaceholder({
             language={language}
             disabled
             quick={
-              isAndroid
+              isMobile
                 ? {
                     hasText: false,
                     mediaEnabled: false,
-                    showMedia: showFiles,
+                    showMedia: isAndroid && showFiles,
                   }
                 : undefined
             }
@@ -1051,6 +1051,8 @@ function DraftField({
         className="draft-box"
         ref={drop.box}
         key="draft-box"
+        onPointerDownCapture={tools.retainFocus}
+        onMouseDownCapture={tools.retainFocus}
         onKeyDownCapture={tools.keyDown}
       >
         {drop.hover &&
@@ -1274,12 +1276,13 @@ function DraftField({
             tools={tools}
             disabled={toolsDisabled}
             quick={
-              isAndroid && !deletedRoot
+              isMobile && !deletedRoot
                 ? {
                     start: startMobileToken,
                     hasText: Boolean(state.message),
                     mediaEnabled: attachEnabled,
                     pick:
+                      isAndroid &&
                       attachments &&
                       upload?.kind === "allowed" &&
                       !files?.denied
