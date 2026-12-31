@@ -71,6 +71,22 @@ async fn read(mut response: Response, token: &SessionToken) -> Result<bool, Mobi
 }
 
 impl RestConnection {
+    /// Apply the platform policy only when starting a new original download or stream.
+    pub(crate) async fn may_fetch_original(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<bool, MobileFilePolicyError> {
+        #[cfg(test)]
+        let mobile = self.mobile_file_policy;
+        #[cfg(not(test))]
+        let mobile = cfg!(any(target_os = "android", target_os = "ios"));
+        if mobile {
+            self.mobile_file_download_allowed(cancel).await
+        } else {
+            Ok(true)
+        }
+    }
+
     /// Read the effective mobile export setting for this signed operation.
     /// The caller binds cancellation to the initiating action and its native resource owner.
     pub async fn mobile_file_download_allowed(

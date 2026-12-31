@@ -28,7 +28,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new(base: &str, http: NativeHttp) -> Self {
+    async fn new(base: &str, http: NativeHttp, mobile: bool) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let accounts = using(Arc::new(TestVault::with_history(
             directory.path().to_owned(),
@@ -37,11 +37,12 @@ impl Fixture {
             .activate(base, USER, "media-fixture")
             .await
             .unwrap();
-        let connection = RestConnection::with_client(base, || Ok(http))
+        let mut connection = RestConnection::with_client(base, || Ok(http))
             .unwrap()
             .for_account(&accounts, USER)
             .await
             .unwrap();
+        connection.mobile_file_policy = mobile;
         let app = tauri::test::mock_app();
         app.manage(accounts);
         let window = WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -147,6 +148,7 @@ async fn check_local_document(name: &str) {
     let f = Fixture::new(
         "https://media.example.test",
         NativeHttp::with_policy(|builder| builder).unwrap(),
+        false,
     )
     .await;
     let workspace = draft_files::open(&f.view(), f.rid).unwrap();
@@ -214,6 +216,116 @@ async fn online_csv_uses_the_signed_original_and_reopens_offline_while_attached(
     assert_eq!(f.read(false, op).await.unwrap(), "a,b\n");
     f.observe_post(2, false).await;
     assert!(matches!(f.read(false, op).await, Err(Error::Unavailable)));
+}
+
+#[tokio::test]
+async fn mobile_document_requires_fresh_permission_only_for_a_network_miss() {
+    let (f, server) = network_fixture_with_policy(true).await;
+    f.observe_post(1, true).await;
+    let op = f.operation();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for config in [r#"{"EnableMobileFileDownload":"false"}"#, "{}"] {
+            let (result, ()) = tokio::join!(f.read(true, op), async {
+                respond(
+                    &mut server.request("config/client?format=old").await,
+                    config,
+                )
+                .await;
+            });
+            assert!(matches!(result, Err(Error::Unavailable)));
+        }
+        let (result, ()) = tokio::join!(f.read(true, op), async {
+            respond(
+                &mut server.request("config/client?format=old").await,
+                r#"{"EnableMobileFileDownload":"true"}"#,
+            )
+            .await;
+            respond(&mut server.original_request().await, "a,b\n").await;
+        });
+        assert_eq!(result.unwrap(), "a,b\n");
+        drop(server);
+        assert_eq!(f.read(true, op).await.unwrap(), "a,b\n");
+        assert_eq!(f.read(false, op).await.unwrap(), "a,b\n");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn mobile_video_denial_precedes_the_first_range() {
+    let (f, server) = network_fixture_with_policy(true).await;
+    f.store_post(
+        1,
+        Some(ROOT),
+        json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"screen.mp4","mimeType":"video/mp4"}]}),
+    )
+    .await;
+    let file = serde_json::from_value(
+        json!({"postId":POST,"fileId":FILE,"mime":"video/mp4","online":true}),
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (result, ()) = tokio::join!(
+            video::open_message_video(f.view(), f.rid, f.operation(), file),
+            async {
+                respond(
+                    &mut server.request("config/client?format=old").await,
+                    r#"{"EnableMobileFileDownload":"false"}"#,
+                )
+                .await;
+            }
+        );
+        assert!(matches!(result, Err(Error::Disabled)));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn signed_card_original_respects_mobile_download_denial() {
+    use crate::rest::{
+        card_image_delivery::CardImageDeliveryError,
+        card_image_sources::{CardImagePlace, CardImageRole},
+    };
+    let (f, server) = network_fixture_with_policy(true).await;
+    f.observe_post(1, false).await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let accounts = f.window.state::<AccountSessions>();
+    let window = owner
+        .http
+        .card_image_window(&accounts, CHANNEL, POST)
+        .await
+        .unwrap();
+    let card = window.observe(101).unwrap();
+    let cancel = CancellationToken::new();
+    let post = json!({
+        "id": POST, "channel_id": CHANNEL, "update_at": 101, "delete_at": 0,
+        "props": {"attachments": [{"image_url": format!("/api/v4/files/{FILE}")}]},
+        "metadata": {"embeds": [{"type":"message_attachment"}]}
+    })
+    .to_string();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (result, ()) = tokio::join!(
+            card.deliver(
+                CardImagePlace {
+                    card: 0,
+                    role: CardImageRole::Image
+                },
+                &cancel
+            ),
+            async {
+                respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
+                respond(
+                    &mut server.request("config/client?format=old").await,
+                    r#"{"EnableMobileFileDownload":"false"}"#,
+                )
+                .await;
+            }
+        );
+        assert!(matches!(result, Err(CardImageDeliveryError::InvalidSource)));
+    })
+    .await
+    .unwrap();
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -417,6 +529,10 @@ struct Server {
 }
 
 async fn network_fixture() -> (Fixture, Server) {
+    network_fixture_with_policy(false).await
+}
+
+async fn network_fixture_with_policy(mobile: bool) -> (Fixture, Server) {
     use tokio_rustls::rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
     let identity = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
     let cert = identity.cert.der();
@@ -436,7 +552,7 @@ async fn network_fixture() -> (Fixture, Server) {
         NativeHttp::with_policy(move |builder| builder.no_proxy().tls_certs_only([ca.clone()]))
             .unwrap();
     (
-        Fixture::new(&base, client).await,
+        Fixture::new(&base, client, mobile).await,
         Server {
             listener,
             tls: Arc::new(tls).into(),
@@ -514,12 +630,6 @@ impl Server {
     }
 
     async fn original_request(&self) -> Transfer {
-        #[cfg(target_os = "android")]
-        respond(
-            &mut self.request("config/client?format=old").await,
-            r#"{"EnableMobileFileDownload":"true"}"#,
-        )
-        .await;
         self.request(&format!("files/{FILE}")).await
     }
 }
@@ -668,7 +778,7 @@ async fn waiting_attachment_views_share_the_signed_card_rendition() {
         (2, Thumbnail, "thumbnail"),
         (0, Preview, "preview"),
     ] {
-        let (f, server) = network_fixture().await;
+        let (f, server) = network_fixture_with_policy(true).await;
         f.observe_post(1, false).await;
         let owner = session(&f.view(), f.rid).unwrap();
         let http = &owner.http;
@@ -1271,12 +1381,6 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
     .unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         let first = async {
-            #[cfg(target_os = "android")]
-            respond(
-                &mut server.request("config/client?format=old").await,
-                r#"{"EnableMobileFileDownload":"true"}"#,
-            )
-            .await;
             serve(0, b'A').await;
         };
         let (grant, ()) = tokio::join!(
@@ -1542,7 +1646,7 @@ async fn whole_video_response_reports_range_failure_without_reading_the_body() {
     .unwrap();
     let (result, _open_socket) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(
-            video::open_video(f.view(), f.rid, f.operation(), file, false),
+            video::open_message_video(f.view(), f.rid, f.operation(), file),
             async {
                 let mut socket = server.request(&format!("files/{FILE}")).await;
                 socket
@@ -1568,13 +1672,13 @@ async fn incomplete_first_video_range_returns_an_open_error() {
 }
 
 #[tokio::test]
-async fn incomplete_android_video_policy_returns_an_open_error() {
+async fn incomplete_mobile_video_policy_returns_an_open_error() {
     check_stalled_video_open(true).await;
 }
 
 async fn check_stalled_video_open(stall_policy: bool) {
     use crate::rest::video::VIDEO_TIMEOUT;
-    let (f, server) = network_fixture().await;
+    let (f, server) = network_fixture_with_policy(true).await;
     f.store_post(
         1,
         Some(ROOT),
@@ -1600,7 +1704,7 @@ async fn check_stalled_video_open(stall_policy: bool) {
     let (opened, _held_socket) =
         tokio::time::timeout(VIDEO_TIMEOUT + Duration::from_secs(10), async {
             tokio::join!(
-                video::open_video(f.view(), f.rid, f.operation(), file, true),
+                video::open_message_video(f.view(), f.rid, f.operation(), file),
                 stalled
             )
         })

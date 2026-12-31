@@ -151,11 +151,7 @@ export async function checkChannelUploadPolicy(
       (await zero.json()).id,
       "model.config.is_valid.max_file_size.app_error",
     );
-    const server = await loadWorkspaceServerPolicy(
-      config,
-      undefined,
-      "android",
-    );
+    const server = await loadWorkspaceServerPolicy(config, undefined, "mobile");
     assert.deepEqual(server.fileUpload, {
       kind: "enabled",
       maxFileBytes: String(limit),
@@ -200,7 +196,7 @@ export async function checkChannelUploadPolicy(
     );
     assert.equal((await settings(limit + 1, true, false)).status, 200);
     const refreshed = channelUploadCapability(
-      await loadWorkspaceServerPolicy(config, undefined, "android"),
+      await loadWorkspaceServerPolicy(config, undefined, "mobile"),
       access,
       channel,
     );
@@ -212,7 +208,7 @@ export async function checkChannelUploadPolicy(
     const disabled = await loadWorkspaceServerPolicy(
       config,
       undefined,
-      "android",
+      "mobile",
     );
     for (const channel of channels) {
       assert.equal(

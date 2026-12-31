@@ -6639,6 +6639,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
               EnableFileSearch: "false",
               ...(limit !== undefined && { MinimumHashtagLength: "5" }),
               EnableMobileFileUpload: mobile,
+              EnableMobileFileDownload: mobile,
               EnableEmailInvitations: mobile,
               EnableGuestAccounts: "true",
               MaxFileSize: limit,
@@ -6678,6 +6679,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
   const other = await openAccountRestConnection(url, peer);
   const widthBefore = window.innerWidth;
   const platform = process.env.TAURI_ENV_PLATFORM;
+  const mobileClient = platform === "android" || platform === "ios";
   const routes: workspace.AccountEventRoute[] = [];
   const onRoute = (route: workspace.AccountEventRoute) => routes.push(route);
   const channel = { kind: "P", roles: "channel_user" };
@@ -6703,6 +6705,9 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
         account.refreshWorkspaceServerPolicy(undefined, onRoute),
       ).resolves.toBe(true);
       const { server } = await account.readWorkspaceSettings();
+      expect(server?.mobileFileDownload).toBe(
+        mobileClient && flag === "true" ? true : undefined,
+      );
       expect(server?.minimumHashtagLength).toBe(bytes === undefined ? 3 : 5);
       expect(server?.emailInvitationsEnabled).toBe(
         flag === "true" ? true : undefined,
@@ -6712,7 +6717,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
       );
       const kind = !bytes
         ? "unknown"
-        : platform === "android" && flag === "false"
+        : mobileClient && flag === "false"
           ? "denied"
           : "allowed";
       const capability = channelUploadCapability(server, check, channel);

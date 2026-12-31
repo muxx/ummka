@@ -482,6 +482,14 @@ impl RestConnection {
     ) -> Result<DeliveredImage, CardImageDeliveryError> {
         let (mut request, file) = match target {
             Target::File(representation, id) => {
+                if representation == FileRepresentation::Original
+                    && !self
+                        .may_fetch_original(&self.owner)
+                        .await
+                        .map_err(|_| CardImageDeliveryError::InvalidConfiguration)?
+                {
+                    return Err(CardImageDeliveryError::InvalidSource);
+                }
                 let read = self.begin_file_read(&id, &self.owner).await?;
                 (
                     representation.request(&self.base, &id)?,

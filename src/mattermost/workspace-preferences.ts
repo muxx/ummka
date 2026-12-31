@@ -284,7 +284,7 @@ type FileUploadSettings =
   | { kind: "disabled" }
   | { kind: "enabled"; maxFileBytes: string };
 
-export type WorkspacePolicyPlatform = "android" | "desktop";
+export type WorkspacePolicyPlatform = "mobile" | "desktop";
 
 export function fileSizeLimit(limit: string | undefined) {
   if (
@@ -307,7 +307,7 @@ function fileUploadSettings(
   // Mattermost Mobile defaults an unset upload flag to enabled.
   if (
     enabled === "false" ||
-    (platform === "android" &&
+    (platform === "mobile" &&
       license.IsLicensed === "true" &&
       license.Compliance === "true" &&
       Boolean(mobileUpload) &&
@@ -463,7 +463,7 @@ export function workspaceServerPolicy(
     }),
     ...(mentions && { mentions }),
     ...(fileUpload && { fileUpload }),
-    ...(platform === "android" &&
+    ...(platform === "mobile" &&
       config.EnableMobileFileDownload === "true" && {
         mobileFileDownload: true,
       }),

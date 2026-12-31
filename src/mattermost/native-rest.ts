@@ -17,6 +17,7 @@ import {
 import {
   hasDocumentPicker,
   isAndroid,
+  isMobile,
   targetPlatform,
 } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
@@ -4177,7 +4178,7 @@ export async function openAccountRestConnection(
               loadWorkspaceConfiguration(
                 config,
                 signal,
-                isAndroid ? "android" : "desktop",
+                isMobile ? "mobile" : "desktop",
               ),
             async (
               load,

@@ -307,8 +307,7 @@ test.each([
         ),
     });
     expect(
-      (await loadWorkspaceServerPolicy(config, undefined, "android"))
-        .fileUpload,
+      (await loadWorkspaceServerPolicy(config, undefined, "mobile")).fileUpload,
     ).toEqual(kind === "disabled" ? { kind } : { kind, maxFileBytes: "256" });
     expect(
       (await loadWorkspaceServerPolicy(config, undefined, "desktop"))
