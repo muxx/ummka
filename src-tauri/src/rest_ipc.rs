@@ -61,6 +61,15 @@ use response::ResponseHead;
 use tauri::ipc::Response;
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview, WindowEvent};
 
+// WebKit can wait for the UI thread during a scheme response. Dispatch before
+// taking any session or file guards that UI commands may also need.
+fn deliver_media<R: Runtime>(_app: &tauri::AppHandle<R>, deliver: impl FnOnce() + Send + 'static) {
+    #[cfg(not(target_os = "android"))]
+    let _ = _app.run_on_main_thread(deliver);
+    #[cfg(target_os = "android")]
+    deliver();
+}
+
 pub(crate) fn watch_window<R: Runtime>(webview: &Webview<R>) {
     // Tauri removes the WebView from its registry before delivering Destroyed.
     let owner = webview.clone();

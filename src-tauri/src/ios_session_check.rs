@@ -33,7 +33,7 @@ pub(crate) fn profile(
         .into())
 }
 
-fn report(stage: &str, passed: bool) {
+pub(crate) fn report(stage: &str, passed: bool) {
     let directory = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp");
     let target = directory.join(format!("session-{stage}"));
     let pending = target.with_extension("pending");
@@ -59,10 +59,15 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
         return;
     };
     if stage == "keyboard" {
+        let probe = crate::rest_ipc::image_resource::probe_image(view);
         // Check multiline input in the installed WebView. External keyboard
         // shortcuts require a device with an attached keyboard.
         view.eval(
-            r#"(() => {
+            r#"(async () => {
+                // Create the keyboard fixture only after WebKit has consumed the
+                // denial. No input or visibility callback can bypass this gate.
+                const response = await fetch('__IMAGE_URL__');
+                if (response.status !== 403 || (await response.arrayBuffer()).byteLength !== 0) return;
                 // Use the installed workspace styles and viewport observer without a live account.
                 document.getElementById('root').hidden = true;
                 document.documentElement.setAttribute('data-channels-workspace', '');
@@ -132,7 +137,7 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                     for (const node of [safe, workspace, button]) observer.observe(node);
                     window.addEventListener('resize', check);
                 }
-            })()"#,
+            })()"#.replace("__IMAGE_URL__", &probe),
         )
         .unwrap();
         return;

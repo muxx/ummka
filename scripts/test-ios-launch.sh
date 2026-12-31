@@ -55,6 +55,11 @@ if [[ $# == 2 ]]; then
             browser-missing) ;;
             *) echo passed > "$device/tmp/session-browser" ;;
         esac
+        case "$scenario" in
+            image-error) echo failed > "$device/tmp/session-image" ;;
+            image-missing) ;;
+            *) echo passed > "$device/tmp/session-image" ;;
+        esac
         if [[ $device == *iPad* && $scenario != wrong-family ]]; then
             echo passed > "$device/tmp/session-ipad"
         else
@@ -93,6 +98,8 @@ phone_ok=("save $phone" "stop $phone" "restore $phone" "stop $phone" "cleanup $p
 pad_ok=("save $pad" "stop $pad" "restore $pad" "stop $pad" "cleanup $pad" "stop $pad" "delete $pad")
 verify passed 0 "${phone_ok[@]}" "${pad_ok[@]}"
 verify denied 1 "save $phone" "stop $phone" "restore $phone" "capture $phone" "delete $phone"
+verify image-error 1 "capture $phone" "delete $phone"
+verify image-missing 1 "capture $phone" "delete $phone"
 verify browser-missing 1 "capture $phone" "delete $phone"
 verify browser-error 1 "capture $phone" "delete $phone"
 verify password-error 1 "capture $phone" "delete $phone"
