@@ -26,10 +26,7 @@ import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { workspaceServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import type { OpenEventTarget } from "./use-account-post-observer.ts";
-import {
-  simulateBarCollapse,
-  watchEditSizes,
-} from "./workspace-dom.test-utils.ts";
+import { shortIosWindow, watchEditSizes } from "./workspace-dom.test-utils.ts";
 import {
   design,
   foreign,
@@ -1741,9 +1738,9 @@ test.skipIf(!buildPlatform.targetPlatform)(
 );
 
 test.skipIf(buildPlatform.targetPlatform !== "ios").each([375, 750, 1180])(
-  "iOS keeps Back to drafts in the conversation heading at %ipx",
+  "iOS keeps Back to drafts in the visible heading at %ipx",
   async (size) => {
-    const collapse = simulateBarCollapse();
+    const short = shortIosWindow();
     vi.stubGlobal("__UMMKA_IPAD__", size !== 750);
     const width = vi
       .spyOn(HTMLElement.prototype, "clientWidth", "get")
@@ -1778,17 +1775,16 @@ test.skipIf(buildPlatform.targetPlatform !== "ios").each([375, 750, 1180])(
     fireEvent.click(await screen.findByRole("button", row));
     const back = { name: "Back to drafts" };
     const editor = await screen.findByDisplayValue(channelDraft.message);
+    await short(true);
+    const button = await screen.findByRole("button", back);
+    expect(
+      button.closest(size > 740 ? ".channels-bar" : ".channels-pane-head"),
+    ).toBeTruthy();
     if (size > 740) {
-      collapse(true);
-      const pane = editor.closest<HTMLElement>(".channels-conversation");
-      if (!pane) throw Error("Missing draft conversation");
-      const button = await within(pane).findByRole("button", back);
-      expect(button.closest(".channels-pane-head")).toBeTruthy();
       fireEvent.click(button);
       await screen.findByRole("button", row);
       return;
     }
-    await screen.findByRole("button", back);
     const opener = screen.getByRole("button", { name: "Channels" });
     const keyboard = userEvent.setup();
     fireEvent.click(opener);

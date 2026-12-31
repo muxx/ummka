@@ -21,7 +21,7 @@ import {
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
-import { isAndroid } from "../build-platform.ts";
+import { isAndroid, targetPlatform } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import {
   listInstallations,
@@ -50,6 +50,7 @@ import {
 } from "./navigation-app.test-utils.tsx";
 import { pdfViewportFixture } from "./pdf-viewport.test-utils.ts";
 import { searchHighlightName } from "./search-post-highlight.ts";
+import { shortIosWindow } from "./workspace-dom.test-utils.ts";
 
 test("an edit to the exact reply opened from search keeps the current draft and the result to return to", async () => {
   const { account } = fixture({ collapsed: true });
@@ -2445,12 +2446,15 @@ test("Back while joining keeps ownership with the waiting dialog and keeps the c
     }).disabled,
   ).toBe(true);
   expect(
-    within(waiting).getByRole<HTMLButtonElement>("button", { name: "Close" })
-      .disabled,
+    within(waiting).getByRole<HTMLButtonElement>("button", {
+      name: targetPlatform === "ios" ? "Cancel" : "Close",
+    }).disabled,
   ).toBe(true);
   if (process.env.TAURI_ENV_PLATFORM === "android") {
     expect(nativeBack).toBeTypeOf("function");
     act(() => nativeBack?.());
+  } else if (targetPlatform === "ios") {
+    fireEvent(window, new Event("ummka-edge-back"));
   } else fireEvent.keyDown(document.body, { key: "Escape" });
   expect(
     screen.getByRole("dialog", { name: "Join the private channel?" }),
@@ -2750,3 +2754,27 @@ test("an authored hashtag stays one link when only part of it matches the previo
   );
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
+
+test.skipIf(targetPlatform !== "ios")(
+  "a short conversation restores focus to visible search results access",
+  async () => {
+    const short = shortIosWindow();
+    resizeWorkspace(734, ".workspace-window, .channels-frame");
+    fixture();
+    const panel = await search();
+    await panel.findByRole("button", { name: "Search root snippet" });
+    await short(true);
+    fireEvent.click(panel.getByRole("button", { name: "Collapse results" }));
+    const back = () =>
+      screen.getByRole("button", { name: /^Back to results,/ });
+    expect(back().closest(".channels-pane-head")).toBeTruthy();
+    expect(document.activeElement).toBe(back());
+    await short(false);
+    expect(back().closest(".channels-bar")).toBeTruthy();
+    expect(document.activeElement).toBe(back());
+    await short(true);
+    expect(document.activeElement).toBe(back());
+    fireEvent.click(back());
+    await screen.findByRole("button", { name: "Search root snippet" });
+  },
+);

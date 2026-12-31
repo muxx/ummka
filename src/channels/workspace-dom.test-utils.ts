@@ -203,20 +203,13 @@ export function fixtureClipboard() {
   return writeText;
 }
 
-export function simulateBarCollapse() {
-  const fits = watchEditSizes();
-  return (collapsed: boolean) => {
-    const bar = document.querySelector<HTMLElement>(".channels-bar");
-    const notify = bar && fits.get(bar);
-    if (!bar || !notify) throw Error("Missing bar observer");
-    bar.style.display = collapsed ? "none" : "flex";
-    const scene = bar.closest(".channels-frame");
-    const resized = scene && fits.get(scene);
-    if (!resized) throw Error("Missing frame observer");
-    act(() => {
-      notify();
-      // The pane observer also runs before React has moved the command.
-      if (collapsed) resized();
+export function shortIosWindow() {
+  onTestFinished(() =>
+    document.documentElement.removeAttribute("data-ios-low"),
+  );
+  return async (short: boolean) => {
+    await act(async () => {
+      document.documentElement.toggleAttribute("data-ios-low", short);
     });
   };
 }

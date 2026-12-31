@@ -4740,12 +4740,8 @@ export function ChannelsWorkspace({
           chooseTeam: text.switchTeam,
           closeThread: text.closeThread,
         }}
-        searchTrigger={
-          <>
-            {search.trigger}
-            {!position && !browser.handoff && search.returnTrigger}
-          </>
-        }
+        searchTrigger={search.trigger}
+        searchReturn={!position && !browser.handoff && search.returnTrigger}
         toolbar={
           <>
             {!compact && (

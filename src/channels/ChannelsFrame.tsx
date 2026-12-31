@@ -117,6 +117,7 @@ type FrameProps = {
   navigation: ReactNode;
   children: ReactNode;
   searchTrigger?: ReactNode;
+  searchReturn?: ReactNode;
   toolbar?: ReactNode;
   refreshingChannel?: VisibilityTrigger;
   refreshFailure?: HistoryRefreshFailure;
@@ -255,6 +256,7 @@ export function ChannelsFrame({
   navigation,
   children,
   searchTrigger,
+  searchReturn,
   toolbar,
   channelHeading,
   refreshingChannel,
@@ -473,7 +475,9 @@ export function ChannelsFrame({
   // Match the short-window container query in this render. Waiting for the
   // bar to resize would unmount the list opener during drawer dismissal.
   const collapsedBar =
-    panes.shortWindow && !geometry && visiblePage !== "navigation";
+    panes.shortWindow &&
+    !geometry &&
+    (visiblePage === "conversation" || visiblePage === "thread");
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
   // Keep the hidden editor mounted while details occupy its column.
@@ -720,11 +724,11 @@ export function ChannelsFrame({
     const focused = lastFocus.current;
     const action = focused?.dataset.resultAction;
     const back = focused?.classList.contains("global-back");
+    const results = focused?.classList.contains("search-drawer-return");
     if (
       ((back &&
-        (old.compact !== compact ||
-          old.collapsedBar !== collapsedBar ||
-          (collapsedBar && old.singleThread !== singleThread))) ||
+        (old.compact !== compact || old.collapsedBar !== collapsedBar)) ||
+        (results && old.collapsedBar !== collapsedBar) ||
         (action && old.returnInThread !== returnInThread)) &&
       focused &&
       old.openThread === openThread &&
@@ -735,7 +739,9 @@ export function ChannelsFrame({
         .querySelector<HTMLButtonElement>(
           back
             ? "button.global-back"
-            : `button[data-result-action="${action}"]`,
+            : results
+              ? "button.search-drawer-return"
+              : `button[data-result-action="${action}"]`,
         )
         ?.focus({ preventScroll: true });
     } else if (
@@ -754,7 +760,10 @@ export function ChannelsFrame({
       if (!el?.isConnected || el.getClientRects().length > 0) return;
       // The bar can disappear one render before Back moves to the heading.
       // Let the handoff above keep focus instead of focusing the editor.
-      if (targetPlatform === "ios" && el.matches(".channels-bar .global-back"))
+      if (
+        targetPlatform === "ios" &&
+        el.matches(".channels-bar .global-back, .search-drawer-return")
+      )
         return;
       const active = document.activeElement;
       if (active === document.body || scene.contains(active))
@@ -821,6 +830,7 @@ export function ChannelsFrame({
       spellCheck={isMobile ? undefined : (spelling ?? undefined)}
       data-android={isAndroid || undefined}
       data-ipad={pad || undefined}
+      data-short-reading={collapsedBar || undefined}
       data-mobile={isMobile || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
@@ -889,6 +899,7 @@ export function ChannelsFrame({
           {!compact && !collapsedBar && globalBack}
         </div>
         {searchTrigger}
+        {!collapsedBar && searchReturn}
         <div className="channels-bar-tools">
           {toolbar}
           <button
@@ -1104,6 +1115,7 @@ export function ChannelsFrame({
                       history
                     />
                   ))}
+                {collapsedBar && visiblePage === "conversation" && searchReturn}
                 {informationButton && (
                   <div className="pane-header-actions">{informationButton}</div>
                 )}
@@ -1172,12 +1184,6 @@ export function ChannelsFrame({
               aria-labelledby={threadId}
             >
               <header className="channels-pane-head channels-thread-head">
-                {!compact &&
-                  collapsedBar &&
-                  singleThread &&
-                  !parked &&
-                  readingInThread &&
-                  globalBack}
                 {(singleThread || leadingThreadBack) && threadClose}
                 <div className="thread-heading">
                   <div className="thread-heading-title">
@@ -1226,6 +1232,7 @@ export function ChannelsFrame({
                       allowed={thread.refreshAllowed}
                     />
                   ))}
+                {collapsedBar && visiblePage === "thread" && searchReturn}
                 {thread.controlsRef && (
                   <div
                     className="thread-follow-slot"

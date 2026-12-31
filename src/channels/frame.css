@@ -819,14 +819,29 @@
 
 /* Short iOS windows keep one heading over the conversation even before
    typing. In split view the workspace actions stay above the channel list. */
-@container (width <= 740px) {
-  :root[data-ios-low]
-    .channels-frame:has(> .channels-panes:not([data-page="navigation"]))
-    > .channels-bar {
-    display: none;
+.channels-frame[data-short-reading] > .channels-bar {
+  display: none;
+}
+.channels-frame[data-short-reading] > .channels-panes {
+  margin-block-start: var(--bar-safe-top);
+}
+.channels-frame[data-short-reading][data-ipad]
+  .channels-panes
+  > :is(.channels-conversation, .channels-thread)
+  > .channels-pane-head {
+  padding-inline-start: max(84px, env(safe-area-inset-left));
+}
+@container (width < 480px) {
+  /* Leave the whole top row to iPad window controls when the title and
+     actions cannot share it. */
+  .channels-frame[data-short-reading][data-ipad] > .channels-panes {
+    margin-block-start: max(44px, var(--bar-safe-top));
   }
-  :root[data-ios-low] .channels-panes:not([data-page="navigation"]) {
-    margin-block-start: var(--bar-safe-top);
+  .channels-frame[data-short-reading][data-ipad]
+    .channels-panes
+    > :is(.channels-conversation, .channels-thread)
+    > .channels-pane-head {
+    padding-inline-start: 6px;
   }
 }
 @container (width > 740px) {

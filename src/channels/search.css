@@ -2,6 +2,18 @@
   min-width: 0;
 }
 
+.channels-pane-head .search-drawer-return {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  padding: 0;
+  --search-return-glyph: block;
+  --search-return-label: none;
+}
 .channels-bar .search-drawer-return {
   display: inline-grid;
   place-items: center;
