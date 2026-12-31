@@ -1,7 +1,11 @@
 //! A new decision from the selected installation before handing an attachment to a mobile viewer.
 
 use super::{RestConnection, TransportError};
-use crate::{app_error, native_http::limited_body, sessions::SessionToken};
+use crate::{
+    app_error,
+    native_http::{BoundedBodyError, bounded_body},
+    sessions::SessionToken,
+};
 use reqwest::{Response, StatusCode};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -64,9 +68,12 @@ async fn read(mut response: Response, token: &SessionToken) -> Result<bool, Mobi
     if status != StatusCode::OK {
         return Err(MobileFilePolicyError::UnexpectedStatus(status.as_u16()));
     }
-    let bytes = limited_body(&mut response, MAX_CONFIG_BYTES)
+    let bytes = bounded_body(&mut response, MAX_CONFIG_BYTES)
         .await
-        .ok_or(MobileFilePolicyError::InvalidResponse)?;
+        .map_err(|error| match error {
+            BoundedBodyError::Network => MobileFilePolicyError::Transport(TransportError::Network),
+            BoundedBodyError::TooLarge => MobileFilePolicyError::InvalidResponse,
+        })?;
     permission(&bytes)
 }
 

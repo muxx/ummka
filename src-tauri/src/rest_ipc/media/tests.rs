@@ -282,7 +282,7 @@ async fn mobile_video_denial_precedes_the_first_range() {
 }
 
 #[tokio::test]
-async fn signed_card_original_respects_mobile_download_denial() {
+async fn signed_card_original_requires_permission_and_preserves_retryable_failures() {
     use crate::rest::{
         card_image_delivery::CardImageDeliveryError,
         card_image_sources::{CardImagePlace, CardImageRole},
@@ -300,7 +300,7 @@ async fn signed_card_original_respects_mobile_download_denial() {
     let route = format!("files/{FILE}");
     let png = include_bytes!("../../../../scripts/native-http/fixtures/attachment-images/wide.png");
     tokio::time::timeout(Duration::from_secs(10), async {
-        for (version, status) in [(101, 403), (102, 503), (103, 200)] {
+        for (version, status) in [(101, "denied"), (102, "busy"), (103, "truncated"), (104, "allowed")] {
             let card = window.observe(version).unwrap();
             let post = json!({
                 "id": POST, "channel_id": CHANNEL, "update_at": version, "delete_at": 0,
@@ -312,9 +312,13 @@ async fn signed_card_original_respects_mobile_download_denial() {
                     respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
                     let mut config = server.request("config/client?format=old").await;
                     match status {
-                        403 => respond(&mut config, r#"{"EnableMobileFileDownload":"false"}"#).await,
-                        503 => {
+                        "denied" => respond(&mut config, r#"{"EnableMobileFileDownload":"false"}"#).await,
+                        "busy" => {
                             config.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                            config.shutdown().await.unwrap();
+                        }
+                        "truncated" => {
+                            config.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{\"EnableMobileFileDownload\":\"true\"}").await.unwrap();
                             config.shutdown().await.unwrap();
                         }
                         _ => {
@@ -327,8 +331,9 @@ async fn signed_card_original_respects_mobile_download_denial() {
                     }
                 });
             match status {
-                403 => assert!(matches!(result, Err(CardImageDeliveryError::InvalidSource))),
-                503 => assert!(matches!(result, Err(CardImageDeliveryError::Status(503)))),
+                "denied" => assert!(matches!(result, Err(CardImageDeliveryError::InvalidSource))),
+                "busy" => assert!(matches!(result, Err(CardImageDeliveryError::Status(503)))),
+                "truncated" => assert!(matches!(result, Err(CardImageDeliveryError::Transport(crate::rest::TransportError::Network)))),
                 _ => assert_eq!(result.unwrap().as_deref(), Some(png.as_slice())),
             }
         }
