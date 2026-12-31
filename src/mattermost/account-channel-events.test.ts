@@ -1445,12 +1445,15 @@ test.each(["network", "visibility"])(
     const started = deferred<AbortSignal>();
     const release = deferred<void>();
     const applied: ChannelEventNotice[] = [];
-    const observe = accountChannelEvents(1).observeChannelEvents(
-      async (notice, signal) => {
+    const apply = vi.fn(
+      async (notice: ChannelEventNotice, signal: AbortSignal) => {
         started.resolve(signal);
         await release.promise;
         if (!signal.aborted) applied.push(notice);
       },
+    );
+    const observe = accountChannelEvents(1).observeChannelEvents(
+      apply,
       owner.signal,
     );
     try {
@@ -1462,17 +1465,24 @@ test.each(["network", "visibility"])(
       const [first, second] =
         firstBack === "network" ? [connect, show] : [show, connect];
       first(true);
-      // Even a packet tagged with the next generation must wait for both conditions.
+      // Let the old callback finish. The current generation must be rejected
+      // by the pause itself, before the next transition can cancel its work.
+      release.resolve();
+      await native.send("1", "paused", reply, 1);
       await native.send("1", "too-early", reply, 2);
+      await new Promise<void>((done) => setTimeout(done, 0));
+      expect(apply).toHaveBeenCalledOnce();
+      expect(applied).toEqual([]);
+      expect(native.acknowledgements).toEqual([]);
       second(true);
       show(true);
       connect(true);
       await native.send("1", "late", reply);
       await native.send("1", "replay", reply, 2);
-      release.resolve();
       await vi.waitFor(() =>
         expect(native.acknowledgements).toEqual(["replay"]),
       );
+      expect(apply).toHaveBeenCalledTimes(2);
       expect(applied).toEqual([reply]);
       expect(
         ipc.mock.calls
