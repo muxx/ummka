@@ -29,7 +29,14 @@ echo 'interface: en0'
 SH
 cat > curl <<'SH'
 #!/bin/bash
-[[ ! -e blocked ]]
+if [[ -e blocked ]]; then
+    [[ " $* " != *" --retry "* ]] || : > retried-offline
+    exit 7
+fi
+if [[ ! -e baseline ]]; then
+    [[ " $* " == *" --retry 2 "* && " $* " == *" --retry-max-time 15 "* ]] || exit 28
+    : > baseline
+fi
 SH
 cat > ./sleep <<'SH'
 #!/bin/bash
@@ -63,6 +70,6 @@ for failure in up flush release; do
     result=0
     env -i PATH="$stage" FAIL="$failure" CM_BUILD_DIR="$stage" CM_BUILD_ID="$id" \
         /bin/bash "$offline" /bin/bash -c '[[ -e blocked ]] && exit 42; exit 98' || result=$?
-    [[ $result == 42 && -e failed && ! -e blocked && ! -e token ]] || exit 1
-    rm failed
+    [[ $result == 42 && -e failed && -e baseline && ! -e retried-offline && ! -e blocked && ! -e token ]] || exit 1
+    rm failed baseline
 done
