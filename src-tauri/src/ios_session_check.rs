@@ -157,6 +157,20 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                     window.visualViewport.addEventListener(event, label);
                 }
                 document.documentElement.setAttribute('data-ios-back', '');
+                // Keep a short record in the failure snapshot of the simulator.
+                const gesture = [];
+                for (const type of ['touchstart', 'touchmove', 'touchcancel', 'touchend']) {
+                    window.addEventListener(type, event => {
+                        if (type === 'touchstart') gesture.length = 0;
+                        if (type === 'touchmove' && gesture.length > 3) return;
+                        const point = event.changedTouches[0];
+                        gesture.push([type, point.clientX, point.clientY, event.cancelable, event.defaultPrevented,
+                            document.documentElement.dataset.iosBack, event.target.tagName].join('/'));
+                        if ((type === 'touchend' || type === 'touchcancel') && gesture.length > 2) {
+                            button.setAttribute('aria-label', gesture.join(' '));
+                        }
+                    }, { passive: true, capture: true });
+                }
                 window.addEventListener('ummka-edge-back', () => {
                     button.setAttribute('aria-label', 'Edge returned');
                 }, {once: true});

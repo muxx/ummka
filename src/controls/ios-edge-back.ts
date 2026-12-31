@@ -4,6 +4,7 @@ import { openDialog } from "./open-dialog.ts";
 // the edge of this window without taking over scrolling in the rest of it.
 export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
   let drag: AbortController | undefined;
+  let track: ((event: TouchEvent) => void) | undefined;
   const cancel = () => drag?.abort();
   signal.addEventListener("abort", cancel, { once: true });
   const doc = view.document;
@@ -103,17 +104,25 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       "abort",
       () => {
         mark?.remove();
+        track = undefined;
         drag = undefined;
       },
       { once: true },
     );
-    view.addEventListener("touchmove", move, { ...options, passive: false });
+    track = move;
     view.addEventListener("touchend", finish, { ...options, passive: false });
     view.addEventListener("blur", cancel, { signal: controller.signal });
     for (const type of ["touchcancel", "resize", "pagehide"])
       view.addEventListener(type, cancel, options);
     doc.addEventListener("visibilitychange", cancel, options);
   }
+  // WKWebView decides whether movement can be cancelled at first contact.
+  // Register before touchstart, and only intercept an active edge drag.
+  view.addEventListener("touchmove", (event) => track?.(event), {
+    capture: true,
+    passive: false,
+    signal,
+  });
   view.addEventListener("touchstart", start, {
     capture: true,
     passive: true,
