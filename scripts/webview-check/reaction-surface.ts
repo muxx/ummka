@@ -2013,6 +2013,18 @@ try {
       await evaluate(() => document.getSelection()?.toString().trim(), null),
       "Review",
     );
+    assert.equal(
+      await evaluate(() => {
+        const excerpt = document.querySelector(
+          ".post-excerpt-label .collection-excerpt",
+        );
+        if (!excerpt) throw Error("Missing excerpt");
+        const selection = document.getSelection();
+        selection?.selectAllChildren(excerpt);
+        return selection?.toString();
+      }, null),
+      "Release checklist",
+    );
     const checkHold = async (source: string, text: string) => {
       const target = await waitFor(() => point(source), source);
       await touch("touchStart", [target]);

@@ -9,6 +9,7 @@ import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { CollectionChannelMenu } from "../../src/channels/CollectionChannelMenu.tsx";
 import { createChannelBookmarkWrites } from "../../src/channels/channel-bookmark-writes.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { PostExcerptAction } from "../../src/channels/PostExcerptAction.tsx";
 import { ProfileCardProvider } from "../../src/channels/ProfileCardProvider.tsx";
 import { PublishedMentionProfiles } from "../../src/channels/PublishedMention.tsx";
 import { PublishedLinkNavigation } from "../../src/channels/PublishedPostLink.tsx";
@@ -595,6 +596,19 @@ createRoot(mount).render(
       <Menus menu={menu} />
     </PublishedLinkNavigation>
   ) : (
-    <Fixture />
+    <>
+      <Fixture />
+      {params.has("task") && (
+        <PostExcerptAction
+          postId={postId}
+          className="collection-result"
+          current={false}
+          disabled={false}
+          open={noChange}
+        >
+          <span className="collection-excerpt">Release checklist</span>
+        </PostExcerptAction>
+      )}
+    </>
   ),
 );
