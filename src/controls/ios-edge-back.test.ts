@@ -110,6 +110,18 @@ test("turning vertical gives up the drag until the next touch", () => {
   expect(back).not.toHaveBeenCalled();
 });
 
+test("sustained vertical motion also drops an already armed cue", () => {
+  start();
+  move(108, 201);
+  expect(document.querySelector(".ios-edge-back[data-armed]")).toBeTruthy();
+  move(109, 207);
+  move(110, 214);
+  expect(move(111, 223)).toBe(true);
+  expect(document.querySelector(".ios-edge-back")).toBeNull();
+  finish(118);
+  expect(back).not.toHaveBeenCalled();
+});
+
 test("a dialog opening and closing between moves invalidates the drag", async () => {
   start();
   move(165);

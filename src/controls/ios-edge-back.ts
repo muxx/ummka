@@ -54,6 +54,8 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
     const options = { capture: true, signal: controller.signal };
     let mark: HTMLElement | undefined;
     let peak = 0;
+    let headingX = startX;
+    let headingY = startY;
     const started = event.timeStamp;
     const samples: { x: number; time: number }[] = [];
     function move(e: TouchEvent) {
@@ -69,6 +71,14 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       const dy = Math.abs(touch.clientY - startY);
       if (!mark && Math.max(Math.abs(dx), dy) < 6) return;
       if (dx <= dy || dx < peak - 16) return cancel();
+      // A long initial pull must not mask a later turn into a scroll.
+      const across = Math.abs(touch.clientX - headingX);
+      const down = Math.abs(touch.clientY - headingY);
+      if (down >= 16 && down > across) return cancel();
+      if (across >= 8 && across >= down) {
+        headingX = touch.clientX;
+        headingY = touch.clientY;
+      }
       if (!mark) {
         if (e.timeStamp - started > 300) return cancel();
         // pointerup precedes touchend. Stop competing gestures at takeover.
