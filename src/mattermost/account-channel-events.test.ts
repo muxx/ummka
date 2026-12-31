@@ -1474,7 +1474,15 @@ test.each(["network", "visibility"])(
       expect(apply).toHaveBeenCalledOnce();
       expect(applied).toEqual([]);
       expect(native.acknowledgements).toEqual([]);
+      const transitions = () =>
+        ipc.mock.calls
+          .filter(([name]) => name === "set_channel_observer_active")
+          .map(([, args]) => args);
+      const pause = { rid: 1, observer: "1", generation: 1, active: false };
+      const resume = { rid: 1, observer: "1", generation: 2, active: true };
+      expect(transitions()).toEqual([pause]);
       second(true);
+      await vi.waitFor(() => expect(transitions()).toEqual([pause, resume]));
       show(true);
       connect(true);
       await native.send("1", "late", reply);
@@ -1484,14 +1492,7 @@ test.each(["network", "visibility"])(
       );
       expect(apply).toHaveBeenCalledTimes(2);
       expect(applied).toEqual([reply]);
-      expect(
-        ipc.mock.calls
-          .filter(([name]) => name === "set_channel_observer_active")
-          .map(([, args]) => args),
-      ).toEqual([
-        { rid: 1, observer: "1", generation: 1, active: false },
-        { rid: 1, observer: "1", generation: 2, active: true },
-      ]);
+      expect(transitions()).toEqual([pause, resume]);
     } finally {
       release.resolve();
       owner.abort();
