@@ -1281,6 +1281,22 @@ function fixture() {
   };
 }
 
+function threadReply(): ChannelEventNotice {
+  return {
+    kind: "posts",
+    changes: [
+      {
+        kind: "created",
+        channelId: "c".repeat(26),
+        postId: "r".repeat(26),
+        rootId: "p".repeat(26),
+        audience: { mentioned: false, following: true },
+        notification: { channelKind: "O", senderName: "@colleague" },
+      },
+    ],
+  };
+}
+
 test("a desktop observer starts hidden and only network changes interrupt it", async () => {
   const native = fixture();
   const controller = new AbortController();
@@ -1316,19 +1332,7 @@ test("a desktop observer starts hidden and only network changes interrupt it", a
       },
     ],
   };
-  const thread: ChannelEventNotice = {
-    kind: "posts",
-    changes: [
-      {
-        kind: "created",
-        channelId: "c".repeat(26),
-        postId: "r".repeat(26),
-        rootId: "p".repeat(26),
-        audience: { mentioned: false, following: true },
-        notification: { channelKind: "O", senderName: "@colleague" },
-      },
-    ],
-  };
+  const thread = threadReply();
   try {
     await native.send("1", "hidden-channel", channel);
     expect(ipc).toHaveBeenCalledWith("prepare_channel_observer", {
@@ -1418,6 +1422,84 @@ test("an initially hidden mobile observer starts only when its window is visible
     await observed;
   }
 });
+
+test.each(["network", "visibility"])(
+  "mobile resumes an interrupted reply once when %s returns first",
+  async (firstBack) => {
+    platform.mobile = true;
+    const native = fixture();
+    const owner = new AbortController();
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    function show(visible: boolean) {
+      visibility.mockReturnValue(visible ? "visible" : "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    function connect(connected: boolean) {
+      online.mockReturnValue(connected);
+      window.dispatchEvent(new Event(connected ? "online" : "offline"));
+    }
+    const reply = threadReply();
+    const started = deferred<AbortSignal>();
+    const release = deferred<void>();
+    const applied: ChannelEventNotice[] = [];
+    const apply = vi.fn(
+      async (notice: ChannelEventNotice, signal: AbortSignal) => {
+        started.resolve(signal);
+        await release.promise;
+        if (!signal.aborted) applied.push(notice);
+      },
+    );
+    const observe = accountChannelEvents(1).observeChannelEvents(
+      apply,
+      owner.signal,
+    );
+    try {
+      await native.send("1", "interrupted", reply);
+      const old = await started.promise;
+      show(false);
+      expect(old.aborted).toBe(true);
+      connect(false);
+      const [first, second] =
+        firstBack === "network" ? [connect, show] : [show, connect];
+      first(true);
+      // Let the old callback finish. The current generation must be rejected
+      // by the pause itself, before the next transition can cancel its work.
+      release.resolve();
+      await native.send("1", "paused", reply, 1);
+      await native.send("1", "too-early", reply, 2);
+      await new Promise<void>((done) => setTimeout(done, 0));
+      expect(apply).toHaveBeenCalledOnce();
+      expect(applied).toEqual([]);
+      expect(native.acknowledgements).toEqual([]);
+      const transitions = () =>
+        ipc.mock.calls
+          .filter(([name]) => name === "set_channel_observer_active")
+          .map(([, args]) => args);
+      const pause = { rid: 1, observer: "1", generation: 1, active: false };
+      const resume = { rid: 1, observer: "1", generation: 2, active: true };
+      expect(transitions()).toEqual([pause]);
+      second(true);
+      await vi.waitFor(() => expect(transitions()).toEqual([pause, resume]));
+      show(true);
+      connect(true);
+      await native.send("1", "late", reply);
+      await native.send("1", "replay", reply, 2);
+      await vi.waitFor(() =>
+        expect(native.acknowledgements).toEqual(["replay"]),
+      );
+      expect(apply).toHaveBeenCalledTimes(2);
+      expect(applied).toEqual([reply]);
+      expect(transitions()).toEqual([pause, resume]);
+    } finally {
+      release.resolve();
+      owner.abort();
+      await observe;
+    }
+  },
+);
 
 test("abandoned applications can replay while a completed reminder is deduplicated per account", async () => {
   const native = fixture();

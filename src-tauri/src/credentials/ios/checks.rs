@@ -17,6 +17,7 @@ pub(crate) async fn exercise(stage: &str) -> Result<(), CredentialError> {
     let first = SessionToken::new("fixture-one").unwrap();
     let next = SessionToken::new("fixture-two").unwrap();
     let channel = "c".repeat(26);
+    let root = "r".repeat(26);
     if stage == "save" {
         // The restored sandbox has neither the excluded profile nor its
         // device-only key. Fresh activation must work through the app factory.
@@ -63,24 +64,32 @@ pub(crate) async fn exercise(stage: &str) -> Result<(), CredentialError> {
             let session = sessions.restore(site, &id).await.unwrap();
             let mut history = sessions.open_history(session).await.unwrap();
             history.save_draft(&channel, None, None, draft)?;
+            history.save_draft(&channel, Some(&root), None, &format!("{draft}\nreply"))?;
         }
         assert!(separate.read(&account)?.is_none());
         separate.save(&account, &next)?;
         return Ok(());
     }
 
+    let check_drafts = |mut history: crate::history::AccountHistory,
+                        expected: &str|
+     -> Result<(), CredentialError> {
+        assert_eq!(history.read_draft(&channel, None)?.message, expected);
+        assert_eq!(
+            history.read_draft(&channel, Some(&root))?.message,
+            format!("{expected}\nreply")
+        );
+        for thread in [None, Some(root.as_str())] {
+            assert!(history.pending_posts(&channel, thread, 0, 1)?.is_empty());
+        }
+        Ok(())
+    };
     let peer = sessions.restore(other.installation(), &id).await.unwrap();
-    {
-        let mut history = sessions.open_history(peer.clone()).await.unwrap();
-        assert_eq!(history.read_draft(&channel, None)?.message, "peer");
-    }
+    check_drafts(sessions.open_history(peer.clone()).await.unwrap(), "peer")?;
     assert!(store.read(&other)?.unwrap().secret() == next.secret());
     if stage == "restore" {
         let old = sessions.restore(installation, &id).await.unwrap();
-        {
-            let mut history = sessions.open_history(old.clone()).await.unwrap();
-            assert_eq!(history.read_draft(&channel, None)?.message, "local");
-        }
+        check_drafts(sessions.open_history(old.clone()).await.unwrap(), "local")?;
         assert_eq!(
             store.current_account_id(installation)?.as_deref(),
             Some(id.as_str())
@@ -139,13 +148,12 @@ pub(crate) async fn exercise(stage: &str) -> Result<(), CredentialError> {
     let key = super::Key::new(profile, installation)?;
     store.save(&account, &first)?;
     let first = store.read(&account)?.unwrap();
-    assert!(
-        store
-            .open_history(&account, &first)?
-            .read_draft(&channel, None)?
-            .message
-            .is_empty()
-    );
+    {
+        let mut history = store.open_history(&account, &first)?;
+        for thread in [None, Some(root.as_str())] {
+            assert!(history.read_draft(&channel, thread)?.message.is_empty());
+        }
+    }
     super::security::set_test_protection(&key, false)?;
     assert!(matches!(
         store.read(&account),
