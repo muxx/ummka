@@ -825,7 +825,7 @@
 [data-mobile-ui] .inbox-entry,
 [data-mobile-ui] .received-row,
 [data-mobile-ui] .working-draft-row-button,
-[data-mobile-ui] .search-open-result,
-[data-mobile-ui] .collection-open {
+[data-mobile-ui] .search-result-card,
+[data-mobile-ui] .collection-result {
   -webkit-tap-highlight-color: transparent;
 }
