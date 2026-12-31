@@ -11,7 +11,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
-import { isAndroid } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import { CodeSyntax } from "./CodeSyntax.tsx";
 import {
   DisclosureMentionVisibility,
@@ -155,7 +155,7 @@ function CodeBlock({
         file={options.documentName}
       />
     );
-  if (!isAndroid || options.inlineBlocks)
+  if (!isMobile || options.inlineBlocks)
     return formula ? (
       <DesktopFormula block={block} locale={locale} />
     ) : (
@@ -541,7 +541,7 @@ function blockNode(
     case "quote":
       return <blockquote>{blocks(block.blocks, locale, options)}</blockquote>;
     case "table":
-      return isAndroid && !inlineBlocks ? (
+      return isMobile && !inlineBlocks ? (
         <TablePreview table={block} locale={locale} clipText={clipText} />
       ) : (
         <InlineTable table={block} locale={locale} clipText={clipText} />

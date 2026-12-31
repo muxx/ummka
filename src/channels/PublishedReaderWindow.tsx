@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isAndroid } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { observeClipboardAllowed } from "../device/clipboard-policy.ts";
 import { Chevron } from "./ChannelsFrame.tsx";
@@ -89,14 +89,12 @@ function visibleTableSize() {
 }
 
 export function usePublishedReaderWindow(scope: string, roomTitle: string) {
-  const [limit, setLimit] = useState(() =>
-    isAndroid ? visibleTableSize() : 0,
-  );
+  const [limit, setLimit] = useState(() => (isMobile ? visibleTableSize() : 0));
   const [opening, select] = useState<Opening | null>(null);
   const [tableElement, setTableElement] = useState<HTMLElement | null>(null);
   const activeScope = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!isAndroid) return;
+    if (!isMobile) return;
     function update() {
       setLimit(visibleTableSize());
     }

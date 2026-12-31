@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isAndroid } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   DisclosureMentionVisibility,
@@ -30,7 +30,7 @@ const copy = {
 };
 
 function heightLimit() {
-  return isAndroid ? Math.round(window.innerHeight / 2 + 54) : 720;
+  return isMobile ? Math.round(window.innerHeight / 2 + 54) : 720;
 }
 
 function readingAnchor(viewport: HTMLElement) {
@@ -269,10 +269,10 @@ export function PostBodyDisclosure({
         ? new ResizeObserver(measure)
         : undefined;
     observer?.observe(text);
-    if (isAndroid) window.addEventListener("resize", measure);
+    if (isMobile) window.addEventListener("resize", measure);
     return () => {
       observer?.disconnect();
-      if (isAndroid) window.removeEventListener("resize", measure);
+      if (isMobile) window.removeEventListener("resize", measure);
     };
   }, []);
 

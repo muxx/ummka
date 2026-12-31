@@ -45,6 +45,8 @@ export function pressBack() {
   if (process.env.TAURI_ENV_PLATFORM === "android") {
     expect(nativeBack).toBeTypeOf("function");
     act(() => nativeBack?.());
+  } else if (process.env.TAURI_ENV_PLATFORM === "ios") {
+    fireEvent(window, new Event("ummka-edge-back"));
   } else fireEvent.keyDown(document.body, { key: "Escape" });
 }
 
