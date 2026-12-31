@@ -24,6 +24,7 @@ import { checkSavedTeamWindow } from "./account-team-window.tsx";
 import { checkAttachmentImages } from "./attachment-images.ts";
 import { checkRefreshedAfterRestart } from "./channel-refresh.ts";
 import { checkDraftRestore } from "./composer-drafts.ts";
+import { androidFixtureStep } from "./fixture-step.ts";
 import { verifyHistoryLoadsAfterRestart } from "./history-loads.ts";
 import {
   postLinks,
@@ -104,17 +105,28 @@ export async function resumeRegistryCheck(
   const root = `https://127.0.0.1:${port}`;
   if (urls.length === 2 && urls[0] === first && urls[1] === second)
     await checkRestoredSidebarSelection(root);
-  await checkOfflineWindows(root);
-  await verifyHistoryLoadsAfterRestart(root);
-  await checkColdReminderReceiptHistory(root, "Abc01234567890123456789012");
-  await checkRefreshedAfterRestart(root);
+  await androidFixtureStep("restart-offline-windows", () =>
+    checkOfflineWindows(root),
+  );
+  await androidFixtureStep("restart-history", () =>
+    verifyHistoryLoadsAfterRestart(root),
+  );
+  await androidFixtureStep("restart-reminders", () =>
+    checkColdReminderReceiptHistory(root, "Abc01234567890123456789012"),
+  );
+  await androidFixtureStep("restart-refresh", () =>
+    checkRefreshedAfterRestart(root),
+  );
   const firstId = "Abc01234567890123456789012";
   for (const base of [root, `${root}/team/chat`]) {
     if ((await listAccountIds(base)).join(",") !== firstId)
       throw Error("wrong offline account list");
     const current = await getCurrentAccountId(base);
     if (current !== firstId) throw Error("wrong current account offline");
-    const recovered = await openAccountRestConnection(base, current);
+    const recovered = await androidFixtureStep(
+      base === root ? "restart-primary-account" : "restart-team-account",
+      () => openAccountRestConnection(base, current),
+    );
     try {
       const saved = await recovered.readSavedProfiles({
         ids: [firstId],
@@ -235,7 +247,9 @@ export async function resumeRegistryCheck(
     }
   }
   // Read the saved outgoing row on the first restart, then remove it on the second.
-  const offline = await openAccountRestConnection(`${root}/team/chat`, firstId);
+  const offline = await androidFixtureStep("restart-catalog", () =>
+    openAccountRestConnection(`${root}/team/chat`, firstId),
+  );
   try {
     const catalog = await offline.readStoredCommandCatalog(
       "Team0123456789012345678901",
@@ -250,10 +264,12 @@ export async function resumeRegistryCheck(
   } finally {
     await offline.close();
   }
-  await checkSavedTeamWindow(
-    `${root}/team/chat`,
-    firstId,
-    urls.length === 1 && urls[0] === second,
+  await androidFixtureStep("restart-team-window", () =>
+    checkSavedTeamWindow(
+      `${root}/team/chat`,
+      firstId,
+      urls.length === 1 && urls[0] === second,
+    ),
   );
   if ((await getCurrentAccountId(`${root}/team/chat/secondary`)) !== null)
     throw Error("signed-out installation has a current account offline");
@@ -300,8 +316,12 @@ export async function resumeRegistryCheck(
     location.replace("/ipc-result.html?registry-removed");
   } else if (urls.length === 1 && urls[0] === second) {
     if (navigator.userAgent.includes("Android")) {
-      await checkRestoredWorkingDrafts(`${root}/synced-drafts`, firstId);
-      await checkDoubleDensityPdf(cacheRoot);
+      await androidFixtureStep("restart-working-drafts", () =>
+        checkRestoredWorkingDrafts(`${root}/synced-drafts`, firstId),
+      );
+      await androidFixtureStep("restart-pdf", () =>
+        checkDoubleDensityPdf(cacheRoot),
+      );
     }
     if ((await listAccountIds(`${root}/original-acquisition`)).length !== 0)
       throw Error("the original acquisition fixture account was not removed");
@@ -314,7 +334,9 @@ export async function resumeRegistryCheck(
     await checkLink(first, false);
     await checkLink(second, true);
     await rememberInstallation(signInLinkServer);
-    await checkAttachmentImages(false);
+    await androidFixtureStep("restart-cached-images", () =>
+      checkAttachmentImages(false),
+    );
     location.replace("/ipc-result.html?registry-confirmed");
   } else {
     throw Error("unexpected persisted installations");

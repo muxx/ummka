@@ -131,7 +131,16 @@ impl fmt::Display for HistoryError {
 impl std::error::Error for HistoryError {}
 
 impl From<rusqlite::Error> for HistoryError {
-    fn from(_: rusqlite::Error) -> Self {
+    #[cfg_attr(test, track_caller)]
+    fn from(_error: rusqlite::Error) -> Self {
+        // Keep the call site and numeric SQLite result in the failing test's
+        // captured output, without logging SQL, values or database paths.
+        #[cfg(test)]
+        eprintln!(
+            "history at {}: SQLite code {:?}",
+            std::panic::Location::caller(),
+            _error.sqlite_error().map(|error| error.extended_code)
+        );
         Self::Storage
     }
 }
