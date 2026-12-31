@@ -22,7 +22,9 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
   };
   const update = () => {
     const { height, scale } = viewport;
-    const inset = view.innerHeight - height;
+    // WebKit can shrink innerHeight together with the visual viewport
+    // while the document still has the full layout height.
+    const inset = Math.max(root.clientHeight, view.innerHeight) - height;
     if (scale !== 1 || height <= 0 || inset < 1) {
       reset();
       return;

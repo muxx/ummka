@@ -94,7 +94,13 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 const exact = () => field.value === '1\n2';
                 const label = () => {
                     if (exact() && phase === 'Two lines' && document.activeElement === field && !aligned()) {
-                        field.setAttribute('aria-label', 'Editor outside the visible area');
+                        const v = visualViewport;
+                        const rect = frame.getBoundingClientRect();
+                        field.setAttribute('aria-label', [
+                            'Editor outside the visible area', innerHeight, document.documentElement.clientHeight,
+                            v.height, v.offsetTop, v.pageTop, v.scale, rect.top, rect.bottom, end(pane),
+                            box.getBoundingClientRect().bottom, end(wrap)
+                        ].join(' '));
                     } else if (exact()) field.setAttribute('aria-label', phase);
                 };
                 field.addEventListener('input', label);
@@ -133,6 +139,7 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 const listFits = end(pane) === 0 && bar.getBoundingClientRect().top === 0;
                 route.hidden = true;
                 const resting = end(pane);
+                const fullHeight = frame.getBoundingClientRect().height;
                 if (!listFits || resting !== listEnd) { workspace.remove(); throw Error('Incorrect workspace insets'); }
 
                 // Assert against WebKit's visible bottom including the input
@@ -140,7 +147,7 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 const aligned = () => {
                     const visible = window.visualViewport;
                     const rect = frame.getBoundingClientRect();
-                    return end(pane) === 0 && visible.height < innerHeight &&
+                    return end(pane) === 0 && visible.height < fullHeight &&
                         Math.abs(rect.top - visible.offsetTop) <= 1 &&
                         Math.abs(rect.bottom - visible.offsetTop - visible.height) <= 1 &&
                         Math.abs(rect.bottom - box.getBoundingClientRect().bottom - end(wrap)) <= 1;

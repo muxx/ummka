@@ -49,6 +49,23 @@ test("docked keyboard follows focus panning without reserving space when it clos
     controller.abort();
   }
 });
+test("the keyboard can shrink both innerHeight and the visual viewport", () => {
+  const { viewport, controller } = scope();
+  const layout = vi.spyOn(root, "clientHeight", "get").mockReturnValue(844);
+  try {
+    vi.stubGlobal("innerHeight", 448);
+    viewport.height = 448;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(geometry()).toEqual([true, "0px", "448px"]);
+    layout.mockReturnValue(448);
+    window.dispatchEvent(new Event("resize"));
+    expect(geometry()).toEqual([false, "", ""]);
+  } finally {
+    layout.mockRestore();
+    controller.abort();
+  }
+});
+
 test("rotation, zoom and teardown leave no stale keyboard offset", () => {
   const { viewport, controller } = scope();
   viewport.height = 280;
