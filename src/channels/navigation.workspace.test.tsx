@@ -397,7 +397,19 @@ test.skipIf(targetPlatform !== "ios").each([undefined, false, true])(
     expect(draft.value).toBe("Not sent");
 
     const menu = { name: "Open channels" };
+    const swipe = () => fireEvent(window, new Event("ummka-edge-back"));
     expect(Boolean(screen.queryByRole("button", menu))).toBe(!pad);
+    expect(document.documentElement.dataset.iosBack).toBe("list");
+    swipe();
+    expect(document.documentElement.dataset.iosBack).toBe("back");
+    expect(screen.getByRole("button", { name: "Close channels" })).toBe(
+      document.activeElement,
+    );
+    swipe();
+    expect(document.activeElement).toBe(
+      pad ? opener : screen.getByRole("button", menu),
+    );
+    expect(draft.value).toBe("Not sent");
     fireEvent.click(pad ? opener : screen.getByRole("button", menu));
     fireEvent.click(screen.getByRole("button", { name: "Design" }));
     const channel = within(await screen.findByRole("main", { name: "Design" }));
@@ -407,9 +419,10 @@ test.skipIf(targetPlatform !== "ios").each([undefined, false, true])(
     fireEvent.click(open);
     fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
     expect(document.activeElement).toBe(open);
-    fireEvent.click(channel.getByRole("button", { name: /^Back/ }));
+    swipe();
     await screen.findByRole("main", { name: "Home" });
     resize(741);
+    swipe();
     expect(screen.queryByRole("button", { name: "Close channels" })).toBeNull();
   },
 );

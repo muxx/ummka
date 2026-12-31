@@ -107,6 +107,11 @@
     [self waitForExpectationsWithTimeout:10 handler:nil];
     XCTAssertTrue(typed.exists);
 
+    XCUICoordinate *edge = [[app coordinateWithNormalizedOffset:CGVectorMake(0, 0.4)]
+        coordinateWithOffset:CGVectorMake(8, 0)];
+    [edge pressForDuration:0.05 thenDragToCoordinate:[edge coordinateWithOffset:CGVectorMake(215, 0)]];
+    XCTAssertTrue([app.buttons[@"Edge returned"] waitForExistenceWithTimeout:10], @"%@", app.debugDescription);
+
     // iPhone 17 has horizontal safe areas in landscape. The same workspace
     // must return to the portrait edges without recreating the editor.
     if (CGRectGetWidth(app.frame) < 520) {

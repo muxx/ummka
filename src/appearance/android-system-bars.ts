@@ -107,7 +107,7 @@ export function syncAndroidSystemBars() {
       !visibleScreen.open &&
       visibleScreen.returnValue !== "navigate";
     const pane = document.querySelector<HTMLElement>(".channels-panes");
-    const route = pane?.dataset.androidRoute;
+    const route = pane?.dataset.mobileRoute;
     const returnedToOpener =
       returning && route !== undefined && route === openerRoute;
     visibleScreen = screen;

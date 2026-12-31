@@ -496,10 +496,11 @@ export function ImageStage({
         dismiss();
       }
     };
-    const cancel = (e: PointerEvent) => {
+    const cancel = (e: Event) => {
       lastTap = undefined;
       backgroundRelease = undefined;
-      points.delete(e.pointerId);
+      if (e instanceof PointerEvent) points.delete(e.pointerId);
+      else points.clear();
       pinched = true;
     };
     if (external) box.addEventListener("wheel", wheel, { passive: false });
@@ -526,6 +527,7 @@ export function ImageStage({
     box.addEventListener("pointermove", move);
     box.addEventListener("pointerup", up);
     box.addEventListener("pointercancel", cancel);
+    box.addEventListener("ummka-edge-drag", cancel);
     box.addEventListener("click", click);
     box.addEventListener("dblclick", doubleClick);
     return () => {
@@ -538,6 +540,7 @@ export function ImageStage({
       box.removeEventListener("pointermove", move);
       box.removeEventListener("pointerup", up);
       box.removeEventListener("pointercancel", cancel);
+      box.removeEventListener("ummka-edge-drag", cancel);
       box.removeEventListener("click", click);
       box.removeEventListener("dblclick", doubleClick);
     };

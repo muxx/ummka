@@ -21,8 +21,9 @@
   background: var(--topbar);
   color: var(--text);
 }
-.channels-frame[data-android] {
+.channels-frame[data-mobile] {
   --bar-safe-top: env(safe-area-inset-top);
+  --list-safe-end: env(safe-area-inset-bottom);
   padding-block-start: 0;
 }
 .channels-frame button {
@@ -43,7 +44,7 @@
   padding-inline: var(--bar-inset) max(16px, var(--pane-inset-right));
   background:
     radial-gradient(
-      160px 46px at 31px 0,
+      160px calc(46px + var(--bar-safe-top)) at 31px 0,
       #81c79d5c,
       #66b29842 36%,
       #388b8421 70%,
@@ -732,15 +733,65 @@
   }
 }
 
-/* The iOS keyboard covers part of the layout viewport. Resize the same
-   frame so channel and thread keep their scroll nodes and focused editor. */
+/* Keep the gesture strip inside scrolling lists. A hidden route must
+   never take the safe area away from the active channel composer. */
+.channels-frame[data-mobile]
+  :is(.channels-sidebar, .post-collection-pane, .mentions-pane),
+.channels-frame[data-mobile]
+  .channels-conversation:has(
+    .workspace-conversation-route:not([hidden]) > .thread-inbox,
+    .channels-conversation-body > .working-drafts-viewport
+  ),
+.channels-frame[data-mobile]
+  .search-drawer-layer[data-layout="screen"]:has(.search-result-list) {
+  padding-block-end: 0;
+}
+.channels-frame[data-mobile]
+  :is(
+    .channels-sidebar > .channels-pane-body,
+    .inbox-scroll,
+    .collection-rows,
+    .search-result-list
+  ) {
+  scroll-padding-block-end: var(--list-safe-end);
+}
+.channels-frame[data-mobile]
+  :is(
+    .channels-sidebar > .channels-pane-body,
+    .inbox-scroll,
+    .reactions-pane .collection-rows,
+    .working-drafts-viewport > .collection-rows
+  ) {
+  box-sizing: border-box;
+  padding-block-end: var(--list-safe-end);
+}
+.channels-frame[data-mobile]
+  :is(.post-collection-pane, .mentions-pane:not(.reactions-pane))
+  .collection-rows {
+  padding-block-end: calc(13px + var(--list-safe-end));
+}
+.channels-frame[data-mobile] .search-result-list:not([data-first-read]) {
+  padding-block-end: max(32px, var(--list-safe-end));
+}
+
+/* WebKit can pan the document after focus without another resize.
+   Keep the workspace tied to the layout viewport, like fixed notices. */
 :root[data-ios-keyboard] .channels-frame {
-  top: var(--ios-visible-top);
+  position: fixed;
+  inset-inline: 0;
+  top: var(--ios-fixed-top);
   height: var(--ios-visible-height);
+  --list-safe-end: 0px;
+}
+:root[data-ios-keyboard]
+  :where(.workspace-window[data-ios-phone])
+  .channels-frame {
+  left: env(safe-area-inset-left);
+  right: env(safe-area-inset-right);
 }
 :root[data-ios-keyboard]
   .channels-frame
-  :is(.channels-sidebar, .channels-conversation, .channels-thread) {
+  :is(.channels-conversation, .channels-thread) {
   padding-block-end: 0;
 }
 .channels-frame[data-mobile]:not([data-android]) .draft-box textarea {
@@ -752,6 +803,9 @@
 /* Reserve space for both bars, composer controls, one line of input
    and three lines of history. Larger text also increases the heading. */
 @container ios-typing (height < calc(200px + 7rem)) {
+  .channels-panes {
+    margin-block-start: var(--bar-safe-top);
+  }
   .channels-bar {
     display: none;
   }

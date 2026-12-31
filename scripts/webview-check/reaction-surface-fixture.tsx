@@ -2,12 +2,14 @@ import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { observeKeyboardNavigation } from "../../src/appearance/keyboard-navigation.ts";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
+import { isMobile } from "../../src/build-platform.ts";
 import { ChannelBookmarksPanel } from "../../src/channels/ChannelBookmarksPanel.tsx";
 import { useCompactChannelField } from "../../src/channels/ChannelFieldText.tsx";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { CollectionChannelMenu } from "../../src/channels/CollectionChannelMenu.tsx";
 import { createChannelBookmarkWrites } from "../../src/channels/channel-bookmark-writes.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { PostExcerptAction } from "../../src/channels/PostExcerptAction.tsx";
 import { ProfileCardProvider } from "../../src/channels/ProfileCardProvider.tsx";
 import { PublishedMentionProfiles } from "../../src/channels/PublishedMention.tsx";
 import { PublishedLinkNavigation } from "../../src/channels/PublishedPostLink.tsx";
@@ -74,7 +76,7 @@ const post = {
   isPinned: false,
   type: "",
   hashtags: "",
-  message: title,
+  message: params.has("task") ? "- [ ] Review" : title,
   messageSource: null,
   rootId: null,
   fromWebhook: false,
@@ -579,6 +581,8 @@ function Menus({ menu }: { menu: string }) {
 
 const mode = params.get("theme") === "dark" ? "dark" : "light";
 applyPalette(document.documentElement, mode, resolvePalette(mode));
+document.documentElement.toggleAttribute("data-mobile-ui", isMobile);
+document.getElementById("root")?.toggleAttribute("data-mobile", isMobile);
 observeKeyboardNavigation(window);
 const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");
@@ -592,6 +596,19 @@ createRoot(mount).render(
       <Menus menu={menu} />
     </PublishedLinkNavigation>
   ) : (
-    <Fixture />
+    <>
+      <Fixture />
+      {params.has("task") && (
+        <PostExcerptAction
+          postId={postId}
+          className="collection-result"
+          current={false}
+          disabled={false}
+          open={noChange}
+        >
+          <span className="collection-excerpt">Release checklist</span>
+        </PostExcerptAction>
+      )}
+    </>
   ),
 );

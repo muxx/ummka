@@ -1987,7 +1987,44 @@ try {
       () => point("dialog.collection-channel-sheet[open]"),
       "the compact Android channel title opens its modal sheet",
     );
-    const excerpt = ".post-actions-dialog[open] .post-actions-excerpt";
+    const heading = ".post-actions-dialog[open] .post-actions-heading h2";
+    const selectWord = async (word: Point) => {
+      for (const clickCount of [1, 2]) {
+        for (const type of ["mousePressed", "mouseReleased"])
+          await cdp("Input.dispatchMouseEvent", {
+            type,
+            ...word,
+            button: "left",
+            clickCount,
+          });
+      }
+    };
+    await load("light", androidAddress.port, { task: "1" });
+    const check = await evaluate((selector) => {
+      const label = document.querySelector(selector);
+      if (!label?.lastChild) throw Error("Missing task label");
+      const range = document.createRange();
+      range.selectNodeContents(label.lastChild);
+      const { left, top, height } = range.getBoundingClientRect();
+      return { x: left + 10, y: top + height / 2 };
+    }, `${channel} .post-task label`);
+    await selectWord(check);
+    assert.equal(
+      await evaluate(() => document.getSelection()?.toString().trim(), null),
+      "Review",
+    );
+    assert.equal(
+      await evaluate(() => {
+        const excerpt = document.querySelector(
+          ".post-excerpt-label .collection-excerpt",
+        );
+        if (!excerpt) throw Error("Missing excerpt");
+        const selection = document.getSelection();
+        selection?.selectAllChildren(excerpt);
+        return selection?.toString();
+      }, null),
+      "Release checklist",
+    );
     const checkHold = async (source: string, text: string) => {
       const target = await waitFor(() => point(source), source);
       await touch("touchStart", [target]);
@@ -2001,28 +2038,36 @@ try {
           );
         }, text);
       assert.equal(await canSelect(), false, text);
-      if (text === excerpt) {
+      if (text === heading) {
         const word = await evaluate((selector) => {
           const label = document.querySelector(selector);
-          if (!label) throw Error("Missing message excerpt");
+          if (!label) throw Error("Missing menu heading");
           const { left, top, height } = label.getBoundingClientRect();
           return { x: left + 12, y: top + height / 2 };
         }, text);
-        for (const clickCount of [1, 2]) {
-          for (const type of ["mousePressed", "mouseReleased"])
-            await cdp("Input.dispatchMouseEvent", {
-              type,
-              ...word,
-              button: "left",
-              clickCount,
-            });
-        }
+        await selectWord(word);
         assert.equal(
           await evaluate(
             () => document.getSelection()?.toString().trim(),
             null,
           ),
-          "Release",
+          "",
+          "a press on the header cannot select the label",
+        );
+        assert.equal(
+          await evaluate(() => {
+            const menu = document.querySelector(".post-actions-dialog[open]");
+            return (
+              !!menu &&
+              !menu.querySelector(
+                ".post-actions-avatar, .post-actions-byline, .post-actions-excerpt, time",
+              ) &&
+              [...menu.querySelectorAll("button")].every(
+                (button) => getComputedStyle(button).userSelect === "none",
+              )
+            );
+          }, null),
+          true,
         );
         assert.equal(
           await canSelect(),
@@ -2038,7 +2083,24 @@ try {
     await load("light", androidAddress.port);
     await checkHold(neutral(channel), ".post-reaction-people[open] h2");
     await load("light", androidAddress.port);
-    await checkHold(`${channel} .published-post`, excerpt);
+    await checkHold(`${channel} .published-post`, heading);
+    // The selection guard has expired. A second hold tests the CSS alone.
+    const titlePoint = await waitFor(() => point(heading), heading);
+    await touch("touchStart", [titlePoint]);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await touch("touchEnd", []);
+    assert.equal(
+      await evaluate((selector) => {
+        const title = document.querySelector(selector);
+        return (
+          !!title &&
+          getComputedStyle(title).webkitUserSelect === "none" &&
+          !document.getSelection()?.toString()
+        );
+      }, heading),
+      true,
+      "the open sheet heading stays unselectable on the next press",
+    );
     await tap(".post-actions-dialog[open] .post-reaction-palette");
     const emoji =
       '.composer-emoji-picker[open] [role="gridcell"][data-name="wave"]';

@@ -87,6 +87,18 @@ For the bulk read action in Threads, name the selected team and explain that thr
 
 Review the real entry point in Android, iPhone and narrow desktop prototype modes. Check focus, cancellation and short heights. Verify system insets, Back gestures and the keyboard on the built mobile app. [Mobile surface roles and examples](https://github.com/muxx/ummka-docs/blob/773cccf7/prototypes/mobile-overlay-roles.md)
 
+### Touch on Android and iOS
+
+Apply these rules to phones and tablets, including wide windows and menus rendered outside the workspace. A narrow desktop window keeps its desktop interactions.
+
+- Keep message rows clear on tap, hold, scroll and release. Opening a menu must leave the row unchanged. Apply this to channels, threads, search, mentions, reactions, saved and pinned posts and draft lists. Preserve the current item, the highlight after jumping to a message and the focus ring for keyboard navigation.
+- Keep control labels, tabs, menu headings and commands out of text selection. A menu can open under the finger that triggered it. Releasing that finger must neither select a label nor run a command. Preserve selection and copying in readable content, and native editing in fields.
+- Give the message menu a title and a Close button. Omit the avatar, author, timestamp and excerpt. Keep the same actions available from a hold and the ellipsis.
+- Extend the background behind system bars. Keep controls clear of cutouts. Let lists scroll to the screen edge and stop the final item above the home indicator. Count the keyboard inset once. Keep the focused editor and its actions visible.
+- Route Back through the same navigation decision as the visible control. On iOS, start at the left edge and show the destination before release. Leave vertical scrolling, selection and horizontal content gestures alone. Cancelling must preserve the draft, focus and reading position.
+
+Check a tap, a hold through release, dismissal and a second deliberate tap. Test a long grouped message and a short one, then copy text from the editor. Repeat with a keyboard and enlarged text in both themes.
+
 ## Interaction and motion
 
 - Resolve keyboard shortcuts against the commands available in the focused control before using the physical key. Preserve native editing commands in text fields. Match the character first, then use `KeyboardEvent.code` for another alphabet or a symbol produced by a modifier. Leave IME composition and AltGr to the system. Test the same chord in the editor and on a workspace button with Latin and non-Latin layouts and a remapped layout such as Dvorak. Check the [native layout](build-from-source.md#webview-compatibility) when the OS translates the keys. Keep the desktop shortcut list in Settings in sync with the active platform and account preferences.
@@ -114,7 +126,7 @@ Review the real entry point in Android, iPhone and narrow desktop prototype mode
 - Use the pointer release position to decide where a tap ended. A browser-generated touch click can carry the press position. Verify a short touch drag from the backdrop into the sheet with browser-generated touch input.
 - Keep an open popover anchored as the desktop window resizes. When a mobile layout changes presentation, preserve the current input and focus. When a picker resizes, keep a visible highlight in view and preserve the scroll position if the user has scrolled past it.
 - The channel switcher opens conversations and accepts pasted message links. On desktop, choosing a conversation focuses its draft. The header search finds messages and files on submit. Show results beside the conversation on desktop and on a separate screen on a phone. Preserve the draft and reading position. After stepping through matches, Back returns to the results at the last opened match.
-- Give the current row a persistent fill and a second cue, such as a change in label weight. Use a distinct hover fill so a neighboring row stays distinguishable. Keep the keyboard focus outline visible over both states. Vertical accent bars are prohibited as selection markers.
+- Give the current row a persistent fill and a second cue, such as a change in label weight. On desktop, use a distinct hover fill so a neighboring row stays distinguishable. Keep the keyboard focus outline visible over both states. Vertical accent bars are prohibited as selection markers.
 - Pair meaningful colors with another cue, such as a shape for presence or a count for mentions. Unread activity has its own indicator so readers can see which other conversations have new messages.
 - Pause presence watches in reading areas and conversation lists covered by a full-screen surface. Keep watching exposed areas and resume covered areas when the surface closes. Verify through the normal entry and dismissal controls with a peer whose presence can be observed independently of the account badge.
 - Mark full-screen workspace dialogs with `data-covers-viewport`. `WindowDialog` sets the marker for mobile screen presentations. Media and reader dialogs declare viewport coverage on desktop too. A responsive dialog updates the marker as it moves between anchored and full-screen layouts. Only an open dialog can cover the workspace. [Search and attachment coverage test](../src/channels/SidebarConversationRow.test.tsx)
@@ -170,7 +182,7 @@ Use the same populated channel in both appearances. Include Cyrillic and Latin t
 
 - Desktop supports [80%, 90%, 100%, 110% and 125%](../src/desktop/zoom.ts). For changes to layout, focus, hit targets or scrolling, exercise the affected path at 100% and 125%. For a change to shared sizing or zoom itself, cover all five steps. Use the app's zoom control for native checks. Record any simulated scale separately.
 - Check long labels, wrapping, keyboard focus and pointer targets at the narrowest affected width. At 125%, include a 400-point desktop window when checking the compact layout. Keep the primary action and focused text reachable. Change zoom with the view open, then reset it and check the reading position.
-- On Android, repeat the affected path with default and enlarged system text. Check the touch targets and the focused field with the keyboard open. A narrower viewport, higher pixel density and larger text exercise different behavior.
+- On Android and iOS, repeat the affected path with default and enlarged system text. Check the touch targets and the focused field with the keyboard open. A narrower viewport, higher pixel density and larger text exercise different behavior.
 - For scrolling and motion, check intermediate frames at fractional zoom. Test a reader at the end and one who scrolls away, reverses direction and stops one physical pixel short. Update a neighboring row during the transition. Keep the selected message or manual reading anchor stable. A reader following the end should reach the actual limit even when rounded CSS heights stay unchanged. Cover these cases with regression tests when changing scroll calculations.
 
 ## macOS notifications

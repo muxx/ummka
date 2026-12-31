@@ -27,13 +27,13 @@
 .received-row + .received-row {
   border-block-start: 1px solid var(--divider);
 }
-.received-row:hover {
+:where(:root:not([data-mobile-ui])) .received-row:hover {
   background: var(--row-hover);
 }
 .received-row[aria-current="true"] {
   background: var(--row-selected);
 }
-.received-row[aria-current="true"]:hover {
+:where(:root:not([data-mobile-ui])) .received-row[aria-current="true"]:hover {
   background: color-mix(in srgb, var(--accent) 8%, var(--row-selected));
 }
 .received-row:focus-visible {

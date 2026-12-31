@@ -70,7 +70,8 @@
     padding-block-end: var(--timeline-group-end);
   }
 }
-.timeline-post[data-continuation]:focus-within:not([data-post-arrival]) {
+:where(:root:not([data-mobile-ui]))
+  .timeline-post[data-continuation]:focus-within:not([data-post-arrival]) {
   background: var(--message-hover);
 }
 .timeline-continuation-time {
@@ -376,14 +377,14 @@
   .timeline-post[data-has-post-menu] {
     padding-inline-end: 44px;
   }
-  [data-android]
+  [data-mobile]
     .timeline-post[data-has-post-menu]:not([data-continuation]):not(
       [data-keep-menu-column]
     ) {
     --header-menu-space: calc(44px - var(--timeline-message-gutter));
     padding-inline-end: var(--timeline-message-gutter);
   }
-  [data-android]
+  [data-mobile]
     .timeline-post:not([data-continuation])[data-has-post-menu]
     > .timeline-post-body
     > header {
@@ -416,7 +417,7 @@
   .timeline-post[data-parked-thread] button.timeline-post-actions {
     background: var(--message-hover);
   }
-  [data-android] .timeline-post button.timeline-post-actions {
+  [data-mobile] .timeline-post button.timeline-post-actions {
     inset-block-end: auto;
     block-size: 32px;
     align-items: center;
@@ -431,7 +432,7 @@
     width: 24px;
     height: 24px;
   }
-  [data-android] .timeline-post .timeline-post-actions > svg {
+  [data-mobile] .timeline-post .timeline-post-actions > svg {
     width: 20px;
     height: 20px;
   }

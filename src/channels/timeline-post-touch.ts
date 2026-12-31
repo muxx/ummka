@@ -154,7 +154,7 @@ export function createTimelinePostTouch(
         !press.selected &&
         hit.row.querySelector(action)
       ) {
-        preventSelectionDuringTouch(event.nativeEvent);
+        preventSelectionDuringTouch(event.nativeEvent, cancel);
         press.timer = setTimeout(showMenu, 200);
       }
     },

@@ -43,7 +43,7 @@
 }
 
 @media (hover: hover) {
-  .working-draft-row-button:hover {
+  :where(:root:not([data-mobile-ui])) .working-draft-row-button:hover {
     background: var(--row-hover);
   }
 }

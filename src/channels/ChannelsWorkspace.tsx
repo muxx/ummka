@@ -4142,6 +4142,10 @@ export function ChannelsWorkspace({
     sourceVisit?.rootId ||
     // A compact Directory opens from the navigation page. Its launcher owns focus.
     (sourceVisit?.focusId && !(compact && directoryOpen));
+  const showInboxNavigation =
+    inbox.visible && compact && page !== "navigation"
+      ? () => setPage("navigation")
+      : null;
   const back = workspaceBack({
     settings: settingsOpen ? () => setSettingsOpen(null) : null,
     menu: channelMenuOpen ? leaveChannelMenu : null,
@@ -4155,10 +4159,7 @@ export function ChannelsWorkspace({
     files: filesBack,
     pinsFromInfo: pinsFromInfo ? backFromPins : null,
     inboxThread: selection ? closeInboxThread : null,
-    inboxList:
-      inbox.visible && compact && page !== "navigation"
-        ? () => setPage("navigation")
-        : null,
+    inboxList: showInboxNavigation,
     reading: readingBackVisible ? backToReading : null,
     section:
       currentSection && !selection && page === "conversation"
@@ -4204,7 +4205,7 @@ export function ChannelsWorkspace({
   });
   const globalAction = back.global;
   const openDrawer =
-    isAndroid && compact && page === "conversation" && chosen && !inbox.visible
+    isMobile && compact && page === "conversation" && chosen && !inbox.visible
       ? () => {
           const opener = bearButton.current;
           if (opener) openChannelDrawer(opener);
@@ -4228,6 +4229,9 @@ export function ChannelsWorkspace({
         ? runBack
         : null,
     runGlobal,
+    (globalAction ? globalAction === showInboxNavigation : openDrawer)
+      ? "list"
+      : "back",
   );
   useLinkDestination({
     host,

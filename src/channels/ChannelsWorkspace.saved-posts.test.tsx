@@ -167,7 +167,17 @@ test.each([
         name: "Message actions",
       });
       const excerpt = sheet.querySelector(".post-actions-excerpt");
-      expect(excerpt?.textContent ?? null).toBe(expected);
+      expect(excerpt?.textContent ?? null).toBe(isMobile ? null : expected);
+      if (isMobile) {
+        expect(sheet.querySelector(".post-actions-heading")?.textContent).toBe(
+          "Message actions",
+        );
+        expect(
+          sheet.querySelector(
+            ".post-actions-avatar, .post-actions-byline, .post-actions-compact-timestamp",
+          ),
+        ).toBeNull();
+      }
       fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
       await waitFor(() => expect(document.activeElement).toBe(trigger));
     }
