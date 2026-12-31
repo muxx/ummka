@@ -54,6 +54,33 @@ test("the starting coordinates stay fixed when the touch object changes", () => 
   expect(back).toHaveBeenCalledTimes(1);
 });
 
+test("a short flick uses the last 80ms, excluding initial hesitation", () => {
+  const clock = vi
+    .spyOn(Event.prototype, "timeStamp", "get")
+    .mockReturnValue(0);
+  try {
+    start();
+    clock.mockReturnValue(65);
+    move(15);
+    clock.mockReturnValue(115);
+    move(16);
+    clock.mockReturnValue(145);
+    move(46);
+    clock.mockReturnValue(150);
+    finish(46);
+    expect(back).toHaveBeenCalledTimes(1);
+
+    start();
+    clock.mockReturnValue(160);
+    move(68);
+    clock.mockReturnValue(260);
+    finish(68);
+    expect(back).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test("ordinary scrolling, controls, a short pull and a reversed drag stay put", () => {
   start(21);
   expect(move(170)).toBe(true);

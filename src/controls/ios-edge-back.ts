@@ -52,6 +52,7 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
     let mark: HTMLElement | undefined;
     let peak = 0;
     const started = event.timeStamp;
+    const samples: { x: number; time: number }[] = [];
     function move(e: TouchEvent) {
       const touch = e.touches[0];
       if (
@@ -78,6 +79,9 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
         mark.showPopover?.();
       }
       e.preventDefault();
+      while (samples.length && e.timeStamp - samples[0].time > 80)
+        samples.shift();
+      samples.push({ x: touch.clientX, time: e.timeStamp });
       peak = Math.max(dx, peak);
       mark.style.top = `${Math.max(30, Math.min(view.innerHeight - 30, startY))}px`;
       mark.style.left = `${8 + (Math.min(1, dx / 72) - 1) * 56}px`;
@@ -86,13 +90,17 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
     function finish(e: TouchEvent) {
       const last = e.changedTouches[0];
       const dx = last.clientX - startX;
+      const recent = samples.find((point) => e.timeStamp - point.time <= 80);
+      const elapsed = recent ? e.timeStamp - recent.time : 0;
+      const flick =
+        recent && elapsed > 0 && last.clientX - recent.x >= elapsed * 0.5;
       const commit =
         mark &&
         last.identifier === identifier &&
         e.touches.length === 0 &&
         dx >= peak - 16 &&
         dx > Math.abs(last.clientY - startY) &&
-        (dx >= 72 || (dx >= 32 && dx >= (e.timeStamp - started) * 0.5)) &&
+        (dx >= 72 || (dx >= 32 && flick)) &&
         stillCurrent();
       cancel();
       if (commit) {
