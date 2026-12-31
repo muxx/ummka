@@ -8,7 +8,9 @@ test -n "$interface"
 network_available() {
     curl --head --silent --show-error --output /dev/null "$@" https://github.com/robots.txt
 }
-network_available --max-time 5
+# Only the online baseline may retry a transient timeout. Each isolation
+# probe below must still fail on its first successful external request.
+network_available --max-time 5 --retry 2 --retry-max-time 15
 if [[ -n ${CM_BUILD_ID:-} ]]; then
     # Taking down the interface also disconnects Codemagic's control session.
     # Refuse new external connections for the build user in a private PF anchor.

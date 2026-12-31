@@ -530,6 +530,12 @@ switch (ARGV[1]) {
       Gdk.DragAction.COPY,
     );
     const [mode, marker, ...paths] = ARGV.slice(2);
+    button.connect("pressed", () => {
+      GLib.file_set_contents(marker + ".pressed", "pressed");
+    });
+    button.connect("drag-begin", () => {
+      GLib.file_set_contents(marker + ".started", "dragging");
+    });
     // The target reads URIs during hover. Keep the source alive until GTK
     // completes the drop or cancels the rejected web link.
     button.connect("drag-end", () => {
@@ -633,6 +639,8 @@ switch (ARGV[1]) {
       marker + ".requested",
       marker + ".reply",
       marker + ".ended",
+      marker + ".started",
+      marker + ".pressed",
     ];
     const drag = (mode, files) => {
       for (const receipt of receipts) GLib.unlink(receipt);
