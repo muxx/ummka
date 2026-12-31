@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { isAndroid, isMobile, usesCommandKey } from "../build-platform.ts";
+import { isMobile, usesCommandKey } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { visibleSidebar } from "../mattermost/sidebar-rows.ts";
@@ -785,7 +785,7 @@ export function WorkspaceSidebar({
         createPortal(
           <div
             className="sidebar-drag-ghost"
-            data-android={isAndroid || undefined}
+            data-mobile={isMobile || undefined}
             data-surface="navigation"
             aria-hidden="true"
             inert

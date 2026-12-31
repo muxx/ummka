@@ -4,15 +4,15 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { TimelineDays } from "./TimelineDays.tsx";
 
-const platform = vi.hoisted(() => ({ android: false }));
+const platform = vi.hoisted(() => ({ mobile: false }));
 vi.mock("../build-platform.ts", () => ({
-  get isAndroid() {
-    return platform.android;
+  get isMobile() {
+    return platform.mobile;
   },
 }));
 afterEach(() => {
   cleanup();
-  platform.android = false;
+  platform.mobile = false;
 });
 
 const midnight = Date.UTC(2026, 10, 29);
@@ -181,14 +181,14 @@ test("uses the observed AI source and requires a full heading when the source ha
   expect(continued()).toEqual([false, false, false, true, false, false]);
 });
 
-test("Android holds both bot headings and waits for an unknown profile", () => {
+test("Mobile holds both bot headings and waits for an unknown profile", () => {
   const first = post("first", midnight);
   const next = post("next", midnight + 1);
   const rows = [first, next];
   const bot = () => ({ name: "Builder", isBot: true });
   const { rerender } = render(timeline(rows, { author: bot }));
   expect(continued()).toEqual([false, true]);
-  platform.android = true;
+  platform.mobile = true;
   rerender(timeline(rows, { author: bot }));
   expect(continued()).toEqual([false, false]);
   rerender(timeline(rows, { author: () => undefined }));

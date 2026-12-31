@@ -6,7 +6,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { isAndroid } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
@@ -239,11 +239,7 @@ function continues(
     return false;
   const before = previous.aiAttribution;
   const current = post.aiAttribution;
-  if (
-    !before ||
-    !current ||
-    (isAndroid && author(post.userId)?.isBot !== false)
-  )
+  if (!before || !current || (isMobile && author(post.userId)?.isBot !== false))
     return false;
   return current.kind === "none"
     ? before.kind === "none"

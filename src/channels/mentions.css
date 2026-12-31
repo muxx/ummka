@@ -79,10 +79,10 @@
 }
 
 @media (width <= 740px) {
-  [data-android] .mention-result {
+  [data-mobile] .mention-result {
     align-items: flex-start;
   }
-  [data-android] .mention-result-copy > small {
+  [data-mobile] .mention-result-copy > small {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;

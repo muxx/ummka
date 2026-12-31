@@ -211,15 +211,15 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   height: 100%;
   object-fit: contain;
 }
-[data-android] .published-card-image[data-image-frame] {
+[data-mobile] .published-card-image[data-image-frame] {
   min-width: 44px;
   min-height: 44px;
 }
-[data-android] .published-card-image[data-markdown-image] img {
+[data-mobile] .published-card-image[data-markdown-image] img {
   max-width: var(--image-width);
   max-height: var(--image-height-limit);
 }
-[data-android] .published-card-image-retry {
+[data-mobile] .published-card-image-retry {
   min-width: 44px;
   min-height: 44px;
 }
