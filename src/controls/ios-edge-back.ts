@@ -39,6 +39,11 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       doc.querySelector(".channels-panes")?.getAttribute("data-mobile-route");
     const route = currentRoute();
     const action = root.dataset.iosBack;
+    const stillCurrent = () =>
+      action === root.dataset.iosBack &&
+      route === currentRoute() &&
+      dialog === openDialog() &&
+      doc.getSelection()?.isCollapsed !== false;
     const controller = new AbortController();
     drag = controller;
     const options = { capture: true, signal: controller.signal };
@@ -50,11 +55,13 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       if (
         e.touches.length !== 1 ||
         touch.identifier !== first.identifier ||
-        !e.cancelable
+        !e.cancelable ||
+        !stillCurrent()
       )
         return cancel();
       const dx = touch.clientX - first.clientX;
       const dy = Math.abs(touch.clientY - first.clientY);
+      if (dx < peak - 16) return cancel();
       if (!mark) {
         if (Math.max(Math.abs(dx), dy) < 6) return;
         if (dx <= dy || e.timeStamp - started > 300) return cancel();
@@ -70,10 +77,7 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
       peak = Math.max(dx, peak);
       mark.style.top = `${Math.max(30, Math.min(view.innerHeight - 30, first.clientY))}px`;
       mark.style.left = `${8 + (Math.min(1, dx / 72) - 1) * 56}px`;
-      mark.toggleAttribute(
-        "data-armed",
-        dx >= 72 && dx >= peak - 16 && dx > dy,
-      );
+      mark.toggleAttribute("data-armed", dx >= 72 && dx > dy);
     }
     function finish(e: TouchEvent) {
       const last = e.changedTouches[0];
@@ -85,10 +89,7 @@ export function observeIosEdgeBack(view: Window, signal: AbortSignal) {
         dx >= peak - 16 &&
         dx > Math.abs(last.clientY - first.clientY) &&
         (dx >= 72 || (dx >= 32 && dx >= (e.timeStamp - started) * 0.5)) &&
-        dialog === openDialog() &&
-        doc.getSelection()?.isCollapsed !== false &&
-        action === root.dataset.iosBack &&
-        route === currentRoute();
+        stillCurrent();
       cancel();
       if (commit) {
         e.preventDefault();

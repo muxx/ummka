@@ -80,6 +80,8 @@ test("another finger, a modal, rotation or teardown cancels the gesture", () => 
   start();
   move(165);
   document.body.appendChild(document.createElement("dialog")).open = true;
+  expect(move(170)).toBe(true);
+  expect(document.querySelector(".ios-edge-back")).toBeNull();
   finish();
   start();
   move(165);
@@ -100,9 +102,15 @@ test("the list cue arms, disarms on reversal and cannot follow a new route", () 
   const mark = document.querySelector(".ios-edge-back[data-list]");
   expect(mark?.hasAttribute("data-armed")).toBe(true);
   move(55);
-  expect(mark?.hasAttribute("data-armed")).toBe(false);
-  move(170);
+  expect(mark?.isConnected).toBe(false);
+  expect(move(90)).toBe(true);
+  finish(90);
+  expect(back).not.toHaveBeenCalled();
+  start();
+  move(90);
   pane.dataset.mobileRoute = "second";
+  expect(move(170)).toBe(true);
+  expect(document.querySelector(".ios-edge-back")).toBeNull();
   finish();
   expect(back).not.toHaveBeenCalled();
 });
