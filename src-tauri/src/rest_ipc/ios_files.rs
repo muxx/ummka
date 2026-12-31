@@ -9,6 +9,13 @@ const POST: &str = "pppppppppppppppppppppppppp";
 static REQUESTS: AtomicU8 = AtomicU8::new(0);
 
 pub(crate) fn response(request: &reqwest::Request) -> Result<reqwest::Response, TransportError> {
+    // The WebView restores the previous sign-in test's installation on launch.
+    // Reject its public profile refresh without consuming a signed file step.
+    if request.url().host_str() == Some("methods.example.test")
+        && !request.headers().contains_key("authorization")
+    {
+        return Err(TransportError::Network);
+    }
     let step = REQUESTS.fetch_add(1, Ordering::SeqCst);
     let unexpected = || {
         REQUESTS.store(100, Ordering::SeqCst);
