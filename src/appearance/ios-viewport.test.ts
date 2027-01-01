@@ -248,7 +248,9 @@ test("iOS focuses only a tapped docked draft before WebKit can pan the window", 
     vi.stubGlobal("scrollTo", scroll);
     vi.stubGlobal("scrollY", 396);
     viewport.height = 448;
-    window.dispatchEvent(new Event("focus"));
+    viewport.dispatchEvent(new Event("resize"));
+    expect(scroll).not.toHaveBeenCalled();
+    document.dispatchEvent(new Event("visibilitychange"));
     expect(scroll).toHaveBeenCalledWith(0, 0);
     viewport.scale = 2;
     viewport.dispatchEvent(new Event("scroll"));

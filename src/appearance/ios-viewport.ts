@@ -5,6 +5,8 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
   if (!viewport || signal.aborted) return;
   const root = view.document.documentElement;
   observeDraftTaps(view, signal);
+  const transitionMs = 500;
+  let restoringUntil = 0;
   const reset = () => {
     root.removeAttribute("data-ios-keyboard");
     root.style.removeProperty("--ios-visible-height");
@@ -32,7 +34,11 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
     root.toggleAttribute("data-ios-keyboard", true);
     // On foregrounding, undo WebKit's document scroll before it moves
     // the editor under the keyboard accessory. The feed scrolls independently.
-    if (view.scrollY > 0 && view.document.activeElement?.closest(".draft-box"))
+    if (
+      view.performance.now() < restoringUntil &&
+      view.scrollY > 0 &&
+      view.document.activeElement?.closest(".draft-box")
+    )
       view.scrollTo(0, 0);
     const previous =
       parseFloat(root.style.getPropertyValue("--ios-fixed-top")) || 0;
@@ -46,11 +52,13 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
   // UIKit may finish the keyboard or foreground animation without
   // sending another resize. Stop sampling once the transition is over.
   let frame: number | undefined;
-  const resume = () => {
+  const resume = (event: Event) => {
+    const until = view.performance.now() + transitionMs;
+    if (event.type === "visibilitychange" && !view.document.hidden)
+      restoringUntil = until;
     if (frame !== undefined) view.cancelAnimationFrame(frame);
     update();
     if (view.document.hidden) return;
-    const until = view.performance.now() + 500;
     const follow = (now: number) => {
       if (view.document.hidden || signal.aborted) return;
       update();
