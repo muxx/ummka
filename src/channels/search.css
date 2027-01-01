@@ -2,6 +2,18 @@
   min-width: 0;
 }
 
+.channels-pane-head .search-drawer-return {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  padding: 0;
+  --search-return-glyph: block;
+  --search-return-label: none;
+}
 .channels-bar .search-drawer-return {
   display: inline-grid;
   place-items: center;
@@ -104,6 +116,19 @@
     flex-basis: auto;
     flex-wrap: wrap;
     column-gap: 7px;
+  }
+  /* A tall keyboard can still leave less than two toolbar rows above
+     the reading heading and a line of text with Send. Scroll the extra
+     actions instead of pushing the composer behind the keyboard. */
+  :root[data-ios-keyboard]
+    .channels-frame[data-mobile]
+    .channels-bar:has(.channels-search-clear) {
+    max-block-size: max(
+      calc(44px + var(--bar-safe-top)),
+      calc(var(--ios-visible-height) - 180px)
+    );
+    overflow-y: auto;
+    align-content: flex-start;
   }
   .channels-frame[data-mobile]
     .channels-bar:has(.channels-search-clear)

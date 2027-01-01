@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { isIPad, targetPlatform } from "../build-platform.ts";
 import {
   devicePaneWidths,
   type PaneWidthChoices,
@@ -11,6 +12,7 @@ export function usePaneWidths(
   frame: RefObject<HTMLElement | null>,
   mode: PaneWidthMode,
 ) {
+  const [stacked, setStacked] = useState(false);
   const [width, setWidth] = useState(0);
   const [choices, setChoices] = useState<PaneWidthChoices>({});
   const [preview, setPreview] = useState<{
@@ -33,7 +35,15 @@ export function usePaneWidths(
         setStorageFailure(++storageSequence.current);
       }
     }
-    const measure = () => setWidth(node.clientWidth);
+    const root = node.ownerDocument.documentElement;
+    const measure = () => {
+      setWidth(node.clientWidth);
+      if (targetPlatform === "ios")
+        setStacked(root.hasAttribute("data-ios-low"));
+    };
+    const toolbar =
+      targetPlatform === "ios" ? new MutationObserver(measure) : undefined;
+    toolbar?.observe(root, { attributeFilter: ["data-ios-low"] });
     const observer = new ResizeObserver(measure);
     measure();
     restore();
@@ -41,6 +51,7 @@ export function usePaneWidths(
     window.addEventListener("storage", restore);
     return () => {
       observer.disconnect();
+      toolbar?.disconnect();
       window.removeEventListener("storage", restore);
     };
   }, [frame]);
@@ -50,6 +61,7 @@ export function usePaneWidths(
     width,
     preview ? { ...choices, [preview.key]: preview.width } : choices,
     mode,
+    stacked && (isIPad() ? "ipad" : "phone"),
   );
   function save(key: PaneWidthKey, width: number | null) {
     setPreview(undefined);
@@ -68,6 +80,7 @@ export function usePaneWidths(
   }
   return {
     geometry,
+    shortWindow: stacked,
     panelKey,
     storageFailure,
     expanded: expanded[panelKey],

@@ -793,20 +793,16 @@
   padding-block-end: max(32px, var(--list-safe-end));
 }
 
-/* WebKit can pan the document after focus without another resize.
-   Keep the workspace tied to the layout viewport, like fixed notices. */
-:root[data-ios-keyboard] .channels-frame {
+/* Keep the same fixed layer throughout the iOS keyboard animation.
+   Switching from document flow to fixed midway can slide the entire
+   workspace with the keyboard. The phone wrapper owns the side insets. */
+.workspace-window:has(.channels-frame[data-mobile]:not([data-android])) {
   position: fixed;
-  inset-inline: 0;
-  top: var(--ios-fixed-top);
+  inset: var(--ios-fixed-top, 0px) 0 auto;
+}
+:root[data-ios-keyboard] .channels-frame {
   height: var(--ios-visible-height);
   --list-safe-end: 0px;
-}
-:root[data-ios-keyboard]
-  :where(.workspace-window[data-ios-phone])
-  .channels-frame {
-  left: env(safe-area-inset-left);
-  right: env(safe-area-inset-right);
 }
 :root[data-ios-keyboard]
   .channels-frame
@@ -816,38 +812,116 @@
 .channels-frame[data-mobile]:not([data-android]) .draft-box textarea {
   font-size: max(16px, 0.9rem);
 }
-:root[data-ios-keyboard="composer"] .channels-frame {
-  container: ios-typing / size;
+
+/* Short iOS windows keep one heading over the conversation even before
+   typing. In split view the workspace actions stay above the channel list. */
+.channels-frame[data-short-reading] > .channels-bar {
+  display: none;
 }
-/* Reserve space for both bars, composer controls, one line of input
-   and three lines of history. Larger text also increases the heading. */
-@container ios-typing (height < calc(200px + 7rem)) {
-  .channels-panes {
-    margin-block-start: var(--bar-safe-top);
+.channels-frame[data-short-reading] > .channels-panes {
+  margin-block-start: var(--bar-safe-top);
+}
+.channels-frame[data-short-reading][data-ipad]
+  .channels-panes
+  > :is(.channels-conversation, .channels-thread)
+  > .channels-pane-head {
+  padding-inline-start: max(84px, env(safe-area-inset-left));
+}
+@container (width < 480px) {
+  /* Leave the whole top row to iPad window controls when the title and
+     actions cannot share it. */
+  .channels-frame[data-short-reading][data-ipad] > .channels-panes {
+    margin-block-start: max(44px, var(--bar-safe-top));
   }
-  .channels-bar {
-    display: none;
-  }
-  .channels-pane-head .global-back:disabled {
-    display: none;
-  }
-  .channels-frame
+  .channels-frame[data-short-reading][data-ipad]
     .channels-panes
-    :is(.channels-conversation, .channels-thread)
+    > :is(.channels-conversation, .channels-thread)
     > .channels-pane-head {
-    min-height: 44px;
-    padding-block: 0;
+    padding-inline-start: 6px;
   }
-  .channels-frame
-    .channels-pane-head
-    :is(
-      .conversation-heading-description,
-      .thread-heading-context:not([data-status])
-    ) {
+}
+@container (width > 740px) {
+  :root[data-ios-low] .channels-bar {
+    position: absolute;
+    z-index: 1;
+    inset: 0 auto auto 0;
+    width: var(--sidebar-width);
+    height: calc(88px + var(--bar-safe-top));
+    padding-inline: 5px;
+    display: grid;
+    grid-template: 44px 44px / auto minmax(0, 1fr) auto;
+    background: linear-gradient(
+      to bottom,
+      var(--topbar) 28%,
+      var(--navigation)
+    );
+  }
+  /* Only the first row shares space with the iPad window controls. */
+  :root[data-ios-low] .channels-frame[data-ipad] .channels-bar-brand {
+    padding-inline-start: calc(var(--bar-inset) - 5px);
+  }
+  :root[data-ios-low] .channels-bar .global-back {
+    margin-inline: 6px;
+  }
+  :root[data-ios-low] .channels-bar .channels-brand-mark {
     display: none;
   }
-  .channels-frame .channels-thread-head .thread-close {
+  :root[data-ios-low] .channels-bar .channels-search-field {
+    margin-inline: 0;
+  }
+  :root[data-ios-low] .channels-bar .search-drawer-return {
+    margin-inline-start: 4px;
+    --search-return-glyph: block;
+    --search-return-label: none;
+  }
+  :root[data-ios-low] .channels-bar-tools .channels-icon-action {
     width: 44px;
     height: 44px;
   }
+  :root[data-ios-low] .channels-bar-tools .channels-account {
+    margin-inline: 9px;
+  }
+  :root[data-ios-low] .channels-bar-tools {
+    margin-inline: -5px;
+
+    grid-area: 2 / 1 / auto / -1;
+    justify-content: space-between;
+    gap: 0;
+  }
+  :root[data-ios-low] .channels-panes {
+    margin-block-start: var(--bar-safe-top);
+  }
+  :root[data-ios-low] .channels-sidebar {
+    margin-block-start: 88px;
+    overflow-y: auto;
+  }
+  :root[data-ios-low] .channels-sidebar > .channels-pane-body {
+    /* Keep the channel list as the drag auto-scroll container. */
+    min-height: 96px;
+  }
+  :root[data-ios-low]
+    .channels-panes
+    :is(.channels-conversation, .channels-thread) {
+    border-start-start-radius: 0;
+  }
+}
+:root[data-ios-low]
+  .channels-frame
+  .channels-panes
+  :is(.channels-conversation, .channels-thread)
+  > .channels-pane-head {
+  min-height: 44px;
+  padding-block: 0;
+}
+:root[data-ios-low]
+  .channels-pane-head
+  :is(
+    .conversation-heading-description,
+    .thread-heading-context:not([data-status])
+  ) {
+  display: none;
+}
+:root[data-ios-low] .channels-thread-head .thread-close {
+  width: 44px;
+  height: 44px;
 }

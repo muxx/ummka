@@ -212,3 +212,16 @@ test.each([
     expect(paneGeometry(width, { navigation }, "right")?.single).toBeFalsy();
   },
 );
+
+test("a stacked toolbar fits actions and account status without replacing the saved width", () => {
+  const choices = { navigation: 170 };
+  for (const width of [741, 852, 1000]) {
+    const geometry = paneGeometry(width, choices, "thread", "phone");
+    expect(geometry?.navigation.width).toBe(244);
+    expect(geometry?.navigation.min).toBe(244);
+    expect(
+      paneGeometry(width, choices, "thread", "ipad")?.navigation,
+    ).toMatchObject({ width: 272, min: 272 });
+    expect(paneGeometry(width, choices, "thread")?.navigation.width).toBe(170);
+  }
+});

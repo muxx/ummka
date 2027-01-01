@@ -1,6 +1,7 @@
 import {
   type ClipboardEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type RefObject,
   useCallback,
   useContext,
@@ -13,6 +14,7 @@ import {
 import {
   hasComposerImagePaste,
   hasPrimaryShortcutModifier,
+  isMobile,
   targetPlatform,
 } from "../build-platform.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
@@ -139,6 +141,7 @@ export function useComposerTools({
   const [emoji, setEmoji] = useState<{
     anchor: HTMLButtonElement | HTMLTextAreaElement;
     keyboard: boolean;
+    returnToField: boolean;
     account: ComposerEmojiHistoryAccount;
     input: HTMLTextAreaElement;
     source: { text: string; range: ComposerSelection };
@@ -180,17 +183,35 @@ export function useComposerTools({
     }
     focus.current = null;
   });
+  function writing() {
+    const input = field.current;
+    return isMobile && input && input.ownerDocument.activeElement === input;
+  }
+  // Keep the keyboard through the compatibility mouse event too. Never
+  // intercept textarea selection, another input or a dialog in a portal.
+  function retainFocus(event: MouseEvent<HTMLElement>) {
+    if (
+      event.button === 0 &&
+      writing() &&
+      event.target instanceof Element &&
+      event.currentTarget.contains(event.target) &&
+      event.target.closest(
+        ".composer-tool-buttons, .composer-format-row, .draft-send-row, .composer-formatting-status button",
+      )
+    )
+      event.preventDefault();
+  }
   function toggleFormatting(button?: HTMLButtonElement) {
     if (disabled || preview || formattingBlocked) return;
     remember();
-    button?.focus({ preventScroll: true });
+    if (!writing()) button?.focus({ preventScroll: true });
     void preferences?.toggle(formattingKey, source, online);
   }
   function verifyFormatting(button: HTMLButtonElement) {
     if (disabled || !formattingNeedsRead(snapshot.attempt)) return;
     const input = field.current;
     const shownPreview = previewRef.current;
-    button.focus({ preventScroll: true });
+    if (!writing()) button.focus({ preventScroll: true });
     void preferences?.verify(formattingKey, source, online, () => {
       if (document.activeElement !== button || !button.isConnected) return;
       if (shownPreview?.isConnected) {
@@ -251,13 +272,21 @@ export function useComposerTools({
       return;
     const source = { text: input.value, range: readSelection(input) };
     selection.current = source;
-    setEmoji({ anchor, keyboard, account: emojiAccount, input, source });
+    setEmoji({
+      anchor,
+      keyboard,
+      account: emojiAccount,
+      input,
+      source,
+      returnToField: Boolean(writing()),
+    });
   }
   function closeEmoji(choice?: EmojiInsertion) {
     if (!availableEmoji) return false;
     setEmoji(null);
     if (!choice) {
       focus.current =
+        availableEmoji.returnToField ||
         availableEmoji.anchor instanceof HTMLTextAreaElement
           ? "field"
           : availableEmoji.anchor;
@@ -562,5 +591,6 @@ export function useComposerTools({
     openEmoji,
     closeEmoji,
     keyDown,
+    retainFocus,
   };
 }

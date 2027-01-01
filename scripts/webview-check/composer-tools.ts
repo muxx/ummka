@@ -1,7 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
-import { isAndroid, usesCommandKey } from "../../src/build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  usesCommandKey,
+} from "../../src/build-platform.ts";
 
 export async function checkComposerTools({
   reply,
@@ -137,6 +141,7 @@ export async function checkComposerTools({
   async function open(confirmedImage?: string) {
     // Preview unmounts the composer controls. Activate the current button.
     const emojiButton = ui.getByRole("button", { name: "Insert emoji" });
+    if (!dismissKeyboard) emojiButton.focus({ preventScroll: true });
     flushSync(() =>
       fireEvent.click(emojiButton, {
         detail: dismissKeyboard ? 1 : 0,
@@ -260,7 +265,8 @@ export async function checkComposerTools({
   await waitFor(() => {
     if (
       next.dialog.isConnected ||
-      document.activeElement !== next.emojiButton ||
+      document.activeElement !==
+        (isMobile && dismissKeyboard ? reply : next.emojiButton) ||
       reply.selectionStart !== 3 ||
       reply.selectionEnd !== 8 ||
       reply.selectionDirection !== "backward" ||
@@ -274,9 +280,9 @@ export async function checkComposerTools({
   flushSync(() => fireEvent.input(reply, { target: { value: start } }));
 }
 
-export async function checkAndroidMentionSelection(field: HTMLTextAreaElement) {
+export async function checkMobileMentionSelection(field: HTMLTextAreaElement) {
   const box = field.closest<HTMLElement>(".draft-box");
-  if (!box) throw Error("Missing Android quick actions");
+  if (!box) throw Error("Missing mobile quick actions");
   const ui = within(box);
   const old = field.value;
   flushSync(() =>
@@ -284,7 +290,7 @@ export async function checkAndroidMentionSelection(field: HTMLTextAreaElement) {
   );
   field.setSelectionRange(4, 7);
   const button = ui.getByRole("button", { name: "Mention someone" });
-  // Move focus as a toolbar activation does so the prior soft-keyboard composition ends.
+  // Simulate navigating to the toolbar with an external keyboard.
   button.focus();
   button.click();
   await ui.findByRole("option", { name: /@fixture-author/ });
@@ -315,10 +321,10 @@ export async function checkComposerMentionPicker(
   host: HTMLElement,
   field: HTMLTextAreaElement,
 ) {
-  if (isAndroid) {
-    await checkAndroidMentionSelection(field);
+  if (isMobile) {
+    await checkMobileMentionSelection(field);
     const box = field.closest<HTMLElement>(".draft-box");
-    if (!box) throw Error("Missing Android quick actions");
+    if (!box) throw Error("Missing mobile quick actions");
     const toolbar = within(box);
     flushSync(() => fireEvent.input(field, { target: { value: "" } }));
     toolbar.getByRole("button", { name: "Start a command" }).click();

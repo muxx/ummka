@@ -93,19 +93,23 @@ export async function checkSingleThreadHeader() {
       throw Error(
         "The full thread action status must replace the channel link",
       );
-    // Exercise the same compact container rule without a system keyboard.
     const frame = head.closest<HTMLElement>(".channels-frame");
     if (!frame) throw Error("Missing thread frame");
-    frame.style.container = "ios-typing / size";
+    // A docked keyboard shortens the feed, not the heading.
     frame.style.height = "188px";
     if (!feedback.clientHeight || feedback.scrollHeight > feedback.clientHeight)
       throw Error("Thread status disappeared in the short typing layout");
     show();
-    if (
-      head.querySelector<HTMLElement>(".thread-heading-context")?.clientHeight
-    )
-      throw Error("Expected the channel subtitle to collapse while typing");
-    frame.style.removeProperty("container");
+    const subtitle = head.querySelector<HTMLElement>(".thread-heading-context");
+    if (!subtitle?.clientHeight)
+      throw Error("Keyboard collapsed the channel subtitle");
+    document.documentElement.setAttribute("data-ios-low", "");
+    try {
+      if (subtitle.clientHeight)
+        throw Error("Expected one line in a low window");
+    } finally {
+      document.documentElement.removeAttribute("data-ios-low");
+    }
     frame.style.removeProperty("height");
     back.focus();
     if (document.activeElement !== back)

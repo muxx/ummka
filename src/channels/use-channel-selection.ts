@@ -50,12 +50,18 @@ export function useChannelSelection(
       : visibleMobilePage.covering;
   const page =
     typeof visibleMobilePage === "string" ? visibleMobilePage : "navigation";
+  const bearButton = useRef<HTMLButtonElement>(null);
   const restoreDrawerFocus = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     const opener = restoreDrawerFocus.current;
     restoreDrawerFocus.current = null;
-    if (!drawerOpener && opener?.isConnected)
-      opener.focus({ preventScroll: true });
+    if (drawerOpener || !opener) return;
+    // Rotation can move Channels between the toolbar and reading header.
+    const target =
+      opener.isConnected && !opener.closest("[hidden]")
+        ? opener
+        : bearButton.current;
+    target?.focus({ preventScroll: true });
   }, [drawerOpener]);
   function dismissDrawer() {
     restoreDrawerFocus.current = drawerOpener;
@@ -262,6 +268,7 @@ export function useChannelSelection(
     contentPage,
     setPage,
     drawerOpener,
+    bearButton,
     dismissDrawer,
     switchingChannel,
     claimPage,

@@ -588,6 +588,8 @@ export function OwnPostInlineEditor({
       data-file-hover={drop.hover ? true : undefined}
       hidden={hidden}
       aria-busy={form.busy || undefined}
+      onPointerDownCapture={tools.retainFocus}
+      onMouseDownCapture={tools.retainFocus}
       onKeyDownCapture={unavailable ? undefined : tools.keyDown}
       onSubmit={(event) => {
         event.preventDefault();

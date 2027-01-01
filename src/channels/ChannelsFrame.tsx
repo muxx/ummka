@@ -117,6 +117,7 @@ type FrameProps = {
   navigation: ReactNode;
   children: ReactNode;
   searchTrigger?: ReactNode;
+  searchReturn?: ReactNode;
   toolbar?: ReactNode;
   refreshingChannel?: VisibilityTrigger;
   refreshFailure?: HistoryRefreshFailure;
@@ -255,6 +256,7 @@ export function ChannelsFrame({
   navigation,
   children,
   searchTrigger,
+  searchReturn,
   toolbar,
   channelHeading,
   refreshingChannel,
@@ -287,20 +289,6 @@ export function ChannelsFrame({
   const statusDescription = useId();
   const profileDescription = accountDescription ?? labels.account;
   const root = useRef<HTMLDivElement>(null);
-  const bar = useRef<HTMLElement>(null);
-  const [collapsedBar, setCollapsedBar] = useState(false);
-  useLayoutEffect(() => {
-    const node = bar.current;
-    if (targetPlatform !== "ios" || !node) return;
-    // Follow the CSS container query. Keep a single Back command, including
-    // its source, disabled state and retry action, in the visible heading.
-    const measure = () =>
-      setCollapsedBar(getComputedStyle(node).display === "none");
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    measure();
-    return () => observer.disconnect();
-  }, []);
   useLayoutEffect(() => {
     const documentRoot = root.current?.ownerDocument.documentElement;
     documentRoot?.setAttribute("data-channels-workspace", "");
@@ -484,6 +472,11 @@ export function ChannelsFrame({
         : "closed";
   const panes = usePaneWidths(root, paneMode);
   const geometry = panes.geometry;
+  // Match the short-window container query in this render. Waiting for the
+  // bar to resize would unmount the list opener during drawer dismissal.
+  const shortColumn = panes.shortWindow && !geometry;
+  const collapsedBar =
+    shortColumn && (visiblePage === "conversation" || visiblePage === "thread");
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
   // Keep the hidden editor mounted while details occupy its column.
@@ -730,11 +723,11 @@ export function ChannelsFrame({
     const focused = lastFocus.current;
     const action = focused?.dataset.resultAction;
     const back = focused?.classList.contains("global-back");
+    const results = focused?.classList.contains("search-drawer-return");
     if (
       ((back &&
-        (old.compact !== compact ||
-          old.collapsedBar !== collapsedBar ||
-          (collapsedBar && old.singleThread !== singleThread))) ||
+        (old.compact !== compact || old.collapsedBar !== collapsedBar)) ||
+        (results && old.collapsedBar !== collapsedBar) ||
         (action && old.returnInThread !== returnInThread)) &&
       focused &&
       old.openThread === openThread &&
@@ -745,7 +738,9 @@ export function ChannelsFrame({
         .querySelector<HTMLButtonElement>(
           back
             ? "button.global-back"
-            : `button[data-result-action="${action}"]`,
+            : results
+              ? "button.search-drawer-return"
+              : `button[data-result-action="${action}"]`,
         )
         ?.focus({ preventScroll: true });
     } else if (
@@ -764,7 +759,10 @@ export function ChannelsFrame({
       if (!el?.isConnected || el.getClientRects().length > 0) return;
       // The bar can disappear one render before Back moves to the heading.
       // Let the handoff above keep focus instead of focusing the editor.
-      if (targetPlatform === "ios" && el.matches(".channels-bar .global-back"))
+      if (
+        targetPlatform === "ios" &&
+        el.matches(".channels-bar .global-back, .search-drawer-return")
+      )
         return;
       const active = document.activeElement;
       if (active === document.body || scene.contains(active))
@@ -820,9 +818,25 @@ export function ChannelsFrame({
   const pad = isIPad();
   const phone = isMobile && !pad;
   // The iPad header has a dedicated list button even in a draft.
-  const listBack = pad ? undefined : conversationBack;
+  const listBack = pad || shortColumn ? undefined : conversationBack;
   // Keep the opener mounted under the drawer so dismissal restores focus.
-  const replaceList = globalBack && ((phone && !drawerOpen) || listBack);
+  const replaceList =
+    globalBack && ((phone && !drawerOpen && !collapsedBar) || listBack);
+  function listButton(primary: boolean) {
+    return (
+      <button
+        type="button"
+        ref={primary && !listBack ? bearRef : undefined}
+        className="channels-mobile-back channels-icon-action"
+        aria-label={listBack?.label ?? labels.navigation}
+        onClick={(event) =>
+          listBack ? listBack.run() : onNavigation(event.currentTarget)
+        }
+      >
+        {listBack ? <Chevron direction="back" /> : <ChannelListIcon />}
+      </button>
+    );
+  }
   return (
     <div
       ref={root}
@@ -830,6 +844,7 @@ export function ChannelsFrame({
       spellCheck={isMobile ? undefined : (spelling ?? undefined)}
       data-android={isAndroid || undefined}
       data-ipad={pad || undefined}
+      data-short-reading={collapsedBar ? visiblePage : undefined}
       data-mobile={isMobile || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
@@ -843,7 +858,7 @@ export function ChannelsFrame({
       )}
       <header
         {...workspaceLock}
-        ref={bar}
+        hidden={collapsedBar}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
@@ -873,7 +888,7 @@ export function ChannelsFrame({
           )}
           {phone && (
             <button
-              ref={bearRef}
+              ref={collapsedBar ? undefined : bearRef}
               type="button"
               className="channels-bear-menu"
               aria-label={
@@ -899,6 +914,7 @@ export function ChannelsFrame({
           {!compact && !collapsedBar && globalBack}
         </div>
         {searchTrigger}
+        {!collapsedBar && searchReturn}
         <div className="channels-bar-tools">
           {toolbar}
           <button
@@ -1079,25 +1095,10 @@ export function ChannelsFrame({
                 {(compact
                   ? visiblePage === "conversation"
                   : collapsedBar && conversationVisible) && globalBack}
-                {!replaceList && (
-                  <button
-                    type="button"
-                    ref={pad && !listBack ? bearRef : undefined}
-                    className="channels-mobile-back channels-icon-action"
-                    aria-label={listBack?.label ?? labels.navigation}
-                    onClick={(event) =>
-                      listBack
-                        ? listBack.run()
-                        : onNavigation(event.currentTarget)
-                    }
-                  >
-                    {listBack ? (
-                      <Chevron direction="back" />
-                    ) : (
-                      <ChannelListIcon />
-                    )}
-                  </button>
-                )}
+                {!replaceList &&
+                  listButton(
+                    shortColumn ? visiblePage === "conversation" : pad,
+                  )}
                 {channelHeading ? (
                   channelHeading(headingId, heading)
                 ) : (
@@ -1114,6 +1115,7 @@ export function ChannelsFrame({
                       history
                     />
                   ))}
+                {collapsedBar && visiblePage === "conversation" && searchReturn}
                 {informationButton && (
                   <div className="pane-header-actions">{informationButton}</div>
                 )}
@@ -1182,13 +1184,8 @@ export function ChannelsFrame({
               aria-labelledby={threadId}
             >
               <header className="channels-pane-head channels-thread-head">
-                {!compact &&
-                  collapsedBar &&
-                  singleThread &&
-                  !parked &&
-                  readingInThread &&
-                  globalBack}
                 {(singleThread || leadingThreadBack) && threadClose}
+                {shortColumn && listButton(visiblePage === "thread")}
                 <div className="thread-heading">
                   <div className="thread-heading-title">
                     {!singleThread && <ThreadMark />}
@@ -1236,6 +1233,7 @@ export function ChannelsFrame({
                       allowed={thread.refreshAllowed}
                     />
                   ))}
+                {collapsedBar && visiblePage === "thread" && searchReturn}
                 {thread.controlsRef && (
                   <div
                     className="thread-follow-slot"

@@ -85,32 +85,180 @@ test("rotation, zoom and teardown leave no stale keyboard offset", () => {
   expect(geometry()).toEqual([false, "", ""]);
 });
 
-test("Send can take focus without moving the editor before click", () => {
+test("the keyboard never switches the header of a full-height window", () => {
   const { viewport, controller } = scope();
-  const box = document.createElement("div");
-  box.className = "draft-box";
-  const editor = document.createElement("textarea");
-  const send = document.createElement("button");
-  const search = document.createElement("input");
-  box.append(editor, send, search);
-  document.body.append(box);
   try {
-    editor.focus();
-    expect(root.dataset.iosKeyboard).toBeUndefined();
     viewport.height = 188;
     viewport.dispatchEvent(new Event("resize"));
-    expect(root.dataset.iosKeyboard).toBe("composer");
-    editor.blur();
-    send.focus();
-    viewport.dispatchEvent(new Event("scroll"));
-    expect(root.dataset.iosKeyboard).toBe("composer");
-    search.focus();
-    expect(root.dataset.iosKeyboard).toBe("");
-    editor.focus();
-    expect(root.dataset.iosKeyboard).toBe("composer");
+    expect(root.hasAttribute("data-ios-low")).toBe(false);
+    expect(geometry()).toEqual([true, "0px", "188px"]);
+    vi.stubGlobal("innerHeight", 390);
+    window.dispatchEvent(new Event("resize"));
+    expect(root.hasAttribute("data-ios-low")).toBe(true);
+    viewport.height = 390;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(root.hasAttribute("data-ios-low")).toBe(true);
+    expect(geometry()).toEqual([false, "", ""]);
+  } finally {
+    controller.abort();
+  }
+  expect(root.hasAttribute("data-ios-low")).toBe(false);
+});
+
+test("resume remeasures the keyboard after WebKit restores the viewport silently", () => {
+  const { viewport, controller } = scope();
+  const hidden = vi.spyOn(document, "hidden", "get");
+  let next: FrameRequestCallback | undefined;
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
+    next = fn;
+    return 5;
+  });
+  const cancel = vi.fn();
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  try {
+    viewport.height = 448;
+    viewport.dispatchEvent(new Event("resize"));
+    hidden.mockReturnValue(true);
     viewport.height = 844;
     viewport.dispatchEvent(new Event("resize"));
-    expect(root.dataset.iosKeyboard).toBeUndefined();
+    expect(geometry()).toEqual([true, "0px", "448px"]);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(geometry()).toEqual([false, "", ""]);
+    viewport.height = 430;
+    viewport.offsetTop = 20;
+    next?.(0);
+    expect(geometry()).toEqual([true, "20px", "430px"]);
+    viewport.height = 844;
+    window.dispatchEvent(new Event("pageshow"));
+    expect(geometry()).toEqual([false, "", ""]);
+    viewport.height = 460;
+    window.dispatchEvent(new Event("focus"));
+    expect(geometry()).toEqual([true, "20px", "460px"]);
+  } finally {
+    hidden.mockRestore();
+    controller.abort();
+  }
+  expect(cancel).toHaveBeenCalledWith(5);
+  expect(geometry()).toEqual([false, "", ""]);
+});
+
+test("a narrow iPad window keeps one reading header before and during typing", () => {
+  const { controller, viewport } = scope();
+  try {
+    vi.stubGlobal("innerHeight", 481);
+    for (const height of [481, 210, 481]) {
+      viewport.height = height;
+      viewport.dispatchEvent(new Event("resize"));
+      expect(root.hasAttribute("data-ios-low")).toBe(true);
+      expect(root.hasAttribute("data-ios-keyboard")).toBe(height === 210);
+    }
+  } finally {
+    controller.abort();
+  }
+});
+
+test("the visible frame corrects stale keyboard offsets while opening and after app switching", () => {
+  const { viewport, controller } = scope();
+  const element = document.createElement("section");
+  element.className = "channels-frame";
+  document.body.append(element);
+  let pan = 0;
+  let next: FrameRequestCallback | undefined;
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
+    next = fn;
+    return 7;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  element.getBoundingClientRect = () =>
+    new DOMRect(
+      0,
+      (parseFloat(root.style.getPropertyValue("--ios-fixed-top")) || 0) - pan,
+      393,
+      460,
+    );
+  try {
+    viewport.height = 460;
+    viewport.offsetTop = 262;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(element.getBoundingClientRect().top).toBe(0);
+    // App activation can precede a silent change to the WebView pan.
+    viewport.offsetTop = 0;
+    document.dispatchEvent(new Event("visibilitychange"));
+    next?.(0);
+    pan = 288;
+    next?.(150);
+    expect(element.getBoundingClientRect().top).toBe(0);
+    pan = 0;
+    next?.(300);
+    expect(element.getBoundingClientRect().top).toBe(0);
+    viewport.height = 844;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(geometry()).toEqual([false, "", ""]);
+  } finally {
+    controller.abort();
+    element.remove();
+  }
+});
+
+test("iOS focuses only a tapped docked draft before WebKit can pan the window", () => {
+  const { controller, viewport } = scope();
+  const box = document.createElement("div");
+  const field = document.createElement("textarea");
+  box.append(field);
+  document.body.append(box);
+  const focus = vi.spyOn(field, "focus");
+  const fire = (
+    type: string,
+    clientY = 0,
+    pointerType = "touch",
+    isPrimary = true,
+  ) =>
+    field.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerType,
+        isPrimary,
+        clientY,
+      }),
+    );
+  const tap = (pointerType = "touch", isPrimary = true) => {
+    fire("pointerdown", 0, pointerType, isPrimary);
+    return fire("pointerup", 1, pointerType, isPrimary);
+  };
+  try {
+    tap();
+    box.className = "draft-box";
+    tap("mouse");
+    tap("touch", false);
+    for (const type of ["pointercancel", "pointermove"]) {
+      fire("pointerdown");
+      fire(type, 20);
+      fire("pointerup");
+    }
+    fire("pointerdown");
+    fire("pointerup", 20);
+    expect(focus).not.toHaveBeenCalled();
+    expect(tap()).toBe(true);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    tap();
+    expect(focus).toHaveBeenCalledTimes(1);
+    const scroll = vi.fn();
+    vi.stubGlobal("scrollTo", scroll);
+    vi.stubGlobal("scrollY", 396);
+    viewport.height = 448;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(scroll).not.toHaveBeenCalled();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    viewport.scale = 2;
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    controller.abort();
+    field.blur();
+    tap();
+    expect(focus).toHaveBeenCalledTimes(1);
   } finally {
     controller.abort();
     box.remove();
