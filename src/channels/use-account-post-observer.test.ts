@@ -1,5 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { isMobile } from "../build-platform.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
 import { queueLiveReactionReads } from "../mattermost/live-post-reactions.ts";
@@ -200,7 +201,7 @@ test("leaving the target cancels reaction confirmation after its receipt finishe
     const [receive, owner] = observe.mock.calls[0];
     const target = new AbortController();
     const read = vi.fn().mockResolvedValue(true);
-    const queue = queueLiveReactionReads(read, owner);
+    const queue = queueLiveReactionReads(read, owner, isMobile);
     result.current.active.current = {
       signal: target.signal,
       apply: async (n, scope) => {

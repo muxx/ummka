@@ -9930,3 +9930,53 @@ test("remote unfollows and flat channel views retire saved memberships before re
     await account.close();
   }
 });
+
+test("an automatic reaction read releases its reservation if hidden before dispatch", async () => {
+  const address = { channelId: "c".repeat(26), postId: "p".repeat(26) };
+  let release!: (result: { kind: "needed"; load: number }) => void;
+  const reserved = new Promise((resolve) => {
+    release = resolve;
+  });
+  ipc.mockResolvedValueOnce(41).mockReturnValueOnce(reserved);
+  const account = await openAccountRestConnection(
+    "https://fixture.test",
+    "a".repeat(26),
+  );
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  const get = vi
+    .spyOn(ReactionsApi.prototype, "getReactions")
+    .mockResolvedValue([]);
+  try {
+    account.refreshLivePostReactions([address], new AbortController().signal);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("begin_live_reaction_load", {
+        rid: 41,
+        address,
+        exact: false,
+      }),
+    );
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    release({ kind: "needed", load: 73 });
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("cancel_channel_history_load", {
+        rid: 41,
+        load: 73,
+      }),
+    );
+    expect(get).not.toHaveBeenCalled();
+    ipc
+      .mockResolvedValueOnce({ kind: "needed", load: 74 })
+      .mockResolvedValueOnce({ reactions: [], observation: "53" });
+    await expect(account.verifySelectedPostReactions(address)).resolves.toEqual(
+      [],
+    );
+    expect(get).toHaveBeenCalledOnce();
+  } finally {
+    visibility.mockRestore();
+    get.mockRestore();
+    await account.close();
+  }
+});

@@ -18,7 +18,7 @@ test("a burst coalesces by post and permits just one follow-up behind a running 
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
     .mockResolvedValue(undefined)
     .mockReturnValueOnce(pending);
-  const queue = queueLiveReactionReads(read, owner.signal);
+  const queue = queueLiveReactionReads(read, owner.signal, isMobile);
   for (let i = 0; i < 80; i++) queue([root], scope.signal);
   await vi.runAllTimersAsync();
   expect(read.mock.calls.map(([address]) => address)).toEqual([root]);
@@ -48,7 +48,7 @@ test("a queued visit that is closed sends nothing, and closing the owner aborts 
         signal.addEventListener("abort", () => resolve(), { once: true }),
       );
     });
-  const queue = queueLiveReactionReads(read, owner.signal);
+  const queue = queueLiveReactionReads(read, owner.signal, isMobile);
   queue([root], old.signal);
   old.abort();
   queue([reply], current.signal);
@@ -69,7 +69,7 @@ test("failure leaves a future event able to read without an implicit loop", asyn
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
     .mockResolvedValue(undefined)
     .mockRejectedValueOnce(new Error("network unavailable"));
-  const queue = queueLiveReactionReads(read, signal);
+  const queue = queueLiveReactionReads(read, signal, isMobile);
   queue([root], signal);
   await vi.runAllTimersAsync();
   expect(read).toHaveBeenCalledTimes(1);
@@ -85,7 +85,7 @@ test("an acknowledged action and adjacent events share one account-owned refresh
   const read = vi
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
     .mockResolvedValue({ reactions: [], observation: "30" });
-  const queue = queueLiveReactionReads(read, owner.signal);
+  const queue = queueLiveReactionReads(read, owner.signal, isMobile);
   const first = vi.fn();
   const second = vi.fn();
   queue([root], staleVisit.signal);
@@ -110,7 +110,7 @@ test("retiring an account settles exact reads that did not dispatch", async () =
   vi.useFakeTimers();
   const owner = new AbortController();
   const read = vi.fn<Parameters<typeof queueLiveReactionReads>[0]>();
-  const queue = queueLiveReactionReads(read, owner.signal);
+  const queue = queueLiveReactionReads(read, owner.signal, isMobile);
   const settled = vi.fn();
   queue([root], owner.signal, true, settled);
   owner.abort();
@@ -127,7 +127,7 @@ test.each(["hidden", "offline"])(
     const read = vi
       .fn<Parameters<typeof queueLiveReactionReads>[0]>()
       .mockResolvedValue(undefined);
-    const queue = queueLiveReactionReads(read, signal);
+    const queue = queueLiveReactionReads(read, signal, isMobile);
     queue([root], signal);
     const stopped =
       condition === "hidden"
@@ -149,7 +149,7 @@ test("exact read rejection or an overtaking read does not confirm publication", 
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
     .mockRejectedValueOnce(new TypeError("lost GET"))
     .mockResolvedValueOnce(null);
-  const queue = queueLiveReactionReads(read, signal);
+  const queue = queueLiveReactionReads(read, signal, isMobile);
   const first = vi.fn();
   const next = vi.fn();
   queue([root], signal, true, first);
@@ -170,7 +170,7 @@ test.each([true, false])(
     const read = vi
       .fn<Parameters<typeof queueLiveReactionReads>[0]>()
       .mockResolvedValue({ reactions: [] });
-    const queue = queueLiveReactionReads(read, owner.signal);
+    const queue = queueLiveReactionReads(read, owner.signal, isMobile);
     const account = { done: vi.fn(), failed: vi.fn() };
     const enqueue = () =>
       queue([root], owner.signal, false, undefined, account);
@@ -196,7 +196,7 @@ test("hidden desktop accounts keep dirty reads, never treat skipped or supersede
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
     .mockResolvedValueOnce(null)
     .mockResolvedValueOnce("unavailable");
-  const queue = queueLiveReactionReads(read, scope);
+  const queue = queueLiveReactionReads(read, scope, isMobile);
   const account = { done: vi.fn(), failed: vi.fn() };
   const visibility = vi
     .spyOn(document, "visibilityState", "get")

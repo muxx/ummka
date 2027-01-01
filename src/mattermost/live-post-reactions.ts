@@ -1,5 +1,4 @@
 import type { Reaction } from "../../vendor/mattermost/index.js";
-import { isMobile } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import type { LocalChannelWindow, LocalPost } from "./local-history.ts";
 
@@ -70,6 +69,17 @@ type Job = {
 // Merge adjacent WebSocket deliveries, including groups split by their receipt.
 const mergeWindowMs = 40;
 
+export function canReadLiveReactions(
+  exact: boolean,
+  account: boolean,
+  mobile: boolean,
+) {
+  return (
+    navigator.onLine &&
+    (exact || (account && !mobile) || document.visibilityState !== "hidden")
+  );
+}
+
 export function queueLiveReactionReads(
   read: (
     address: PostReactionAddress,
@@ -78,6 +88,7 @@ export function queueLiveReactionReads(
     account: boolean,
   ) => Promise<unknown>,
   lifetime: AbortSignal,
+  mobile: boolean,
 ) {
   const jobs = new Map<string, Job>();
 
@@ -92,9 +103,7 @@ export function queueLiveReactionReads(
           lifetime.aborted ||
           next.scope.aborted ||
           (!next.exact &&
-            ((document.visibilityState === "hidden" &&
-              (!next.account || isMobile)) ||
-              !navigator.onLine))
+            !canReadLiveReactions(next.exact, next.account, mobile))
         )
           return;
         return withAbortSignals([lifetime, next.scope], (signal) =>

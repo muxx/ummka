@@ -222,6 +222,7 @@ import {
   readConversationRecipient,
 } from "./link-recipient.ts";
 import {
+  canReadLiveReactions,
   type PostReactionAddress,
   queueLiveReactionReads,
   type ReactionPublication,
@@ -1182,6 +1183,9 @@ export async function openAccountRestConnection(
       signal.throwIfAborted();
       if (navigator.onLine) {
         const get = () => {
+          // A reservation or account backoff can outlive the visible visit.
+          if (!canReadLiveReactions(exact, account, isMobile))
+            return Promise.resolve(undefined);
           signedReadStartedAt = performance.now();
           return postReactions.readPostReactions(address.postId, signal);
         };
@@ -1220,6 +1224,7 @@ export async function openAccountRestConnection(
   const queueReactionReads = queueLiveReactionReads(
     readAndPublishPostReactions,
     accountLifetime.signal,
+    isMobile,
   );
   async function confirmAccountReaction(
     address: PostReactionAddress,
