@@ -251,7 +251,7 @@ async function checkThreadReply(
   await waitFor(
     () => {
       const row = thread.getByText(message).closest("article");
-      if (isAndroid) {
+      if (isMobile) {
         checkReadingType(thread.getByText(message));
         checkReadingType(field);
       }
