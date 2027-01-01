@@ -4,6 +4,7 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
   const viewport = view.visualViewport;
   if (!viewport || signal.aborted) return;
   const root = view.document.documentElement;
+  observeDraftTaps(view, signal);
   const reset = () => {
     root.removeAttribute("data-ios-keyboard");
     root.style.removeProperty("--ios-visible-height");
@@ -29,6 +30,10 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
     // displacement actually visible at the top of the workspace.
     root.style.setProperty("--ios-visible-height", `${height}px`);
     root.toggleAttribute("data-ios-keyboard", true);
+    // On foregrounding, undo WebKit's document scroll before it moves
+    // the editor under the keyboard accessory. The feed scrolls independently.
+    if (view.scrollY > 0 && view.document.activeElement?.closest(".draft-box"))
+      view.scrollTo(0, 0);
     const previous =
       parseFloat(root.style.getPropertyValue("--ios-fixed-top")) || 0;
     const rect = view.document
@@ -70,4 +75,55 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
     { once: true },
   );
   update();
+}
+
+function observeDraftTaps(view: Window, signal: AbortSignal) {
+  // A tap would make WebKit pan the entire view to reveal the field.
+  // The docked editor already moves with the keyboard. Focus it before
+  // the synthetic mouse events, leaving caret placement to the tap.
+  let tap: PointerEvent | undefined;
+  const cancel = () => {
+    tap = undefined;
+  };
+  const moved = (event: PointerEvent) =>
+    !tap ||
+    event.pointerId !== tap.pointerId ||
+    Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) > 8;
+  view.document.addEventListener(
+    "pointerdown",
+    (event) => {
+      const field = event.target;
+      tap =
+        event.pointerType === "touch" &&
+        event.isPrimary &&
+        !event.defaultPrevented &&
+        field instanceof HTMLTextAreaElement &&
+        field.closest(".draft-box") &&
+        field !== view.document.activeElement
+          ? event
+          : undefined;
+    },
+    { signal },
+  );
+  view.document.addEventListener(
+    "pointermove",
+    (event) => {
+      if (tap && moved(event)) cancel();
+    },
+    { signal },
+  );
+  view.document.addEventListener("pointercancel", cancel, { signal });
+  view.document.addEventListener(
+    "pointerup",
+    (event) => {
+      const field = event.target;
+      const focus =
+        tap && tap.target === field && !moved(event) && !event.defaultPrevented;
+      cancel();
+      if (focus && field instanceof HTMLTextAreaElement) {
+        field.focus({ preventScroll: true });
+      }
+    },
+    { signal },
+  );
 }

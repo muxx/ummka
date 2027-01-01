@@ -200,3 +200,65 @@ test("the visible frame corrects stale keyboard offsets while opening and after 
     element.remove();
   }
 });
+
+test("iOS focuses only a tapped docked draft before WebKit can pan the window", () => {
+  const { controller, viewport } = scope();
+  const box = document.createElement("div");
+  const field = document.createElement("textarea");
+  box.append(field);
+  document.body.append(box);
+  const focus = vi.spyOn(field, "focus");
+  const fire = (
+    type: string,
+    clientY = 0,
+    pointerType = "touch",
+    isPrimary = true,
+  ) =>
+    field.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerType,
+        isPrimary,
+        clientY,
+      }),
+    );
+  const tap = (pointerType = "touch", isPrimary = true) => {
+    fire("pointerdown", 0, pointerType, isPrimary);
+    return fire("pointerup", 1, pointerType, isPrimary);
+  };
+  try {
+    tap();
+    box.className = "draft-box";
+    tap("mouse");
+    tap("touch", false);
+    for (const type of ["pointercancel", "pointermove"]) {
+      fire("pointerdown");
+      fire(type, 20);
+      fire("pointerup");
+    }
+    fire("pointerdown");
+    fire("pointerup", 20);
+    expect(focus).not.toHaveBeenCalled();
+    expect(tap()).toBe(true);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    tap();
+    expect(focus).toHaveBeenCalledTimes(1);
+    const scroll = vi.fn();
+    vi.stubGlobal("scrollTo", scroll);
+    vi.stubGlobal("scrollY", 396);
+    viewport.height = 448;
+    window.dispatchEvent(new Event("focus"));
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    viewport.scale = 2;
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    controller.abort();
+    field.blur();
+    tap();
+    expect(focus).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    box.remove();
+  }
+});
