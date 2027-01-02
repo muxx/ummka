@@ -29,6 +29,7 @@ import "./workspace-dom.test-utils.ts";
 
 vi.mock("../build-platform.ts", () => ({
   isAndroid: true,
+  targetPlatform: "android",
   isMobile: true,
   usesMacOSOverlay: false,
 }));

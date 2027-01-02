@@ -1,3 +1,9 @@
+// WKWebView can shrink innerHeight together with the visual viewport
+// while the document still has the full layout height.
+export function iosLayoutHeight(view: Window) {
+  return Math.max(view.document.documentElement.clientHeight, view.innerHeight);
+}
+
 // WKWebView can pan the visual viewport as well as shorten it for a docked
 // keyboard. Let WebKit handle pinch zoom without moving the layout under it.
 export function observeIosViewport(view: Window, signal: AbortSignal) {
@@ -15,9 +21,7 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
   const update = () => {
     if (view.document.hidden) return;
     const { height, scale } = viewport;
-    // WebKit can shrink innerHeight together with the visual viewport
-    // while the document still has the full layout height.
-    const layout = Math.max(root.clientHeight, view.innerHeight);
+    const layout = iosLayoutHeight(view);
     // Only the window chooses the heading. The keyboard shortens the feed.
     // Leave room for a docked keyboard, a two-row search bar and a
     // formatted draft even in a small resizable iPad window.

@@ -17,6 +17,7 @@ import {
 import {
   type DisclosurePosition,
   disclosureControls,
+  disclosureWindowHeight,
   restoreDisclosurePosition,
   TimelineLayoutScrollOwner,
   useDisclosureTransition,
@@ -30,7 +31,7 @@ const copy = {
 };
 
 function heightLimit() {
-  return isMobile ? Math.round(window.innerHeight / 2 + 54) : 720;
+  return isMobile ? Math.round(disclosureWindowHeight() / 2 + 54) : 720;
 }
 
 function readingAnchor(viewport: HTMLElement) {

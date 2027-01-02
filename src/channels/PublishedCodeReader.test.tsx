@@ -1041,6 +1041,29 @@ test("Markdown reader scopes diagram to its section, closes one level, repaints 
   }
 });
 
+test.each([undefined, "report.md"])(
+  "iOS copies the full failed diagram source in %s",
+  async (documentName) => {
+    environment.android = false;
+    environment.ios = true;
+    observeMermaid();
+    const source = "graph LR\n  A-->B[";
+    render(
+      <PublishedPostBody
+        message={`~~~mermaid\n${source}\n~~~`}
+        locale="en"
+        authorName="Ada"
+        documentName={documentName}
+        inlineBlocks={!!documentName}
+      />,
+    );
+    expect(await screen.findByText("Invalid Mermaid syntax")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(source));
+    expect(environment.start).not.toHaveBeenCalled();
+  },
+);
+
 test("failed diagrams observe Android clipboard policy in the timeline and when reopened in a file", async () => {
   observeMermaid();
   const message = "~~~mermaid\ninvalid\n~~~";

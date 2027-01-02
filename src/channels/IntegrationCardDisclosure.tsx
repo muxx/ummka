@@ -13,6 +13,7 @@ import {
 } from "./disclosure-mentions.tsx";
 import {
   disclosureControls,
+  disclosureWindowHeight,
   useDisclosureTransition,
 } from "./reading-disclosure.ts";
 
@@ -256,7 +257,7 @@ export function IntegrationCardDisclosure({
       let limited: number | undefined;
       if (content && bounds?.width) {
         const limit = isMobile
-          ? Math.max(200, Math.round(window.innerHeight * 0.36))
+          ? Math.max(200, Math.round(disclosureWindowHeight() * 0.36))
           : 360;
         const active = document.activeElement;
         exposeContent(content);

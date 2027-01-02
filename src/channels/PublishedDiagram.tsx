@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { isMobile } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import {
   onDocumentZoom,
@@ -190,7 +190,7 @@ function DiagramError({
         </code>
       </pre>
       <small data-diagram-reason>{reason}</small>
-      {!isMobile && (
+      {!isAndroid && (
         <CodeCopy source={text} locale={locale} permission={permission} />
       )}
     </div>

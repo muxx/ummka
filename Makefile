@@ -14,7 +14,7 @@ check-js:
 	npm run unused
 	node --test scripts/release-pr.test.ts scripts/release-app-links.test.ts scripts/release-android-push.test.ts
 	npm test
-	TAURI_ENV_PLATFORM=ios npm exec -- vitest run --environment jsdom src/channels/navigation.workspace.test.tsx src/channels/navigation.channel-link-return.test.tsx src/channels/navigation.search.test.tsx src/channels/ChannelsWorkspace.drafts.test.tsx src/appearance/ios-viewport.test.ts
+	TAURI_ENV_PLATFORM=ios npm exec -- vitest run --environment jsdom src/channels/navigation.workspace.test.tsx src/channels/navigation.channel-link-return.test.tsx src/channels/navigation.search.test.tsx src/channels/ChannelsWorkspace.drafts.test.tsx src/appearance/ios-viewport.test.ts src/channels/PostBodyDisclosure.test.tsx src/channels/PublishedIntegrationCard.test.tsx src/channels/PublishedCodeReader.test.tsx
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.desktop.test.tsx -t "macOS update menu keeps the workspace draft"
 	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src
 
@@ -130,7 +130,7 @@ check-android-package:
 check-android-unit:
 	TAURI_ENV_PLATFORM=ios npm exec -- vitest run --environment jsdom src/mattermost/native-rest.test.ts -t "mobile upload policy"
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/mattermost/native-rest.test.ts src/App.routing.test.tsx src/channels/system-post-app.test.tsx src/channels/settings-app.test.tsx -t "mobile upload policy|a visit stores only its signed membership|cancels a slow saved server|an Android saved server resumes language confirmation|keeps the team icon check|a system reply still needs a signed thread page|an Android push opens|a queued Android tap|a system banner received|a system banner for a former login"
-	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/mattermost/account-thread-read-state.test.ts src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/close-conversation.test.tsx src/channels/channel-favorite.test.tsx src/channels/ChannelTimeline.test.tsx src/channels/ChannelsWorkspace.*.test.tsx src/channels/navigation.*.test.tsx src/channels/sidebar-custom-categories.test.tsx
+	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/mattermost/account-thread-read-state.test.ts src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/close-conversation.test.tsx src/channels/channel-favorite.test.tsx src/channels/ChannelTimeline.test.tsx src/channels/PostBodyDisclosure.test.tsx src/channels/PublishedIntegrationCard.test.tsx src/channels/ChannelsWorkspace.*.test.tsx src/channels/navigation.*.test.tsx src/channels/sidebar-custom-categories.test.tsx
 	node --test scripts/native-http/*.test.ts
 	cd src-tauri/gen/android && ./gradlew -PummkaCompanionOnly=true :viewer-check:testDebugUnitTest --max-workers=2
 

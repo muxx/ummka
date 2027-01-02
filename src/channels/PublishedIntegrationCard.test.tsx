@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PostFromJSON } from "../../vendor/mattermost/index.js";
-import { isMobile } from "../build-platform.ts";
+import { isMobile, targetPlatform } from "../build-platform.ts";
 import {
   type IntegrationCard,
   receivedIntegrationCards,
@@ -719,7 +719,7 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
   expect(postAction.getAttribute("aria-expanded")).toBe("false");
 });
 
-test("remeasures the Android card after a height-only resize and keeps whole lines", () => {
+test("remeasures the mobile card after a height-only resize and keeps whole lines", () => {
   vi.stubGlobal("innerHeight", 400);
   const originalRange = document.createRange.bind(document);
   vi.spyOn(document, "createRange").mockImplementation(() => {
@@ -755,6 +755,22 @@ test("remeasures the Android card after a height-only resize and keeps whole lin
     window.dispatchEvent(new Event("resize"));
   });
   expect(viewport?.style.maxBlockSize).toBe(isMobile ? "280px" : "346px");
+  if (targetPlatform === "ios") {
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+      800,
+    );
+    render(
+      <div className="draft-box">
+        <textarea />
+      </div>,
+    );
+    screen.getByRole("textbox").focus();
+    act(() => {
+      window.innerHeight = 400;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(viewport?.style.maxBlockSize).toBe("280px");
+  }
 });
 
 test("returns to a repeated link in its card section after an edit and rejects a neighboring match", () => {
