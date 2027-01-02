@@ -3,6 +3,7 @@ import {
   ReactionsApi,
 } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
+import type { NativeRequestInit } from "./native-fetch.ts";
 import {
   activePostReaction,
   isReactionEmojiName,
@@ -21,10 +22,16 @@ export function accountPostReactions(
 ) {
   const api = new ReactionsApi(config);
   return {
-    readPostReactions(postId: string, signal?: AbortSignal) {
+    readPostReactions(
+      postId: string,
+      signal?: AbortSignal,
+      validateBeforeSend?: NativeRequestInit["validateBeforeSend"],
+    ) {
       return whileOpen(async () => {
         checkTarget(postId, signal);
-        const rows = await api.getReactions({ postId }, { signal });
+        const options: NativeRequestInit = { signal };
+        if (validateBeforeSend) options.validateBeforeSend = validateBeforeSend;
+        const rows = await api.getReactions({ postId }, options);
         signal?.throwIfAborted();
         return rows === null
           ? []

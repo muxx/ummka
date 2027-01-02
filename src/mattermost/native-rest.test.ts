@@ -9980,3 +9980,68 @@ test("an automatic reaction read releases its reservation if hidden before dispa
     await account.close();
   }
 });
+
+test("hiding during native preparation cancels only automatic reaction reads", async () => {
+  const address = { channelId: "c".repeat(26), postId: "p".repeat(26) };
+  let release!: (exchange: number) => void;
+  const prepared = new Promise<number>((resolve) => {
+    release = resolve;
+  });
+  ipc
+    .mockResolvedValueOnce(41)
+    .mockResolvedValueOnce({ kind: "needed", load: 73 })
+    .mockReturnValueOnce(prepared);
+  const account = await openAccountRestConnection(
+    "https://fixture.test",
+    "a".repeat(26),
+  );
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  try {
+    account.refreshLivePostReactions([address], new AbortController().signal);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("prepare_rest_request", {
+        connection: 41,
+      }),
+    );
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    release(8);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("cancel_channel_history_load", {
+        rid: 41,
+        load: 73,
+      }),
+    );
+    expect(ipc.mock.calls.slice(3)).toEqual([
+      ["cancel_rest_request", { connection: 41, exchange: 8 }],
+      ["cancel_channel_history_load", { rid: 41, load: 73 }],
+    ]);
+    const emptyList = new ArrayBuffer(2);
+    new Uint8Array(emptyList).set(new TextEncoder().encode("[]"));
+    ipc
+      .mockResolvedValueOnce({ kind: "needed", load: 74 })
+      .mockResolvedValueOnce(9)
+      .mockResolvedValueOnce({ status: 200, headers: [], hasBody: true })
+      .mockResolvedValueOnce(emptyList)
+      .mockResolvedValueOnce(new ArrayBuffer(0))
+      .mockResolvedValueOnce({ reactions: [], observation: "53" });
+    await expect(account.verifySelectedPostReactions(address)).resolves.toEqual(
+      [],
+    );
+    expect(ipc).toHaveBeenCalledWith(
+      "send_rest_request",
+      expect.objectContaining({
+        connection: 41,
+        exchange: 9,
+        method: "GET",
+        url:
+          "https://fixture.test/api/v4/posts/" + address.postId + "/reactions",
+      }),
+    );
+  } finally {
+    visibility.mockRestore();
+    await account.close();
+  }
+});
