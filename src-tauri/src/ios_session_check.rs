@@ -148,7 +148,13 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 const feed = document.createElement('section');
                 const post = document.createElement('div');
                 post.className = 'published-post';
-                post.textContent = 'Reading sample';
+                post.innerHTML = '<p>Reading <code>example</code></p>' +
+                    '<button class="post-code-preview" type="button">' +
+                    '<span class="post-code-preview-box"><code></code></span></button>';
+                const inline = post.querySelector('p code');
+                const block = post.querySelector('.post-code-preview-box code');
+                block.textContent = Array(4).fill('example.path.'.repeat(16)).join('\n');
+                block.style.minBlockSize = '4lh';
                 feed.append(post);
                 pane.prepend(feed);
                 const rootStyle = document.documentElement.style;
@@ -168,6 +174,20 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                                 ].join(' '));
                                 return;
                             }
+                        }
+                        // A clipped grid can hide an oversized track. Also measure
+                        // the rendered four lines to catch WebKit text inflation.
+                        const line = parseFloat(getComputedStyle(inline).lineHeight);
+                        if (!block.clientWidth || block.clientWidth > block.parentElement.clientWidth ||
+                            feed.scrollWidth > feed.clientWidth ||
+                            block.scrollWidth <= block.clientWidth ||
+                            getComputedStyle(block).fontSize !== getComputedStyle(inline).fontSize ||
+                            Math.abs(block.offsetHeight - 4 * line) > 4) {
+                            field.setAttribute('aria-label', [
+                                'Incorrect code preview', page, size, block.clientWidth,
+                                block.scrollWidth, block.offsetHeight, line, feed.scrollWidth, feed.clientWidth
+                            ].join(' '));
+                            return;
                         }
                     }
                 }

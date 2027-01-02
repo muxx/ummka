@@ -141,6 +141,8 @@
 .post-code-preview-box {
   box-sizing: border-box;
   display: grid;
+  /* A long preformatted line must not set the width of the preview. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
   min-block-size: 44px;
   padding: 9px 12px;
@@ -149,6 +151,11 @@
   overflow: clip;
   background: var(--surface);
   font-size: inherit;
+}
+/* iOS can enlarge long preformatted text independently of inline code.
+   Keep the shared rem scale, including the user's larger reading size. */
+[data-mobile]:not([data-android]) .post-code-preview-box {
+  -webkit-text-size-adjust: 100%;
 }
 .post-code-reader-content code {
   font: inherit;
