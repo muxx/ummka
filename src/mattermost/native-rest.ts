@@ -2508,6 +2508,10 @@ export async function openAccountRestConnection(
       owner?: "desktop" | "workspace",
     ) {
       const observesHistory = owner !== undefined;
+      // A direct mobile subscriber also needs early post activity while
+      // its own handler holds the ordered history receipt.
+      const workspaceActivity =
+        owner === "workspace" || (owner === undefined && isMobile);
       if (isAndroid && !signal.aborted) reconcileAndroidCards();
       let readerActive = false;
       let foregroundSince = -Infinity;
@@ -2654,7 +2658,7 @@ export async function openAccountRestConnection(
             },
             owner === "desktop",
             viewChannel
-              ? owner === "workspace"
+              ? workspaceActivity
                 ? "workspace"
                 : "channelVisits"
               : undefined,
