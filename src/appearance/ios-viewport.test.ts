@@ -264,3 +264,61 @@ test("iOS focuses only a tapped docked draft before WebKit can pan the window", 
     box.remove();
   }
 });
+
+test("foreground correction covers the animation following a late first frame and then stops", () => {
+  const { controller, viewport } = scope();
+  const box = document.createElement("div");
+  box.className = "draft-box";
+  const field = document.createElement("textarea");
+  box.append(field);
+  document.body.append(box);
+  const hidden = vi.spyOn(document, "hidden", "get");
+  const clock = vi.spyOn(performance, "now");
+  const scroll = vi.fn();
+  vi.stubGlobal("scrollTo", scroll);
+  let frame: FrameRequestCallback | undefined;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frame = callback;
+    return 7;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {
+    frame = undefined;
+  });
+  const paint = (time: number) => {
+    clock.mockReturnValue(time);
+    const callback = frame;
+    frame = undefined;
+    callback?.(time);
+  };
+  try {
+    field.focus();
+    viewport.height = 448;
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    viewport.height = 844;
+    expect(frame).toBeUndefined();
+    clock.mockReturnValue(100);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    paint(950);
+    // WebKit can silently finish restoring a docked keyboard and pan
+    // the document after rendering the first foreground frame.
+    viewport.height = 448;
+    vi.stubGlobal("scrollY", 396);
+    paint(1100);
+    expect(geometry()).toEqual([true, "0px", "448px"]);
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    scroll.mockClear();
+    paint(1500);
+    expect(frame).toBeUndefined();
+    window.dispatchEvent(new Event("scroll"));
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+  } finally {
+    controller.abort();
+    hidden.mockRestore();
+    clock.mockRestore();
+    box.remove();
+  }
+});
