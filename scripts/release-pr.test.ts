@@ -127,3 +127,21 @@ test("supersede the entire PR or master run and isolate publication", () => {
     assert.deepEqual(workflow.triggering.events, ["pull_request", "push"]);
   }
 });
+
+test("GitHub runs Apple checks with full CI and signs only tagged builds", () => {
+  const { jobs } = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+  const full = jobs.javascript.steps.find(
+    (step: { run?: string }) => step.run === "make check-js",
+  ).if;
+  assert.ok(full);
+  assert.equal(jobs.macos.if, full);
+  const ios = jobs["ios-package"];
+  assert.equal(ios.if, `github.ref_type != 'tag' && (${full})`);
+  assert.ok(
+    ios.steps.some((step: { run?: string }) => step.run === "make check-ios"),
+  );
+  const signing = jobs.macos.steps.find((step: { run?: string }) =>
+    step.run?.includes("sign-macos-release.sh"),
+  );
+  assert.equal(signing.if, "github.ref_type == 'tag'");
+});
