@@ -11,8 +11,8 @@ sh scripts/contract/download-verified.sh "$tools/AppRun-x86_64" \
 sh scripts/contract/download-verified.sh "$tools/linuxdeploy-07333c6-x86_64.AppImage" \
     "$base/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage" 36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
 sh scripts/contract/download-verified.sh "$tools/linuxdeploy-plugin-appimage.AppImage" \
-    https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage \
-    04b51931f9c2625c5137e5c583d436908cfcbb83ca675558a0e539d23c1ebe13
+    https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage \
+    992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3
 chmod +x "$tools/AppRun-x86_64" "$tools"/*.AppImage
 # AppImage/type2-runtime fedfad51acc2860b2916a1eef32ba4a500ff31ef.
 # Without this override appimagetool downloads a new runtime during assembly.
