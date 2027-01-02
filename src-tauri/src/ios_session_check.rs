@@ -179,12 +179,13 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                         // the rendered four lines to catch WebKit text inflation.
                         const line = parseFloat(getComputedStyle(inline).lineHeight);
                         if (!block.clientWidth || block.clientWidth > block.parentElement.clientWidth ||
+                            feed.scrollWidth > feed.clientWidth ||
                             block.scrollWidth <= block.clientWidth ||
                             getComputedStyle(block).fontSize !== getComputedStyle(inline).fontSize ||
                             Math.abs(block.offsetHeight - 4 * line) > 4) {
                             field.setAttribute('aria-label', [
                                 'Incorrect code preview', page, size, block.clientWidth,
-                                block.scrollWidth, block.offsetHeight, line
+                                block.scrollWidth, block.offsetHeight, line, feed.scrollWidth, feed.clientWidth
                             ].join(' '));
                             return;
                         }
