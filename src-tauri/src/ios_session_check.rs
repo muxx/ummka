@@ -143,6 +143,37 @@ pub(crate) fn present<R: Runtime>(view: &Webview<R>) {
                 workspace.append(frame);
                 document.body.append(workspace);
 
+                // Check the installed stylesheet in both pane layouts before
+                // XCTest focuses the editor. A failure must block the probe.
+                const feed = document.createElement('section');
+                const post = document.createElement('div');
+                post.className = 'published-post';
+                post.textContent = 'Reading sample';
+                feed.append(post);
+                pane.prepend(feed);
+                const rootStyle = document.documentElement.style;
+                const originalSize = rootStyle.fontSize;
+                for (const page of ['thread', 'conversation']) {
+                    panes.dataset.page = page;
+                    pane.className = 'channels-' + page;
+                    feed.className = page === 'thread' ? 'timeline-scroll thread-feed' : 'timeline-scroll';
+                    for (const size of [16, 24]) {
+                        rootStyle.fontSize = size + 'px';
+                        for (const node of [post, field]) {
+                            const style = getComputedStyle(node);
+                            if (style.fontSize !== size + 'px' || style.lineHeight !== (size * 1.5) + 'px') {
+                                field.setAttribute('aria-label', [
+                                    'Incorrect reading size', page, node.className || 'composer',
+                                    size, style.fontSize, style.lineHeight
+                                ].join(' '));
+                                return;
+                            }
+                        }
+                    }
+                }
+                rootStyle.fontSize = originalSize;
+                feed.remove();
+
                 // Exercise the same safe-area transition as Threads -> channel.
                 const route = document.createElement('div');
                 route.className = 'workspace-conversation-route';
