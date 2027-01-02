@@ -144,7 +144,9 @@ open src-tauri/target/release/bundle/macos/Ummka.app
 
 The pull request ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
-Codemagic runs the window, fullscreen pointer and offline ZIP tests through XCUITest. During offline checks a temporary packet filter blocks new outbound TCP and UDP connections for the build user. The runner keeps its control connection.
+GitHub-hosted macOS runners test window restoration, fullscreen pointer events and two offline launches of the unpacked ZIP. The offline checks temporarily disable the runner's network interface.
+
+The Codemagic configuration is a fallback. Its webhook is paused. If re-enabled, its XCUITest driver runs the window and offline checks. A temporary packet filter blocks new outbound TCP and UDP connections for the build user while preserving the control connection.
 
 For the local window restoration check, grant your terminal or test runner access in **System Settings → Privacy & Security → Accessibility**. The check uses Accessibility to resize and move the window, invoke Zoom, and switch fullscreen modes. [Apple Accessibility settings](https://support.apple.com/en-ie/guide/mac-help/mh43185/27/mac/27)
 
@@ -273,7 +275,7 @@ When extending the TypeScript workspace server policy, either declare the stored
 
 For constrained request codecs, declare the actual Mattermost wire keys as the serializer's return type. Runtime predicates must check the field types they narrow to. Cover the declarations under strict TypeScript and capture the resulting HTTP body in the contract tests.
 
-On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in CI. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. These compatibility probes and the native test scripts load TypeScript directly with Node. Use erasable TypeScript syntax in the modules they import. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. Both macOS runners open the unpacked app twice offline. Codemagic filters new outbound connections as described above. GitHub Actions disables the network interface during offline tests.
+On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in CI. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. These compatibility probes and the native test scripts load TypeScript directly with Node. Use erasable TypeScript syntax in the modules they import. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`.
 
 ### WebView compatibility
 
