@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { isAndroid } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import {
   onDocumentZoom,
@@ -79,13 +79,13 @@ export function PublishedDiagram(props: DiagramProps) {
   const labels = words[locale];
   const match = !!props.highlight && text.match(props.highlight) !== null;
   const frame = preview && "url" in preview ? preview : undefined;
-  const height = file ? Infinity : isAndroid || width < 400 ? 300 : 320;
+  const height = file ? Infinity : isMobile || width < 400 ? 300 : 320;
   const scale = frame
     ? Math.max(0.7, Math.min(1, width / frame.width, height / frame.height))
     : 1;
   const w = frame ? frame.width * scale : 0;
   const h = frame ? frame.height * scale : 0;
-  const copy = !isAndroid && !file;
+  const copy = !isMobile && !file;
   return (
     <div
       ref={host}
@@ -291,7 +291,7 @@ function DiagramDialog({
           <button
             type="button"
             className="media-action"
-            data-back={!!file || isAndroid || undefined}
+            data-back={!!file || isMobile || undefined}
             aria-label={labels.back}
             onClick={close}
           >
@@ -342,7 +342,7 @@ function DiagramDialog({
           )}
           {!source && <span className="diagram-divider" aria-hidden="true" />}
           <CodeCopy source={text} locale={locale} permission={permission} />
-          {!file && !isAndroid && (
+          {!file && !isMobile && (
             <button
               type="button"
               className="media-action diagram-close"

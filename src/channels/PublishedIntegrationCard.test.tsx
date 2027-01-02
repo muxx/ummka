@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PostFromJSON } from "../../vendor/mattermost/index.js";
-import { isAndroid } from "../build-platform.ts";
+import { isMobile, targetPlatform } from "../build-platform.ts";
 import {
   type IntegrationCard,
   receivedIntegrationCards,
@@ -41,7 +41,7 @@ const url = `${serverUrl}sever/pl/target`;
 const watches = new Set<() => void>();
 const locale = "en";
 const authorName = "Bot";
-const codeBlock = isAndroid ? ".post-code-preview code" : "pre code";
+const codeBlock = isMobile ? ".post-code-preview code" : "pre code";
 
 function Reader({ children }: { children: ReactNode }) {
   const reader = usePublishedReaderWindow("channel", "# Release");
@@ -719,7 +719,7 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
   expect(postAction.getAttribute("aria-expanded")).toBe("false");
 });
 
-test("remeasures the Android card after a height-only resize and keeps whole lines", () => {
+test("remeasures the mobile card after a height-only resize and keeps whole lines", () => {
   vi.stubGlobal("innerHeight", 400);
   const originalRange = document.createRange.bind(document);
   vi.spyOn(document, "createRange").mockImplementation(() => {
@@ -746,16 +746,31 @@ test("remeasures the Android card after a height-only resize and keeps whole lin
       authorName={authorName}
     />,
   );
-  const android = process.env.TAURI_ENV_PLATFORM === "android";
   const viewport = container.querySelector<HTMLElement>(
     ".published-card-viewport",
   );
-  expect(viewport?.style.maxBlockSize).toBe(android ? "180px" : "346px");
+  expect(viewport?.style.maxBlockSize).toBe(isMobile ? "180px" : "346px");
   act(() => {
     window.innerHeight = 800;
     window.dispatchEvent(new Event("resize"));
   });
-  expect(viewport?.style.maxBlockSize).toBe(android ? "280px" : "346px");
+  expect(viewport?.style.maxBlockSize).toBe(isMobile ? "280px" : "346px");
+  if (targetPlatform === "ios") {
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+      800,
+    );
+    render(
+      <div className="draft-box">
+        <textarea />
+      </div>,
+    );
+    screen.getByRole("textbox").focus();
+    act(() => {
+      window.innerHeight = 400;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(viewport?.style.maxBlockSize).toBe("280px");
+  }
 });
 
 test("returns to a repeated link in its card section after an edit and rejects a neighboring match", () => {
@@ -1115,7 +1130,7 @@ test("a card owns the text fragments inside highlighted code for disclosure", ()
       authorName={authorName}
     />,
   );
-  if (isAndroid) {
+  if (isMobile) {
     const preview = within(container).getByRole("button", {
       name: /Open code/,
     });

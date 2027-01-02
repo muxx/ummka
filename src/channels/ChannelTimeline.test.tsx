@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { isAndroid } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
@@ -2718,7 +2718,7 @@ test("keeps the title of the second card in place while the first card reflows",
   expect(pane.scrollTop).toBe(477);
 });
 
-test.runIf(isAndroid)(
+test.runIf(isMobile)(
   "a keyboard resize skips unchanged short disclosures",
   () => {
     const observers = observeTimelineSizes();

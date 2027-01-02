@@ -644,7 +644,7 @@ export async function checkChannelTimeline() {
             newAuthorMenu.top < endOfGroupCode.bottom - 0.5)
         )
           throw Error("A post menu crosses the preceding code box");
-        if (!isAndroid && usingMouse) {
+        if (!isMobile && usingMouse) {
           const toolbarBox = (row: Element) =>
             row.querySelector(".timeline-post-tools")?.getBoundingClientRect();
           for (const index of [2, 4]) {
@@ -665,7 +665,7 @@ export async function checkChannelTimeline() {
           if (!wrapper || code.right > wrapper.right + 0.5)
             throw Error("The code box exceeds the post body width");
         }
-        if (isAndroid) {
+        if (isMobile) {
           const button = rows[2]
             .querySelector(".post-code-preview")
             ?.getBoundingClientRect();

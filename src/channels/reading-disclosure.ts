@@ -7,9 +7,17 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { iosLayoutHeight } from "../appearance/ios-viewport.ts";
+import { targetPlatform } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import "./reading-disclosure.css";
+
+export function disclosureWindowHeight() {
+  return targetPlatform === "ios"
+    ? iosLayoutHeight(window)
+    : window.innerHeight;
+}
 
 export const disclosureControls =
   "a[href], button, input, select, textarea, [tabindex]";

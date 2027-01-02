@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isAndroid } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   DisclosureMentionVisibility,
@@ -13,6 +13,7 @@ import {
 } from "./disclosure-mentions.tsx";
 import {
   disclosureControls,
+  disclosureWindowHeight,
   useDisclosureTransition,
 } from "./reading-disclosure.ts";
 
@@ -255,8 +256,8 @@ export function IntegrationCardDisclosure({
       const bounds = content?.getBoundingClientRect();
       let limited: number | undefined;
       if (content && bounds?.width) {
-        const limit = isAndroid
-          ? Math.max(200, Math.round(window.innerHeight * 0.36))
+        const limit = isMobile
+          ? Math.max(200, Math.round(disclosureWindowHeight() * 0.36))
           : 360;
         const active = document.activeElement;
         exposeContent(content);
@@ -359,12 +360,12 @@ export function IntegrationCardDisclosure({
         attributeFilter: ["class", "style", "src", "hidden"],
       });
     }
-    if (isAndroid && content) window.addEventListener("resize", measure);
+    if (isMobile && content) window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
       footerChanges?.disconnect();
       mutations.disconnect();
-      if (isAndroid && content) window.removeEventListener("resize", measure);
+      if (isMobile && content) window.removeEventListener("resize", measure);
     };
   }, [children, footer, expanded, measureMentions]);
 

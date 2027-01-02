@@ -29,6 +29,7 @@ vi.mock("@tauri-apps/api/app", () => ({
 
 const environment = vi.hoisted(() => ({
   android: true,
+  ios: false,
   report: undefined as ((allowed: boolean) => void) | undefined,
   read: vi.fn<() => Promise<boolean>>(),
   start: vi.fn(),
@@ -36,17 +37,17 @@ const environment = vi.hoisted(() => ({
 }));
 vi.mock("../build-platform.ts", () => ({
   get isDesktop() {
-    return !environment.android;
+    return !environment.android && !environment.ios;
   },
   get targetPlatform() {
-    return environment.android ? "android" : "linux";
+    return environment.android ? "android" : environment.ios ? "ios" : "linux";
   },
   usesCommandKey: false,
   get isAndroid() {
     return environment.android;
   },
   get isMobile() {
-    return environment.android;
+    return environment.android || environment.ios;
   },
 }));
 vi.mock("../device/clipboard-policy.ts", () => ({
@@ -107,6 +108,7 @@ const code = () => screen.getByRole("dialog", { name: "Code" });
 const action = () => within(code()).getByRole("button", { name: "Copy code" });
 
 beforeEach(() => {
+  environment.ios = false;
   environment.android = true;
   environment.report = undefined;
   environment.read.mockReset().mockResolvedValue(true);
@@ -158,6 +160,19 @@ test.each([
   ).toBe(remaining);
   fireEvent.click(button);
   expect(code().querySelector("pre code")?.textContent).toBe(source);
+});
+
+test("iOS opens the mobile reader and returns by edge swipe without an Android clipboard observer", async () => {
+  environment.android = false;
+  environment.ios = true;
+  render(<Workspace message={first} />);
+  const button = screen.getByRole("button", { name: /Open code/ });
+  fireEvent.click(button);
+  expect(code().querySelector("pre code")?.textContent).toBe(exact);
+  expect(environment.start).not.toHaveBeenCalled();
+  fireEvent(window, new Event("ummka-edge-back"));
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  expect(screen.queryByRole("dialog", { name: "Code" })).toBeNull();
 });
 
 test("removing the source block withdraws the open reader and its copy action", () => {
@@ -1025,6 +1040,29 @@ test("Markdown reader scopes diagram to its section, closes one level, repaints 
     else root.dataset.appearance = previous;
   }
 });
+
+test.each([undefined, "report.md"])(
+  "iOS copies the full failed diagram source in %s",
+  async (documentName) => {
+    environment.android = false;
+    environment.ios = true;
+    observeMermaid();
+    const source = "graph LR\n  A-->B[";
+    render(
+      <PublishedPostBody
+        message={`~~~mermaid\n${source}\n~~~`}
+        locale="en"
+        authorName="Ada"
+        documentName={documentName}
+        inlineBlocks={!!documentName}
+      />,
+    );
+    expect(await screen.findByText("Invalid Mermaid syntax")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(source));
+    expect(environment.start).not.toHaveBeenCalled();
+  },
+);
 
 test("failed diagrams observe Android clipboard policy in the timeline and when reopened in a file", async () => {
   observeMermaid();

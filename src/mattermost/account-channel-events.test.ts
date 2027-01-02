@@ -2826,3 +2826,36 @@ test.each(["stale join", "superseded absence"])(
     }
   },
 );
+
+test.each([true, false])(
+  "a direct channel observer requests early workspace posts only on mobile (%s)",
+  async (mobile) => {
+    platform.mobile = mobile;
+    vi.mocked(invoke).mockImplementation(async (op) => {
+      if (op === "open_rest_connection") return 7;
+      if (op === "prepare_channel_observer") return "observer";
+    });
+    const account = await openAccountRestConnection(
+      "https://fixture.test",
+      "a".repeat(26),
+    );
+    try {
+      await account.observeChannelEvents(
+        async () => {},
+        account.lifetime,
+        undefined,
+        undefined,
+        undefined,
+        () => "c".repeat(26),
+      );
+      expect(invoke).toHaveBeenCalledWith(
+        "run_channel_observer",
+        expect.objectContaining({
+          liveActivity: mobile ? "workspace" : "channelVisits",
+        }),
+      );
+    } finally {
+      await account.close();
+    }
+  },
+);

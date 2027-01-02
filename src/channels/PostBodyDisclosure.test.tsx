@@ -9,6 +9,7 @@ import {
   test,
   vi,
 } from "vitest";
+import { isMobile, targetPlatform } from "../build-platform.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { DisclosureMention } from "./disclosure-mentions.tsx";
 import { IntegrationCardDisclosure } from "./IntegrationCardDisclosure.tsx";
@@ -140,7 +141,7 @@ test.each([
   },
 );
 
-test("uses Android window height after rotation and keeps the desktop threshold", () => {
+test("uses mobile window height after rotation and keeps the desktop threshold", () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
       return this.classList.contains(contentClass)
@@ -148,7 +149,6 @@ test("uses Android window height after rotation and keeps the desktop threshold"
         : new DOMRect();
     },
   );
-  const android = process.env.TAURI_ENV_PLATFORM === "android";
   const { container } = render(
     <PostBodyDisclosure locale="ru">Ширина не задаёт порог</PostBodyDisclosure>,
   );
@@ -158,10 +158,45 @@ test("uses Android window height after rotation and keeps the desktop threshold"
     window.dispatchEvent(new Event("resize"));
   });
   const action = screen.queryByRole("button", { name: "Показать полностью" });
-  expect(Boolean(action)).toBe(android);
+  expect(Boolean(action)).toBe(isMobile);
   const panel = container.querySelector<HTMLElement>(`.${viewportClass}`);
-  expect(panel?.style.maxBlockSize).toBe(android ? "375px" : "720px");
+  expect(panel?.style.maxBlockSize).toBe(isMobile ? "375px" : "720px");
 });
+
+test.runIf(targetPlatform === "ios")(
+  "iOS keeps a message open when the keyboard shrinks innerHeight",
+  () => {
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+      852,
+    );
+    vi.stubGlobal("innerHeight", 852);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains(contentClass)
+          ? new DOMRect(0, 0, 440, 400)
+          : new DOMRect();
+      },
+    );
+    const { container } = render(
+      <>
+        <PostBodyDisclosure locale="ru">Сообщение</PostBodyDisclosure>
+        <div className="draft-box">
+          <textarea />
+        </div>
+      </>,
+    );
+    screen.getByRole("textbox").focus();
+    act(() => {
+      window.innerHeight = 641;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(
+      container.querySelector<HTMLElement>(`.${viewportClass}`)?.style
+        .maxBlockSize,
+    ).toBe("480px");
+  },
+);
 
 test("expands by keyboard and preserves the text or the closing button at its reading position", async () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
