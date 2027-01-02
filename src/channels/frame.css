@@ -810,7 +810,7 @@
   padding-block-end: 0;
 }
 .channels-frame[data-mobile]:not([data-android]) .draft-box textarea {
-  font-size: max(16px, 0.9rem);
+  font-size: max(16px, var(--published-body-size));
 }
 
 /* Short iOS windows keep one heading over the conversation even before

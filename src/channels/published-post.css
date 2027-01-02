@@ -204,21 +204,20 @@
   }
 }
 
-[data-android],
-[data-android] .thread-feed,
-.post-code-reader[data-platform="android"] {
+[data-mobile],
+[data-mobile] .thread-feed,
+.post-code-reader[data-platform="android"],
+.post-code-reader[data-platform="ios"] {
   --published-body-size: 1rem;
 }
-[data-android] :is(.draft-box, .own-post-editor) textarea {
+[data-mobile] .draft-box textarea,
+[data-mobile] .own-post-editor textarea {
   font-size: var(--published-body-size);
 }
-[data-android]
-  :is(
-    .published-post,
-    .timeline-attempt-text,
-    .draft-box textarea,
-    .own-post-editor textarea
-  ) {
+[data-mobile] .published-post,
+[data-mobile] .timeline-attempt-text,
+[data-mobile] .draft-box textarea,
+[data-mobile] .own-post-editor textarea {
   line-height: 1.5;
 }
 

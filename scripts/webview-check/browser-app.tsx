@@ -211,9 +211,9 @@ async function checkThreadReply(
   function checkReadingType(element: HTMLElement) {
     const style = getComputedStyle(element);
     if (style.fontSize !== "16px" || style.lineHeight !== "24px")
-      throw Error("Android messages and composers must use 16/24 type");
+      throw Error("Mobile messages and composers must use 16/24 type");
   }
-  if (isAndroid) checkReadingType(townDraft);
+  if (isMobile) checkReadingType(townDraft);
   openThreadFromMessageMenu(opener);
   const { pane, thread, field } = await findThreadDraft(host);
   if (document.activeElement === field || field.value)
@@ -251,7 +251,7 @@ async function checkThreadReply(
   await waitFor(
     () => {
       const row = thread.getByText(message).closest("article");
-      if (isAndroid) {
+      if (isMobile) {
         checkReadingType(thread.getByText(message));
         checkReadingType(field);
       }
