@@ -222,6 +222,7 @@ import {
   readConversationRecipient,
 } from "./link-recipient.ts";
 import {
+  canReadLiveReactions,
   type PostReactionAddress,
   queueLiveReactionReads,
   type ReactionPublication,
@@ -1178,12 +1179,23 @@ export async function openAccountRestConnection(
       | Awaited<ReturnType<typeof postReactions.readPostReactions>>
       | undefined;
     let signedReadStartedAt = 0;
+    const skipped = Symbol("reaction read no longer eligible");
+    const eligible = () => canReadLiveReactions(exact, account, isMobile);
     try {
       signal.throwIfAborted();
       if (navigator.onLine) {
         const get = () => {
+          // A reservation or account backoff can outlive the visible visit.
+          if (!eligible()) return Promise.resolve(undefined);
           signedReadStartedAt = performance.now();
-          return postReactions.readPostReactions(address.postId, signal);
+          return postReactions.readPostReactions(
+            address.postId,
+            signal,
+            async () => {
+              // The workspace can also hide while nativeFetch prepares the exchange.
+              if (!eligible()) throw skipped;
+            },
+          );
         };
         // Another connection can receive Retry-After while this job is queued.
         rows = account
@@ -1193,6 +1205,7 @@ export async function openAccountRestConnection(
       signal.throwIfAborted();
     } catch (error) {
       await historyWriter.cancel(load);
+      if (error === skipped) return;
       throw error;
     }
     if (!rows) {
@@ -1220,7 +1233,7 @@ export async function openAccountRestConnection(
   const queueReactionReads = queueLiveReactionReads(
     readAndPublishPostReactions,
     accountLifetime.signal,
-    !isAndroid,
+    isMobile,
   );
   async function confirmAccountReaction(
     address: PostReactionAddress,
@@ -2641,7 +2654,7 @@ export async function openAccountRestConnection(
             },
             owner === "desktop",
             viewChannel
-              ? isAndroid
+              ? owner === "workspace"
                 ? "workspace"
                 : "channelVisits"
               : undefined,
