@@ -133,18 +133,20 @@
     [typed tap];
     XCTAssertTrue([keyboard waitForExistenceWithTimeout:15]);
     [XCUIDevice.sharedDevice pressButton:XCUIDeviceButtonHome];
-    NSPredicate *background = [NSPredicate predicateWithBlock:^BOOL(XCUIApplication *target, NSDictionary *bindings) {
-        XCUIApplicationState state = target.state;
+    // Passing the app as the predicate object makes XCTest request its UI
+    // snapshot for diagnostics after Home. Only query the process state.
+    NSPredicate *background = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        XCUIApplicationState state = app.state;
         return state == XCUIApplicationStateRunningBackground ||
                state == XCUIApplicationStateRunningBackgroundSuspended;
     }];
-    [self expectationForPredicate:background evaluatedWithObject:app handler:nil];
+    [self expectationForPredicate:background evaluatedWithObject:nil handler:nil];
     [self waitForExpectationsWithTimeout:15 handler:nil];
     // RunningBackground can precede WebKit processing the visibility change.
     // Allow a full suspension cycle. XCTest may keep the process runnable.
     BOOL suspended = [app waitForState:XCUIApplicationStateRunningBackgroundSuspended timeout:10];
     NSLog(@"Background before activation: %@, state %ld", suspended ? @"suspended" : @"running", (long)app.state);
-    XCTAssertTrue([background evaluateWithObject:app]);
+    XCTAssertTrue([background evaluateWithObject:nil]);
     [app activate];
     XCUIElement *resumed = app.textViews[@"Resumed two lines"];
     XCTAssertTrue([resumed waitForExistenceWithTimeout:15], @"%@", app.debugDescription);

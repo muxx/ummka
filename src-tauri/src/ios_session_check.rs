@@ -276,7 +276,10 @@ impl BrowserSignal {
     }
 
     pub(crate) async fn wait(self) -> Result<(), PresentationError> {
-        for _ in 0..600 {
+        // XCTest can spend 60 s finding the login field alone, then must
+        // reach the second factor before posting the switch signal. Keep
+        // this simulator watchdog outside the individual UI deadlines.
+        for _ in 0..1_800 {
             if self.changed()? {
                 return Ok(());
             }

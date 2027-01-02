@@ -125,7 +125,7 @@ Close Ummka normally with unread cards in the notification center. They should d
 
 Withhold the next Notify reply on a private session bus and click an earlier card. Its message should open while the reply is held. When replacing an existing card, click the replacement and an unrelated card before releasing the reply. The unrelated message opens immediately. The replacement opens once its ID is confirmed. Repeat with Quit during delivery: release the pending reply, check that the daemon received both IDs for withdrawal and that the receipt store is empty after exit. `make check-linux` runs these gated scenarios and also checks replacement, reading and clicking against Dunst.
 
-**macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Codemagic checks iOS and macOS on pull requests into `master` and pushes to `master`. GitHub Actions checks and signs the macOS release on tags. Run the checks and open the release bundle.
+**macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. GitHub Actions checks both Apple platforms on regular pull requests and pushes to `master`. Tags also build and sign the macOS release. Run the checks and open the release bundle.
 
 ```sh
 make check-macos
@@ -142,9 +142,11 @@ npm run tauri -- build --bundles app -- --locked
 open src-tauri/target/release/bundle/macos/Ummka.app
 ```
 
-The Codemagic ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+The pull request ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
-Codemagic runs the window, fullscreen pointer and offline ZIP tests through XCUITest. During offline checks a temporary packet filter blocks new outbound TCP and UDP connections for the build user. The runner keeps its control connection.
+GitHub-hosted macOS runners test window restoration, fullscreen pointer events and two offline launches of the unpacked ZIP. The offline checks temporarily disable the runner's network interface.
+
+The Codemagic configuration is a fallback. Its webhook is paused. If re-enabled, its XCUITest driver runs the window and offline checks. A temporary packet filter blocks new outbound TCP and UDP connections for the build user while preserving the control connection.
 
 For the local window restoration check, grant your terminal or test runner access in **System Settings → Privacy & Security → Accessibility**. The check uses Accessibility to resize and move the window, invoke Zoom, and switch fullscreen modes. [Apple Accessibility settings](https://support.apple.com/en-ie/guide/mac-help/mh43185/27/mac/27)
 
@@ -162,7 +164,7 @@ The package check verifies the XcodeGen 2.49.1 download and generates the projec
 - `src-tauri/gen/apple/build/arm64-sim/Ummka.app` runs in the simulator.
 - `src-tauri/gen/apple/build/ummka_iOS.xcarchive` contains an unsigned ARM64 app for physical devices. The check needs no Apple account or signing credentials and does not export an IPA.
 
-Use `make check-ios-package` for local validation. Run `make check-ios` on Codemagic. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form.
+Use `make check-ios-package` for local validation. GitHub Actions runs `make check-ios` on the `xcode-27` runner. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form.
 
 On each simulator the check also installs a separate ad hoc app with its own bundle identifier. XCTest opens the system GitLab prompt against loopback, checks the presenting window and cancels without entering credentials. It checks concurrent requests and late callbacks. A separate test enters synthetic credentials in the native password form, checks rejection and Back, then signs in on a fresh launch. The simulator intercepts the HTTP response for this test client. The WKWebView test types two lines in an isolated editor and checks keyboard clearance and dismissal. On iPhone it checks the safe edges after rotation. On both devices it backgrounds the app and checks that the same document sees both visibility changes and retains both lines. The driver requires all four tests to pass before starting the storage checks.
 
@@ -273,7 +275,7 @@ When extending the TypeScript workspace server policy, either declare the stored
 
 For constrained request codecs, declare the actual Mattermost wire keys as the serializer's return type. Runtime predicates must check the field types they narrow to. Cover the declarations under strict TypeScript and capture the resulting HTTP body in the contract tests.
 
-On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in CI. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. These compatibility probes and the native test scripts load TypeScript directly with Node. Use erasable TypeScript syntax in the modules they import. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. Both macOS runners open the unpacked app twice offline. Codemagic filters new outbound connections as described above. GitHub Actions disables the network interface during the tag check.
+On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in CI. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. These compatibility probes and the native test scripts load TypeScript directly with Node. Use erasable TypeScript syntax in the modules they import. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`.
 
 ### WebView compatibility
 
