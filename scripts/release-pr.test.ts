@@ -140,6 +140,14 @@ test("GitHub runs Apple checks with full CI and signs only tagged builds", () =>
   assert.ok(
     ios.steps.some((step: { run?: string }) => step.run === "make check-ios"),
   );
+  const screens = ios.steps.find(
+    (step: { with?: { name?: string } }) => step.with?.name === "ios-launch",
+  );
+  assert.equal(screens.with.path, "artifacts/ios-launch/*.png");
+  assert.equal(
+    screens.if,
+    `\${{ !cancelled() && hashFiles('artifacts/ios-launch/*.png') != '' }}`,
+  );
   const signing = jobs.macos.steps.find((step: { run?: string }) =>
     step.run?.includes("sign-macos-release.sh"),
   );
