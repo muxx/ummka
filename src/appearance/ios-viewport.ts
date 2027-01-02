@@ -56,15 +56,25 @@ export function observeIosViewport(view: Window, signal: AbortSignal) {
   // UIKit may finish the keyboard or foreground animation without
   // sending another resize. Stop sampling once the transition is over.
   let frame: number | undefined;
+  let awaitingForegroundFrame = false;
   const resume = (event: Event) => {
-    const until = view.performance.now() + transitionMs;
-    if (event.type === "visibilitychange" && !view.document.hidden)
-      restoringUntil = until;
+    let until = view.performance.now() + transitionMs;
+    if (event.type === "visibilitychange") {
+      awaitingForegroundFrame = !view.document.hidden;
+      restoringUntil = awaitingForegroundFrame ? until : 0;
+    }
     if (frame !== undefined) view.cancelAnimationFrame(frame);
     update();
     if (view.document.hidden) return;
     const follow = (now: number) => {
       if (view.document.hidden || signal.aborted) return;
+      // The WebView can resume JS before it starts drawing. A focus or
+      // resize event may replace this callback before that first paint.
+      if (awaitingForegroundFrame) {
+        awaitingForegroundFrame = false;
+        until = view.performance.now() + transitionMs;
+        restoringUntil = until;
+      }
       update();
       if (now < until) frame = view.requestAnimationFrame(follow);
     };

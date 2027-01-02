@@ -132,6 +132,10 @@
     // Switch apps with the editor active. UIKit may restore or dismiss the keyboard.
     [typed tap];
     XCTAssertTrue([keyboard waitForExistenceWithTimeout:15]);
+    NSPredicate *probe = [NSPredicate predicateWithFormat:@"label == %@ OR label BEGINSWITH %@", @"Edge returned", @"Portrait aligned "];
+    XCUIElement *action = [app.buttons matchingPredicate:probe].firstMatch;
+    NSLog(@"Before Home: editor bottom %.1f, keyboard top %.1f, original gap %.1f",
+          CGRectGetMaxY(action.frame), CGRectGetMinY(keyboard.frame), typingGap);
     [XCUIDevice.sharedDevice pressButton:XCUIDeviceButtonHome];
     // Passing the app as the predicate object makes XCTest request its UI
     // snapshot for diagnostics after Home. Only query the process state.
@@ -153,13 +157,15 @@
     XCTAssertTrue(resumed.hittable);
     NSPredicate *fits = [NSPredicate predicateWithBlock:^BOOL(XCUIElement *item, NSDictionary *bindings) {
         CGFloat bottom = CGRectGetMaxY(item.frame);
-        return item.hittable && (keyboard.exists
-            ? bottom <= CGRectGetMinY(keyboard.frame) && bottom < restingBottom &&
-              fabs(CGRectGetMinY(keyboard.frame) - bottom - typingGap) <= 2
+        BOOL visible = keyboard.exists;
+        CGFloat top = visible ? CGRectGetMinY(keyboard.frame) : 0;
+        BOOL hittable = item.hittable;
+        NSLog(@"After activation: editor bottom %.1f, hittable %d, keyboard %d, top %.1f, expected bottom %.1f",
+              bottom, hittable, visible, top, visible ? top - typingGap : restingBottom);
+        return hittable && (visible
+            ? bottom <= top && bottom < restingBottom && fabs(top - bottom - typingGap) <= 2
             : fabs(bottom - restingBottom) <= 2);
     }];
-    NSPredicate *probe = [NSPredicate predicateWithFormat:@"label == %@ OR label BEGINSWITH %@", @"Edge returned", @"Portrait aligned "];
-    XCUIElement *action = [app.buttons matchingPredicate:probe].firstMatch;
     [self expectationForPredicate:fits evaluatedWithObject:action handler:nil];
     [self waitForExpectationsWithTimeout:15 handler:nil];
 }
